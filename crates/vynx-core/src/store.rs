@@ -98,7 +98,15 @@ impl RunStore {
         validate_run_id(&record.id)?;
         let dir = self.run_dir(&record.id);
         std::fs::create_dir_all(&dir)?;
-        write_json_atomic(&dir.join("run.json"), record)
+        let mut saved = record.clone();
+        saved.task = redact(&saved.task);
+        saved.error = saved.error.as_deref().map(redact);
+        for step in &mut saved.steps {
+            step.prompt = redact(&step.prompt);
+            step.error = step.error.as_deref().map(redact);
+            step.final_response = step.final_response.as_deref().map(redact);
+        }
+        write_json_atomic(&dir.join("run.json"), &saved)
     }
 
     pub fn load(&self, id: &str) -> Result<RunRecord, VynxError> {
@@ -251,4 +259,28 @@ mod tests {
         validate_run_id(&id).unwrap();
         assert_eq!(id.len(), 15 + 1 + 6);
     }
+}
+
+/// Best-effort masking of common credential lines in persisted text.
+pub fn redact(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut private = false;
+    for line in text.split_inclusive('\n') {
+        let lower = line.to_ascii_lowercase();
+        private |= lower.contains("-----begin") && lower.contains("private key");
+        if private || ["bearer ", "sk-proj-", "ghp_", "github_pat_", "api_key=",
+            "api_key\"", "access_token", "refresh_token", "password=", "token=",
+            "authorization:", "x-api-key:", "aiza"].iter().any(|key| lower.contains(*key)) {
+            out.push_str("[REDACTED]");
+            if line.ends_with('\n') {
+                out.push('\n');
+            }
+        } else {
+            out.push_str(line);
+        }
+        if lower.contains("-----end") && lower.contains("private key") {
+            private = false;
+        }
+    }
+    out
 }

@@ -3,7 +3,7 @@ use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
 use tokio::sync::{mpsc, watch};
 use vynx_core::config::ProviderConfig;
@@ -353,10 +353,20 @@ pub async fn run_agent(req: AgentRunRequest) -> StepOutcome {
         let mut truncated = false;
         loop {
             buffer.clear();
-            match reader.read_until(b'\n', &mut buffer).await {
+            // Bound allocations even if the agent never emits a newline.
+            let limit = MAX_CAPTURE_BYTES.saturating_sub(raw.len()) + 1;
+            match (&mut reader).take(limit as u64).read_until(b'\n', &mut buffer).await {
                 Ok(0) => break,
+                Ok(size) if size >= limit => {
+                    truncated = true;
+                    let _ = tokio::io::copy(&mut reader, &mut tokio::io::sink()).await;
+                    break;
+                }
                 Ok(_) => {}
-                Err(_) => break,
+                Err(_) => {
+                    truncated = true;
+                    break;
+                }
             }
             let line_bytes = buffer.strip_suffix(b"\n").unwrap_or(buffer.as_slice());
             let line_bytes = line_bytes.strip_suffix(b"\r").unwrap_or(line_bytes);
@@ -386,10 +396,20 @@ pub async fn run_agent(req: AgentRunRequest) -> StepOutcome {
         let mut truncated = false;
         loop {
             buffer.clear();
-            match reader.read_until(b'\n', &mut buffer).await {
+            // Bound allocations even if the agent never emits a newline.
+            let limit = MAX_CAPTURE_BYTES.saturating_sub(raw.len()) + 1;
+            match (&mut reader).take(limit as u64).read_until(b'\n', &mut buffer).await {
                 Ok(0) => break,
+                Ok(size) if size >= limit => {
+                    truncated = true;
+                    let _ = tokio::io::copy(&mut reader, &mut tokio::io::sink()).await;
+                    break;
+                }
                 Ok(_) => {}
-                Err(_) => break,
+                Err(_) => {
+                    truncated = true;
+                    break;
+                }
             }
             let line_bytes = buffer.strip_suffix(b"\n").unwrap_or(buffer.as_slice());
             let line_bytes = line_bytes.strip_suffix(b"\r").unwrap_or(line_bytes);
@@ -491,7 +511,10 @@ pub async fn run_agent(req: AgentRunRequest) -> StepOutcome {
     let stdout_result = tokio::time::timeout(PIPE_DRAIN_TIMEOUT, stdout_task).await;
     let stderr_result = tokio::time::timeout(PIPE_DRAIN_TIMEOUT, stderr_task).await;
     if let Some(task) = stdin_task {
-        let _ = task.await;
+        let mut task = task;
+        if tokio::time::timeout(PIPE_DRAIN_TIMEOUT, &mut task).await.is_err() {
+            task.abort();
+        }
     }
 
     let (parser, stdout_raw, stdout_truncated) = match stdout_result {
@@ -548,6 +571,10 @@ pub async fn run_agent(req: AgentRunRequest) -> StepOutcome {
             Some(line) => format!("{base}: {}", shorten(line, 300)),
             None => base,
         });
+    } else if stdout_truncated {
+        status = RunStatus::Failed;
+        invalid_response = true;
+        error = Some("Вывод агента неполный или превышает лимит 16 МиБ".into());
     } else if !req.plain_text && parsed.invalid.is_some() {
         // Строгий режим: битый JSON, неожиданный формат или отсутствие
         // обязательного поля ответа не принимаются за итог шага.
@@ -678,11 +705,11 @@ fn write_logs(
     let _ = std::fs::create_dir_all(dir);
     let _ = std::fs::write(
         dir.join("stdout.log"),
-        stdout_log_text(stdout_raw, stdout_truncated),
+        stdout_log_text(&vynx_core::store::redact(stdout_raw), stdout_truncated),
     );
     let _ = std::fs::write(
         dir.join("stderr.log"),
-        stdout_log_text(stderr_raw, stderr_truncated),
+        stdout_log_text(&vynx_core::store::redact(stderr_raw), stderr_truncated),
     );
 }
 
