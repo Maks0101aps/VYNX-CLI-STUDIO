@@ -23,9 +23,22 @@ pub struct Cli {
 
 #[derive(Debug, Subcommand)]
 pub enum Command {
+    /// Интерактивное меню в CMD и Bash
+    Menu,
+    /// Настроить модели и роли проекта
+    Setup {
+        #[arg(long, default_value = ".")]
+        project: PathBuf,
+    },
+    /// Статистика токенов по истории проекта
+    Usage {
+        #[arg(long, default_value = ".")]
+        project: PathBuf,
+    },
     /// Проверить, установлены ли Codex, Gemini и OpenCode и запускаются ли они
     Doctor(DoctorArgs),
     /// Показать найденных агентов и статус запуска
+    #[command(visible_alias = "agents")]
     Providers(ProvidersArgs),
     /// Создать настройки VYNX для выбранного проекта
     Init(InitArgs),

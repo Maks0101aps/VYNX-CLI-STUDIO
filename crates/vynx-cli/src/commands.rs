@@ -1,3 +1,4 @@
+mod menu;
 use std::collections::BTreeMap;
 use std::io::{IsTerminal, Read};
 use std::path::{Path, PathBuf};
@@ -20,6 +21,9 @@ use vynx_core::{
 
 pub async fn dispatch(cli: Cli) -> Result<i32, VynxError> {
     match cli.command {
+        Command::Menu => menu::menu().await,
+        Command::Setup { project } => menu::setup(&project).await,
+        Command::Usage { project } => menu::usage(&project),
         Command::Doctor(args) => cmd_doctor(args).await,
         Command::Providers(args) => cmd_providers(args).await,
         Command::Init(args) => cmd_init(args),
@@ -211,6 +215,7 @@ async fn cmd_doctor(args: DoctorArgs) -> Result<i32, VynxError> {
     }
 
     println!("VYNX doctor — проверка агентов");
+    println!("Проверяется версия CLI. Для проверки доступа выберите пункт 8 в меню vynx.");
     if let Some(project) = &project {
         println!("Проект: {}", display_path(project));
     }
