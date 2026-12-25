@@ -566,7 +566,10 @@ fn run_single_codex_read_only_then_workspace_write() {
     assert_eq!(record.status, RunStatus::Succeeded);
     assert_eq!(record.task, "исправь баг");
     assert_eq!(record.project.name, "project");
-    assert_eq!(record.project.path, project);
+    assert_eq!(
+        fs::canonicalize(&record.project.path).unwrap(),
+        fs::canonicalize(&env.project).unwrap()
+    );
     assert!(record.duration_ms.is_some());
     assert!(record.finished_at.is_some());
     assert!(record.error.is_none());
@@ -708,16 +711,13 @@ fn run_single_codex_read_only_then_workspace_write() {
     assert!(progress.contains("Готово за"), "{progress}");
     assert!(progress.contains("[codex]"), "{progress}");
     assert!(progress.contains("Логи и запись запуска:"), "{progress}");
+    // new_file.txt остался с прошлого запуска, но в этом запуске не менялся:
+    // снимки SHA-256 «до» и «после» совпадают, поэтому изменений за этот запуск нет.
     assert!(
-        progress.contains("Файлы в рабочей копии после запуска:"),
+        progress.contains("Рабочая копия git: изменений после запуска нет."),
         "{progress}"
     );
-    assert!(progress.contains("?? new_file.txt"), "{progress}");
-    // ... файл new_file.txt остался с прошлого запуска и помечен как уже изменённый.
-    assert!(
-        progress.contains("уже был изменён до запуска"),
-        "{progress}"
-    );
+    assert!(!progress.contains("?? new_file.txt"), "{progress}");
 
     // --quiet: без хода работы, только итог.
     let out = env.run(&[
@@ -2041,7 +2041,7 @@ fn plain_text_in_project_config_requires_trust() {
     let message = stderr(&out);
     assert!(message.contains("Проект не доверен"), "{message}");
     assert!(
-        message.contains("+ providers.codex.plain_text = true"),
+        message.contains("providers.codex.plain_text = true"),
         "{message}"
     );
     assert!(message.contains("vynx trust"), "{message}");

@@ -355,7 +355,11 @@ pub async fn run_agent(req: AgentRunRequest) -> StepOutcome {
             buffer.clear();
             // Bound allocations even if the agent never emits a newline.
             let limit = MAX_CAPTURE_BYTES.saturating_sub(raw.len()) + 1;
-            match (&mut reader).take(limit as u64).read_until(b'\n', &mut buffer).await {
+            match (&mut reader)
+                .take(limit as u64)
+                .read_until(b'\n', &mut buffer)
+                .await
+            {
                 Ok(0) => break,
                 Ok(size) if size >= limit => {
                     truncated = true;
@@ -398,7 +402,11 @@ pub async fn run_agent(req: AgentRunRequest) -> StepOutcome {
             buffer.clear();
             // Bound allocations even if the agent never emits a newline.
             let limit = MAX_CAPTURE_BYTES.saturating_sub(raw.len()) + 1;
-            match (&mut reader).take(limit as u64).read_until(b'\n', &mut buffer).await {
+            match (&mut reader)
+                .take(limit as u64)
+                .read_until(b'\n', &mut buffer)
+                .await
+            {
                 Ok(0) => break,
                 Ok(size) if size >= limit => {
                     truncated = true;
@@ -512,7 +520,10 @@ pub async fn run_agent(req: AgentRunRequest) -> StepOutcome {
     let stderr_result = tokio::time::timeout(PIPE_DRAIN_TIMEOUT, stderr_task).await;
     if let Some(task) = stdin_task {
         let mut task = task;
-        if tokio::time::timeout(PIPE_DRAIN_TIMEOUT, &mut task).await.is_err() {
+        if tokio::time::timeout(PIPE_DRAIN_TIMEOUT, &mut task)
+            .await
+            .is_err()
+        {
             task.abort();
         }
     }

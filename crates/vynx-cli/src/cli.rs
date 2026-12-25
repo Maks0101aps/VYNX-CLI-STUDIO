@@ -23,12 +23,19 @@ pub struct Cli {
 
 #[derive(Debug, Subcommand)]
 pub enum Command {
-    /// Интерактивное меню в CMD и Bash
-    Menu,
-    /// Настроить модели и роли проекта
+    /// Интерактивный TUI в Ratatui (`--classic` — построчное меню)
+    Menu {
+        /// Классическое построчное меню без TUI (стрелочное не используется)
+        #[arg(long)]
+        classic: bool,
+    },
+    /// Настроить модели и роли проекта (`--classic` — построчный ввод)
     Setup {
         #[arg(long, default_value = ".")]
         project: PathBuf,
+        /// Классический построчный ввод настроек
+        #[arg(long)]
+        classic: bool,
     },
     /// Статистика токенов по истории проекта
     Usage {

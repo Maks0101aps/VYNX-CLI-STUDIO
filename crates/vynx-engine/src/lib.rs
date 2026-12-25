@@ -52,6 +52,7 @@ impl Execution<'_> {
         store: &RunStore,
         before: &git::GitSnapshot,
         mut started: impl FnMut(&StepRecord),
+        mut finished: impl FnMut(&StepRecord),
     ) -> Result<(), VynxError> {
         if record.steps.is_empty() || self.team.map_or(1, |t| t.len()) != record.steps.len() {
             return Err(VynxError::message("План не совпадает с шагами запуска"));
@@ -65,12 +66,15 @@ impl Execution<'_> {
                 break;
             }
             let prompt = if let Some(team) = self.team {
-                let previous: Vec<_> = record.steps[..index].iter().map(|s| PreviousOutput {
-                    index: s.index,
-                    role: &s.role,
-                    agent: s.agent,
-                    response: s.final_response.as_deref(),
-                }).collect();
+                let previous: Vec<_> = record.steps[..index]
+                    .iter()
+                    .map(|s| PreviousOutput {
+                        index: s.index,
+                        role: &s.role,
+                        agent: s.agent,
+                        response: s.final_response.as_deref(),
+                    })
+                    .collect();
                 build_step_prompt(&team[index], &record.task, &previous)
             } else {
                 record.task.clone()
@@ -92,21 +96,32 @@ impl Execution<'_> {
                 plain_text: self.plain_text || config.plain_text,
                 timeout_secs: step_timeout(self.timeout, &config),
                 config,
-                log_dir: store.run_dir(&record.id).join(step.log_dir.as_deref().unwrap_or("steps")),
+                log_dir: store
+                    .run_dir(&record.id)
+                    .join(step.log_dir.as_deref().unwrap_or("steps")),
                 cancel: self.cancel.clone(),
                 events: self.events.clone(),
-            }).await;
+            })
+            .await;
             status = outcome.status;
             let step = &mut record.steps[index];
             apply_outcome(step, outcome);
+            finished(step);
             if status != RunStatus::Succeeded {
                 error = if self.team.is_none() {
                     step.error.clone()
                 } else if status == RunStatus::Cancelled {
-                    Some(format!("остановлено на шаге {} ({})", step.index, step.role))
+                    Some(format!(
+                        "остановлено на шаге {} ({})",
+                        step.index, step.role
+                    ))
                 } else {
-                    Some(format!("шаг {} ({}) — {}", step.index, step.role,
-                        step.error.as_deref().unwrap_or("неизвестная ошибка")))
+                    Some(format!(
+                        "шаг {} ({}) — {}",
+                        step.index,
+                        step.role,
+                        step.error.as_deref().unwrap_or("неизвестная ошибка")
+                    ))
                 };
                 break;
             }

@@ -124,7 +124,10 @@ pub fn truncate_for_context(text: &str, limit: usize) -> String {
         return text.to_string();
     }
     let head: String = text.chars().take(limit - limit / 4).collect();
-    let tail = &text[text.char_indices().nth(total - limit / 4).map_or(text.len(), |(i, _)| i)..];
+    let tail = &text[text
+        .char_indices()
+        .nth(total - limit / 4)
+        .map_or(text.len(), |(i, _)| i)..];
     format!("{head}\n…[сокращено: показано {limit} из {total} символов]{tail}")
 }
 
