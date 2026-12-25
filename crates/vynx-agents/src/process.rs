@@ -25,6 +25,10 @@ const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 /// Сколько ждём закрытия потоков после завершения процесса.
 const PIPE_DRAIN_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// Лимит времени на один шаг агента по умолчанию, если он не задан
+/// в конфиге и не передан через `--timeout`.
+pub const DEFAULT_STEP_TIMEOUT_SECS: u64 = 600;
+
 /// Результат проверки установленного CLI.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProviderStatus {
@@ -67,6 +71,9 @@ pub struct AgentRunRequest {
     pub config: ProviderConfig,
     /// Модель из `--model`; перекрывает `config.model`.
     pub model_override: Option<String>,
+    /// Лимит времени на шаг в секундах (минимум 1). По истечении агент
+    /// и всё его дерево процессов останавливаются, шаг получает `Timeout`.
+    pub timeout_secs: u64,
     /// Папка для `stdout.log` и `stderr.log` этого шага.
     pub log_dir: PathBuf,
     /// Сигнал остановки: `true` — остановить процесс.
@@ -391,7 +398,12 @@ pub async fn run_agent(req: AgentRunRequest) -> StepOutcome {
         }
     };
 
-    // --- ожидание процесса с реакцией на остановку ---
+    // --- ожидание процесса: остановка, таймаут, выход ---
+    let timeout_secs = req.timeout_secs.max(1);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(timeout_secs);
+    let timeout_sleep = tokio::time::sleep_until(deadline);
+    tokio::pin!(timeout_sleep);
+    let mut timed_out = false;
     let mut cancel = req.cancel.clone();
     let mut cancelled = *cancel.borrow();
     if cancelled {
@@ -402,7 +414,7 @@ pub async fn run_agent(req: AgentRunRequest) -> StepOutcome {
     let mut exit_code: Option<i32> = None;
 
     loop {
-        if !cancelled && *cancel.borrow() {
+        if !cancelled && !timed_out && *cancel.borrow() {
             cancelled = true;
             tree.kill(&mut child);
         }
@@ -419,7 +431,7 @@ pub async fn run_agent(req: AgentRunRequest) -> StepOutcome {
             }
         }
         tokio::select! {
-            changed = cancel.changed(), if cancel_open && !cancelled => {
+            changed = cancel.changed(), if cancel_open && !cancelled && !timed_out => {
                 match changed {
                     Ok(()) => {
                         if *cancel.borrow() {
@@ -430,11 +442,17 @@ pub async fn run_agent(req: AgentRunRequest) -> StepOutcome {
                     Err(_) => { cancel_open = false; }
                 }
             }
+            _ = &mut timeout_sleep, if !timed_out => {
+                timed_out = true;
+                // Завершаем всё дерево: и агента, и запущенных им потомков.
+                tree.kill(&mut child);
+            }
             _ = tokio::time::sleep(Duration::from_millis(20)) => {}
         }
     }
     drop(child);
-    // Если агент оставил фоновых потомков, они не должны держать pipes.
+    // Если агент оставил фоновых потомков, они не должны держать pipes
+    // (в том числе после таймаута или отмены).
     tree.kill_remaining();
 
     // --- дождаться чтения потоков ---
@@ -475,6 +493,11 @@ pub async fn run_agent(req: AgentRunRequest) -> StepOutcome {
 
     if cancelled {
         status = RunStatus::Cancelled;
+    } else if timed_out {
+        status = RunStatus::Failed;
+        error = Some(format!(
+            "агент остановлен по таймауту: превышен лимит времени выполнения {timeout_secs} с"
+        ));
     } else if let Some(message) = wait_error {
         status = RunStatus::Failed;
         error = Some(message);
@@ -521,13 +544,20 @@ pub async fn run_agent(req: AgentRunRequest) -> StepOutcome {
     let mut failure_kind = None;
     let mut hint = None;
     if status == RunStatus::Failed {
-        let combined = format!("{}\n{}", error.clone().unwrap_or_default(), stderr_raw);
-        if let Some((kind, text)) = classify_failure(&combined) {
-            failure_kind = Some(kind);
-            hint = Some(match kind {
-                FailureKind::Auth => format!("{text} {}", adapter.login_hint()),
-                _ => text.to_string(),
-            });
+        if timed_out {
+            failure_kind = Some(FailureKind::Timeout);
+            hint = Some(format!(
+                "Агент не уложился в отведённое время ({timeout_secs} с) и был остановлен. Увеличьте лимит через --timeout или providers.{provider}.timeout_secs, либо упростите задачу."
+            ));
+        } else {
+            let combined = format!("{}\n{}", error.clone().unwrap_or_default(), stderr_raw);
+            if let Some((kind, text)) = classify_failure(&combined) {
+                failure_kind = Some(kind);
+                hint = Some(match kind {
+                    FailureKind::Auth => format!("{text} {}", adapter.login_hint()),
+                    _ => text.to_string(),
+                });
+            }
         }
     }
 

@@ -20,6 +20,10 @@ pub struct ProviderConfig {
     pub binary: Option<String>,
     pub model: Option<String>,
     pub extra_args: Vec<String>,
+    /// Лимит времени на один шаг агента в секундах; если не задан —
+    /// используется значение по умолчанию (10 минут).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub timeout_secs: Option<u64>,
 }
 
 impl ProviderConfig {
@@ -39,10 +43,14 @@ impl ProviderConfig {
             Some(cfg) if !cfg.extra_args.is_empty() => cfg.extra_args.clone(),
             _ => global.map(|cfg| cfg.extra_args.clone()).unwrap_or_default(),
         };
+        let timeout_secs = project
+            .and_then(|cfg| cfg.timeout_secs)
+            .or_else(|| global.and_then(|cfg| cfg.timeout_secs));
         ProviderConfig {
             binary,
             model,
             extra_args,
+            timeout_secs,
         }
     }
 }
@@ -181,6 +189,11 @@ impl ProjectConfig {
                     "providers.{provider}.model не может быть пустым"
                 )));
             }
+            if cfg.timeout_secs == Some(0) {
+                return Err(fail(format!(
+                    "providers.{provider}.timeout_secs должен быть больше 0 секунд"
+                )));
+            }
         }
         if let Some(team) = &self.team {
             if team.is_empty() {
@@ -256,6 +269,14 @@ pub fn load_global_config(path: &Path) -> Result<GlobalConfig, VynxError> {
                     return Err(VynxError::Config {
                         path: path.to_path_buf(),
                         message: format!("providers.{provider}.model не может быть пустым"),
+                    });
+                }
+                if cfg.timeout_secs == Some(0) {
+                    return Err(VynxError::Config {
+                        path: path.to_path_buf(),
+                        message: format!(
+                            "providers.{provider}.timeout_secs должен быть больше 0 секунд"
+                        ),
                     });
                 }
             }
@@ -352,26 +373,31 @@ mod tests {
             binary: Some("/global/codex".into()),
             model: Some("global-model".into()),
             extra_args: vec!["--global".into()],
+            timeout_secs: Some(120),
         };
         let project = ProviderConfig {
             binary: None,
             model: Some("project-model".into()),
             extra_args: vec![],
+            timeout_secs: None,
         };
         let merged = ProviderConfig::merge(Some(&global), Some(&project));
         assert_eq!(merged.binary.as_deref(), Some("/global/codex"));
         assert_eq!(merged.model.as_deref(), Some("project-model"));
         assert_eq!(merged.extra_args, vec!["--global".to_string()]);
+        assert_eq!(merged.timeout_secs, Some(120));
 
         let project_with_args = ProviderConfig {
             binary: Some("/project/codex".into()),
             model: None,
             extra_args: vec!["--project".into()],
+            timeout_secs: Some(30),
         };
         let merged = ProviderConfig::merge(Some(&global), Some(&project_with_args));
         assert_eq!(merged.binary.as_deref(), Some("/project/codex"));
         assert_eq!(merged.model.as_deref(), Some("global-model"));
         assert_eq!(merged.extra_args, vec!["--project".to_string()]);
+        assert_eq!(merged.timeout_secs, Some(30));
     }
 
     #[test]

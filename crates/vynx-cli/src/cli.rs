@@ -155,6 +155,9 @@ pub struct RunArgs {
     /// Модель для агента (перекрывает model из конфига)
     #[arg(long, value_name = "MODEL")]
     pub model: Option<String>,
+    /// Лимит времени на выполнение шага в секундах (перекрывает timeout_secs из конфига; по умолчанию 600)
+    #[arg(long, value_name = "SECONDS", value_parser = clap::value_parser!(u64).range(1..))]
+    pub timeout: Option<u64>,
     /// Вывести итоговую запись запуска в JSON (ход работы не печатается)
     #[arg(long)]
     pub json: bool,
@@ -185,6 +188,9 @@ pub struct TeamRunArgs {
     /// Показать план команды и доступность агентов, не запуская их
     #[arg(long)]
     pub plan: bool,
+    /// Лимит времени на каждый шаг в секундах (перекрывает timeout_secs из конфига; по умолчанию 600)
+    #[arg(long, value_name = "SECONDS", value_parser = clap::value_parser!(u64).range(1..))]
+    pub timeout: Option<u64>,
     /// Вывести итоговую запись запуска в JSON (ход работы не печатается)
     #[arg(long)]
     pub json: bool,

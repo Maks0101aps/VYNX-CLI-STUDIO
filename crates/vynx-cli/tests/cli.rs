@@ -1346,6 +1346,10 @@ fn invalid_config_is_reported_with_path_and_reason() {
             json!({ "version": 1, "providers": { "codex": { "binary": "   " } } }),
             "binary не может быть пустым",
         ),
+        (
+            json!({ "version": 1, "providers": { "codex": { "timeout_secs": 0 } } }),
+            "timeout_secs должен быть больше 0",
+        ),
     ];
 
     for (config, expected) in cases {
@@ -1652,6 +1656,160 @@ fn extra_args_cannot_escalate_access_mode() {
     assert!(message.contains("меняет режим доступа"), "{message}");
     assert!(env.calls().is_empty());
     assert!(!env.history_dir().exists());
+}
+
+#[test]
+fn timeout_stops_agent_and_marks_step_timeout() {
+    let env = TestEnv::new("timeout");
+    init_git_repo(&env.project);
+    let project = env.project_arg();
+    let mut config = fake_config(json!({}));
+    config["providers"]["codex"]["extra_args"] = json!(["--vynx-fake-sleep"]);
+    config["providers"]["codex"]["timeout_secs"] = json!(1);
+    config["providers"]["gemini"]["extra_args"] = json!(["--vynx-fake-sleep"]);
+    config["providers"]["gemini"]["timeout_secs"] = json!(60);
+    env.set_project_config(&config);
+
+    // 1. Лимит из конфига провайдера (timeout_secs = 1).
+    let started = Instant::now();
+    let out = env.run(&[
+        "run",
+        "--agent",
+        "codex",
+        "--project",
+        &project,
+        "долгая задача",
+        "--json",
+    ]);
+    let elapsed = started.elapsed();
+    assert_eq!(out.status.code(), Some(1), "{}", describe(&out));
+    let record = stdout_record(&out);
+    assert_eq!(record.status, RunStatus::Failed);
+    let step = &record.steps[0];
+    assert_eq!(step.status, RunStatus::Failed);
+    assert_eq!(step.failure_kind, Some(vynx_core::FailureKind::Timeout));
+    assert_eq!(step.final_response, None);
+    let error = step.error.as_deref().unwrap();
+    assert!(
+        error.contains("таймаут") || error.contains("лимит времени"),
+        "{error}"
+    );
+    assert!(error.contains("1 с"), "{error}");
+    let hint = step.hint.as_deref().unwrap();
+    assert!(hint.contains("--timeout"), "{hint}");
+    assert!(hint.contains("providers.codex.timeout_secs"), "{hint}");
+    assert!(
+        elapsed >= Duration::from_millis(900),
+        "таймаут сработал слишком рано: {elapsed:?}"
+    );
+    assert!(
+        elapsed < Duration::from_secs(10),
+        "таймаут сработал слишком поздно: {elapsed:?}"
+    );
+    let run_dir = env.history_dir().join(&record.id);
+    assert!(
+        run_dir
+            .join("steps")
+            .join("01-task")
+            .join("stdout.log")
+            .exists()
+    );
+    assert!(
+        run_dir
+            .join("steps")
+            .join("01-task")
+            .join("stderr.log")
+            .exists()
+    );
+
+    // Текстовая сводка показывает причину и подсказку.
+    let out = env.run(&["run", "--agent", "codex", "--project", &project, "ещё раз"]);
+    assert_eq!(out.status.code(), Some(1), "{}", describe(&out));
+    let summary = stderr(&out);
+    assert!(summary.contains("Запуск завершился с ошибкой"), "{summary}");
+    assert!(summary.contains("Причина:"), "{summary}");
+    assert!(
+        summary.contains("таймаут") || summary.contains("лимит времени"),
+        "{summary}"
+    );
+    assert!(summary.contains("--timeout"), "{summary}");
+
+    // 2. --timeout перекрывает timeout_secs из конфига (60 с → 1 с).
+    let started = Instant::now();
+    let out = env.run(&[
+        "run",
+        "--agent",
+        "gemini",
+        "--project",
+        &project,
+        "долгая задача",
+        "--timeout",
+        "1",
+        "--json",
+    ]);
+    let elapsed = started.elapsed();
+    assert_eq!(out.status.code(), Some(1), "{}", describe(&out));
+    let record = stdout_record(&out);
+    assert_eq!(
+        record.steps[0].failure_kind,
+        Some(vynx_core::FailureKind::Timeout)
+    );
+    assert!(
+        record.steps[0].error.as_deref().unwrap().contains("1 с"),
+        "{:?}",
+        record.steps[0].error
+    );
+    assert!(elapsed < Duration::from_secs(10), "{elapsed:?}");
+
+    // 3. В команде таймаут шага останавливает цепочку, остальные шаги остаются ожидающими.
+    let mut config = fake_config(json!({}));
+    config["providers"]["codex"]["timeout_secs"] = json!(1);
+    env.set_project_config(&config);
+    env.clear_calls();
+    let started = Instant::now();
+    let out = env.run_with_env(
+        &[
+            "team",
+            "run",
+            "--project",
+            &project,
+            "командная задача",
+            "--json",
+        ],
+        &[("FAKE_FAIL_PROVIDER", "codex"), ("FAKE_FAIL_MODE", "sleep")],
+    );
+    let elapsed = started.elapsed();
+    assert_eq!(out.status.code(), Some(1), "{}", describe(&out));
+    let record = stdout_record(&out);
+    assert_eq!(record.status, RunStatus::Failed);
+    assert_eq!(record.steps[0].status, RunStatus::Succeeded);
+    assert_eq!(record.steps[1].status, RunStatus::Failed);
+    assert_eq!(
+        record.steps[1].failure_kind,
+        Some(vynx_core::FailureKind::Timeout)
+    );
+    assert_eq!(record.steps[2].status, RunStatus::Pending);
+    assert!(
+        record.error.as_deref().unwrap().contains("builder"),
+        "{:?}",
+        record.error
+    );
+    let providers: Vec<String> = env.calls().iter().map(call_provider).collect();
+    assert_eq!(providers, ["gemini", "codex"]);
+    assert!(elapsed < Duration::from_secs(15), "{elapsed:?}");
+
+    // 4. Некорректный --timeout отклоняется парсером аргументов.
+    let out = env.run(&[
+        "run",
+        "--agent",
+        "codex",
+        "--project",
+        &project,
+        "задача",
+        "--timeout",
+        "0",
+    ]);
+    assert_eq!(out.status.code(), Some(2), "{}", describe(&out));
 }
 
 // ---------------------------------------------------------------------------
@@ -2529,6 +2687,7 @@ fn cancel_stops_running_agent_process() {
         model: None,
         // Этот флаг понимает только фейковый агент: он «зависает» на 30 секунд.
         extra_args: vec!["--vynx-fake-sleep".to_string()],
+        timeout_secs: None,
     };
 
     let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -2548,6 +2707,7 @@ fn cancel_stops_running_agent_process() {
                 access: AccessMode::ReadOnly,
                 config,
                 model_override: None,
+                timeout_secs: 60,
                 log_dir: log_dir_for_task,
                 cancel: cancel_rx,
                 events: None,
@@ -2596,6 +2756,7 @@ fn cancel_kills_agent_process_tree() {
             "--vynx-fake-delay-ms".to_string(),
             "1500".to_string(),
         ],
+        timeout_secs: None,
     };
 
     let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -2614,6 +2775,7 @@ fn cancel_kills_agent_process_tree() {
                 access: AccessMode::ReadOnly,
                 config,
                 model_override: None,
+                timeout_secs: 60,
                 log_dir: log_dir_for_task,
                 cancel: cancel_rx,
                 events: None,

@@ -22,7 +22,8 @@ pub use gemini::GeminiAdapter;
 pub use opencode::OpenCodeAdapter;
 pub use parser::{AgentEvent, OutputParser, ParseOutcome, strip_ansi};
 pub use process::{
-    AgentRunRequest, ProviderStatus, RunEvent, StepOutcome, probe, resolve_binary, run_agent,
+    AgentRunRequest, DEFAULT_STEP_TIMEOUT_SECS, ProviderStatus, RunEvent, StepOutcome, probe,
+    resolve_binary, run_agent,
 };
 
 static CODEX: CodexAdapter = CodexAdapter;

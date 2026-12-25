@@ -5,7 +5,10 @@ use std::path::{Path, PathBuf};
 use crate::cli::*;
 use crate::render::*;
 use tokio::sync::{mpsc, watch};
-use vynx_agents::{AgentRunRequest, ProviderStatus, RunEvent, StepOutcome, probe, run_agent};
+use vynx_agents::{
+    AgentRunRequest, DEFAULT_STEP_TIMEOUT_SECS, ProviderStatus, RunEvent, StepOutcome, probe,
+    run_agent,
+};
 use vynx_core::config::{
     ProjectConfig, ProviderConfig, global_config_path, load_global_config, load_project_config,
     project_config_path, resolved_providers, save_project_config,
@@ -75,6 +78,14 @@ fn provider_cfg(
     provider: ProviderId,
 ) -> ProviderConfig {
     configs.get(&provider).cloned().unwrap_or_default()
+}
+
+/// Лимит времени шага: `--timeout` важнее конфига, иначе значение по умолчанию.
+fn step_timeout(cli_timeout: Option<u64>, config: &ProviderConfig) -> u64 {
+    cli_timeout
+        .or(config.timeout_secs)
+        .unwrap_or(DEFAULT_STEP_TIMEOUT_SECS)
+        .max(1)
 }
 
 fn load_configs(
@@ -350,6 +361,7 @@ async fn cmd_run(args: RunArgs) -> Result<i32, VynxError> {
         .or(project_cfg.default_access)
         .unwrap_or(AccessMode::ReadOnly);
     let config = provider_cfg(&configs, provider);
+    let timeout_secs = step_timeout(args.timeout, &config);
 
     let model_override = match args.model.as_deref() {
         Some(value) => match value.trim() {
@@ -412,7 +424,7 @@ async fn cmd_run(args: RunArgs) -> Result<i32, VynxError> {
             branch
         );
         eprintln!(
-            "Агент: {} · доступ: {} ({}) · модель: {}",
+            "Агент: {} · доступ: {} ({}) · модель: {} · лимит: {timeout_secs} с",
             provider.title(),
             access.as_str(),
             access.label_ru(),
@@ -443,6 +455,7 @@ async fn cmd_run(args: RunArgs) -> Result<i32, VynxError> {
         access,
         config,
         model_override,
+        timeout_secs,
         log_dir: run_dir.join(&log_rel),
         cancel: cancel_rx,
         events: events_tx,
@@ -708,6 +721,7 @@ async fn cmd_team_run(args: TeamRunArgs) -> Result<i32, VynxError> {
         let provider = record.steps[index].agent;
         let access = record.steps[index].access;
         let cfg = provider_cfg(&configs, provider);
+        let timeout_secs = step_timeout(args.timeout, &cfg);
         let log_rel = record.steps[index]
             .log_dir
             .clone()
@@ -753,6 +767,7 @@ async fn cmd_team_run(args: TeamRunArgs) -> Result<i32, VynxError> {
             access,
             config: cfg,
             model_override: None,
+            timeout_secs,
             log_dir: run_dir.join(&log_rel),
             cancel: cancel_rx.clone(),
             events: events_tx,
