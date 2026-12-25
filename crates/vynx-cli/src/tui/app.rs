@@ -17,9 +17,10 @@ use vynx_core::config::{
     save_project_config,
 };
 use vynx_core::trust::{self, TrustState, TrustStore};
+use vynx_core::worktree;
 use vynx_core::{
-    AccessMode, ProviderId, RunKind, RunRecord, RunStatus, RunStore, StepRecord, VynxError,
-    format_duration, new_run_id,
+    AccessMode, MergeStrategy, ProviderId, RunKind, RunRecord, RunStatus, RunStore, StepRecord,
+    VynxError, format_duration, new_run_id,
 };
 
 pub const MENU_COUNT: usize = 9;
@@ -67,7 +68,17 @@ pub struct RunSpec {
     pub provider: ProviderId,
     pub model: Option<String>,
     pub access: AccessMode,
+    /// Изолированный запуск в worktree (одиночный агент или параллельная команда).
+    pub isolated: bool,
+    /// Независимые шаги команды параллельно.
+    pub parallel: bool,
+    /// Максимум одновременно выполняемых шагов.
+    pub jobs: usize,
+    /// Стратегия сведения результатов worktree.
+    pub merge: MergeStrategy,
     pub cancel: watch::Receiver<bool>,
+    /// Отмена одного шага: `Some(номер шага с 1)`.
+    pub cancel_step: watch::Receiver<Option<usize>>,
 }
 
 #[derive(Debug)]
@@ -161,6 +172,11 @@ pub struct ActiveRun {
     pub id: String,
     pub purpose: RunPurpose,
     pub cancel_tx: watch::Sender<bool>,
+    /// Отмена одного шага (номер шага с 1; `None` — сбросить выбор).
+    pub step_cancel_tx: watch::Sender<Option<usize>>,
+    pub parallel: bool,
+    /// Выбранный шаг для отмены/подсветки в параллельном режиме.
+    pub selected_step: usize,
     pub started: Instant,
     pub preflight: bool,
     pub current_step: usize,
@@ -307,6 +323,12 @@ pub enum Modal {
         lines: Vec<String>,
         action: ConfirmAction,
     },
+    /// Просмотр diff и конфликтов запуска (история / команда).
+    Diff {
+        title: String,
+        lines: Vec<String>,
+        scroll: usize,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -326,6 +348,8 @@ pub struct ChatState {
     pub model_override: Option<String>,
     pub model_is_override: bool,
     pub access: AccessMode,
+    /// Запускать одиночного агента в изолированном worktree.
+    pub isolated: bool,
     pub scroll: usize,
     pub stick_bottom: bool,
 }
@@ -350,6 +374,10 @@ pub struct App {
     pub should_quit: bool,
     pub chat: ChatState,
     pub team_input: TextInput,
+    /// Запускать команду параллельно в отдельных worktree.
+    pub team_parallel: bool,
+    /// Стратегия сведения результатов worktree для команды.
+    pub team_merge: MergeStrategy,
     pub team_transcript: Vec<ChatMessage>,
     pub team_scroll: usize,
     pub settings_index: usize,
@@ -425,10 +453,13 @@ impl App {
                 model_override: None,
                 model_is_override: false,
                 access,
+                isolated: false,
                 scroll: 0,
                 stick_bottom: true,
             },
             team_input: TextInput::default(),
+            team_parallel: false,
+            team_merge: MergeStrategy::Auto,
             team_transcript: Vec::new(),
             team_scroll: 0,
             settings_index: 0,
@@ -689,6 +720,18 @@ impl App {
                 }
                 Vec::new()
             }
+            KeyCode::Char('i') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                self.chat.isolated = !self.chat.isolated;
+                self.toast(
+                    if self.chat.isolated {
+                        "Изолированный запуск: worktree (нужен чистый git-репозиторий)"
+                    } else {
+                        "Обычный запуск: рабочая копия проекта"
+                    },
+                    false,
+                );
+                Vec::new()
+            }
             KeyCode::Enter => {
                 if self.chat.input.text.trim().eq_ignore_ascii_case("/model") {
                     self.chat.input.clear();
@@ -799,6 +842,7 @@ impl App {
         self.push_user_chat(&text);
         self.chat.history.push(text.clone());
         let (cancel_tx, cancel_rx) = watch::channel(false);
+        let (step_cancel_tx, step_cancel_rx) = watch::channel(None);
         let spec = RunSpec {
             id: new_run_id(),
             purpose: RunPurpose::Chat,
@@ -809,9 +853,14 @@ impl App {
             provider: self.chat.provider,
             model: self.effective_chat_model(),
             access: self.chat.access,
+            isolated: self.chat.isolated,
+            parallel: false,
+            jobs: 1,
+            merge: MergeStrategy::Auto,
             cancel: cancel_rx,
+            cancel_step: step_cancel_rx,
         };
-        self.begin_active_run(&spec, cancel_tx);
+        self.begin_active_run(&spec, cancel_tx, step_cancel_tx);
         vec![AppCommand::StartRun(spec)]
     }
 
@@ -851,6 +900,26 @@ impl App {
                 }
                 Err(err) => self.toast(err, true),
             },
+            "/isolated" => {
+                let next = match rest.to_ascii_lowercase().as_str() {
+                    "" => !self.chat.isolated,
+                    "on" | "1" | "true" | "вкл" => true,
+                    "off" | "0" | "false" | "выкл" => false,
+                    _ => {
+                        self.toast("Использование: /isolated [on|off]", true);
+                        return Vec::new();
+                    }
+                };
+                self.chat.isolated = next;
+                self.toast(
+                    if next {
+                        "Изолированный запуск: worktree (нужен чистый git-репозиторий)"
+                    } else {
+                        "Обычный запуск: рабочая копия проекта"
+                    },
+                    false,
+                );
+            }
             "/team" => {
                 if rest.is_empty() {
                     self.selected = 1;
@@ -868,7 +937,8 @@ impl App {
                     title: "Неизвестная команда".into(),
                     kind: ChatMsgKind::System,
                     body: "Доступны: /model [имя|auto], /agent <codex|gemini|opencode>, \
-                           /access <read-only|workspace-write|full-access>, /team <задача>, /clear, /help"
+                           /access <read-only|workspace-write|full-access>, \
+                           /isolated [on|off], /team <задача>, /clear, /help"
                         .into(),
                     meta: String::new(),
                 });
@@ -883,11 +953,16 @@ impl App {
             kind: ChatMsgKind::User,
             body: text.to_string(),
             meta: format!(
-                "{} · {} · {}",
+                "{} · {} · {}{}",
                 self.chat.provider.title(),
                 self.effective_chat_model()
                     .unwrap_or_else(|| "модель CLI".into()),
-                self.chat.access.as_str()
+                self.chat.access.as_str(),
+                if self.chat.isolated {
+                    " · worktree"
+                } else {
+                    ""
+                }
             ),
         });
     }
@@ -904,7 +979,66 @@ impl App {
     // -----------------------------------------------------------------------
 
     fn handle_team_key(&mut self, key: KeyEvent) -> Vec<AppCommand> {
+        if key.modifiers.contains(KeyModifiers::CONTROL) {
+            match key.code {
+                KeyCode::Char('p') | KeyCode::Char('P') => {
+                    self.team_parallel = !self.team_parallel;
+                    self.toast(
+                        if self.team_parallel {
+                            "Команда: параллельно в отдельных worktree (нужен чистый git-репозиторий)"
+                        } else {
+                            "Команда: последовательно в рабочей копии проекта"
+                        },
+                        false,
+                    );
+                    return Vec::new();
+                }
+                KeyCode::Char('m') | KeyCode::Char('M') => {
+                    self.team_merge = match self.team_merge {
+                        MergeStrategy::Auto => MergeStrategy::Manual,
+                        MergeStrategy::Manual => MergeStrategy::None,
+                        MergeStrategy::None => MergeStrategy::Auto,
+                    };
+                    self.toast(
+                        format!("Сведение worktree: {}", self.team_merge.as_str()),
+                        false,
+                    );
+                    return Vec::new();
+                }
+                KeyCode::Char('x') | KeyCode::Char('X') => {
+                    let selected = self
+                        .active_run
+                        .as_ref()
+                        .map(|run| run.selected_step)
+                        .unwrap_or(0);
+                    return self.cancel_step(selected);
+                }
+                KeyCode::Char('d') | KeyCode::Char('D') => {
+                    if let Some(record) = self.last_record.clone() {
+                        self.open_diff_modal(&record);
+                    } else {
+                        self.toast("Пока нет завершённого запуска для просмотра diff", true);
+                    }
+                    return Vec::new();
+                }
+                _ => {}
+            }
+        }
         match key.code {
+            KeyCode::Up => {
+                if let Some(run) = self.active_run.as_mut() {
+                    run.selected_step = run.selected_step.saturating_sub(1);
+                }
+                Vec::new()
+            }
+            KeyCode::Down => {
+                if let Some(run) = self.active_run.as_mut()
+                    && run.selected_step + 1 < run.steps.len()
+                {
+                    run.selected_step += 1;
+                }
+                Vec::new()
+            }
             KeyCode::Esc | KeyCode::BackTab => {
                 self.focus = Focus::Sidebar;
                 Vec::new()
@@ -980,6 +1114,8 @@ impl App {
         let access = first.effective_access();
         self.team_input.clear();
         let (cancel_tx, cancel_rx) = watch::channel(false);
+        let (step_cancel_tx, step_cancel_rx) = watch::channel(None);
+        let parallel = self.team_parallel;
         let spec = RunSpec {
             id: new_run_id(),
             purpose: RunPurpose::Team,
@@ -990,14 +1126,27 @@ impl App {
             provider,
             model,
             access,
+            isolated: parallel,
+            parallel,
+            jobs: 2,
+            merge: self.team_merge,
             cancel: cancel_rx,
+            cancel_step: step_cancel_rx,
         };
-        self.begin_active_run(&spec, cancel_tx);
+        self.begin_active_run(&spec, cancel_tx, step_cancel_tx);
         self.team_transcript.push(ChatMessage {
             title: "Вы · задача команде".into(),
             kind: ChatMsgKind::User,
             body: task,
-            meta: format!("{} шагов", spec.team.len()),
+            meta: format!(
+                "{} шагов{}",
+                spec.team.len(),
+                if parallel {
+                    format!(" · параллельно · сведение {}", self.team_merge.as_str())
+                } else {
+                    String::new()
+                }
+            ),
         });
         vec![AppCommand::StartRun(spec)]
     }
@@ -1143,6 +1292,11 @@ impl App {
             }
             KeyCode::PageUp => self.history_scroll = self.history_scroll.saturating_add(10),
             KeyCode::PageDown => self.history_scroll = self.history_scroll.saturating_sub(10),
+            KeyCode::Enter | KeyCode::Char('d') if key.modifiers.is_empty() => {
+                if let Some(record) = self.history.get(self.history_selected).cloned() {
+                    self.open_diff_modal(&record);
+                }
+            }
             KeyCode::Char('p') if key.modifiers.is_empty() => {
                 self.history_all_projects = !self.history_all_projects;
                 self.history_selected = 0;
@@ -1483,7 +1637,101 @@ impl App {
                     ConfirmAction::AccessCheck(provider) => self.start_access_check(provider),
                 }
             }
+            Modal::Diff {
+                title,
+                lines,
+                scroll,
+            } => {
+                let max_scroll = lines.len().saturating_sub(1);
+                let next_scroll = match key.code {
+                    KeyCode::Esc | KeyCode::Enter | KeyCode::Char('q') => None,
+                    KeyCode::Up => Some(scroll.saturating_sub(1)),
+                    KeyCode::Down => Some((scroll + 1).min(max_scroll)),
+                    KeyCode::PageUp => Some(scroll.saturating_sub(10)),
+                    KeyCode::PageDown => Some((scroll + 10).min(max_scroll)),
+                    KeyCode::Home => Some(0),
+                    KeyCode::End => Some(max_scroll),
+                    _ => Some(scroll),
+                };
+                if let Some(scroll) = next_scroll {
+                    self.modal = Some(Modal::Diff {
+                        title,
+                        lines,
+                        scroll,
+                    });
+                }
+                Vec::new()
+            }
         }
+    }
+
+    /// Открыть просмотр diff и конфликтов запуска.
+    pub fn open_diff_modal(&mut self, record: &RunRecord) {
+        let mut lines: Vec<String> = Vec::new();
+        if let Some(merge) = &record.merge {
+            lines.extend(worktree::merge_report_lines(merge));
+            lines.push(String::new());
+        }
+        for step in &record.steps {
+            let has_diff = step
+                .diff
+                .as_deref()
+                .is_some_and(|text| !text.trim().is_empty());
+            let has_changes = step
+                .changes
+                .as_ref()
+                .is_some_and(|changes| !changes.is_empty());
+            let merge_entry = record
+                .merge
+                .as_ref()
+                .and_then(|merge| merge.steps.iter().find(|s| s.step_index == step.index));
+            let has_conflict = merge_entry.is_some_and(|s| !s.conflicts.is_empty());
+            if !has_diff && !has_changes && !has_conflict && step.worktree_branch.is_none() {
+                continue;
+            }
+            lines.push(format!(
+                "### Шаг {} · {} · {} · {}",
+                step.index,
+                step.role,
+                step.agent.title(),
+                step.status.label_ru()
+            ));
+            if let Some(branch) = &step.worktree_branch {
+                let commit = step
+                    .commit
+                    .as_deref()
+                    .map(|commit| format!(" · коммит {}", worktree::short_commit(commit)))
+                    .unwrap_or_else(|| " · без изменений".into());
+                lines.push(format!("  ветка: {branch}{commit}"));
+            }
+            if let Some(entry) = merge_entry
+                && !entry.conflicts.is_empty()
+            {
+                lines.push(format!("  конфликты: {}", entry.conflicts.join(", ")));
+            }
+            if let Some(changes) = &step.changes
+                && !changes.is_empty()
+            {
+                let files: Vec<String> = changes
+                    .iter()
+                    .map(|change| format!("{} {}", change.status, change.path))
+                    .collect();
+                lines.push(format!("  изменения: {}", files.join(", ")));
+            }
+            if let Some(diff) = step.diff.as_deref().filter(|text| !text.trim().is_empty()) {
+                lines.push(String::new());
+                lines.extend(diff.lines().map(str::to_string));
+            }
+            lines.push(String::new());
+        }
+        if lines.iter().all(|line| line.trim().is_empty()) {
+            lines.push("Сохранённых изменений, diff и конфликтов нет.".into());
+        }
+        self.modal = Some(Modal::Diff {
+            title: format!("Diff и конфликты · {}", record.id),
+            lines,
+            scroll: 0,
+        });
     }
 
     fn apply_model(&mut self, target: ModelTarget, provider: ProviderId, value: Option<String>) {
@@ -1573,6 +1821,7 @@ impl App {
         }
         let task = "Reply with OK only. Do not use tools or read files.".to_string();
         let (cancel_tx, cancel_rx) = watch::channel(false);
+        let (step_cancel_tx, step_cancel_rx) = watch::channel(None);
         let spec = RunSpec {
             id: new_run_id(),
             purpose: RunPurpose::AccessCheck(provider),
@@ -1583,10 +1832,15 @@ impl App {
             provider,
             model: provider_cfg(&self.configs, provider).model,
             access: AccessMode::ReadOnly,
+            isolated: false,
+            parallel: false,
+            jobs: 1,
+            merge: MergeStrategy::Auto,
             cancel: cancel_rx,
+            cancel_step: step_cancel_rx,
         };
         self.access_result = None;
-        self.begin_active_run(&spec, cancel_tx);
+        self.begin_active_run(&spec, cancel_tx, step_cancel_tx);
         vec![AppCommand::StartRun(spec)]
     }
 
@@ -1594,7 +1848,12 @@ impl App {
     // Живой цикл запуска и события движка
     // -----------------------------------------------------------------------
 
-    fn begin_active_run(&mut self, spec: &RunSpec, cancel_tx: watch::Sender<bool>) {
+    fn begin_active_run(
+        &mut self,
+        spec: &RunSpec,
+        cancel_tx: watch::Sender<bool>,
+        step_cancel_tx: watch::Sender<Option<usize>>,
+    ) {
         let steps = if spec.team.is_empty() {
             vec![StepLive {
                 agent: spec.provider,
@@ -1619,6 +1878,9 @@ impl App {
             id: spec.id.clone(),
             purpose: spec.purpose.clone(),
             cancel_tx,
+            step_cancel_tx,
+            parallel: spec.parallel,
+            selected_step: 0,
             started: Instant::now(),
             preflight: true,
             current_step: 0,
@@ -1632,6 +1894,25 @@ impl App {
             let _ = run.cancel_tx.send(true);
             self.toast("Останавливаю агента…", false);
         }
+        Vec::new()
+    }
+
+    /// Остановить один шаг активного запуска (в параллельном режиме остальные
+    /// шаги продолжают работу).
+    pub fn cancel_step(&mut self, index: usize) -> Vec<AppCommand> {
+        let Some(run) = self.active_run.as_ref() else {
+            return Vec::new();
+        };
+        let Some(step) = run.steps.get(index) else {
+            return Vec::new();
+        };
+        if step.status != RunStatus::Running {
+            self.toast("Выбранный шаг сейчас не выполняется", true);
+            return Vec::new();
+        }
+        let number = index + 1;
+        let _ = run.step_cancel_tx.send(Some(number));
+        self.toast(format!("Останавливаю шаг {number}…"), false);
         Vec::new()
     }
 
@@ -1675,11 +1956,11 @@ impl App {
                 }
             }
             TuiMsg::RunEvent { run_id, event } => {
-                let progress_only: Option<&str> = match &event {
+                let progress_only: Option<(&str, ProviderId)> = match &event {
                     RunEvent::Agent {
+                        provider,
                         event: AgentEvent::Progress { message },
-                        ..
-                    } => Some(message.as_str()),
+                    } => Some((message.as_str(), *provider)),
                     _ => None,
                 };
                 let line = match &event {
@@ -1704,10 +1985,23 @@ impl App {
                     return;
                 }
                 if let Some(run) = self.active_run.as_mut().filter(|r| r.id == run_id) {
-                    if let Some(msg) = progress_only
-                        && let Some(live) = run.steps.get_mut(run.current_step)
-                    {
-                        live.last_activity = short_text(msg, 80);
+                    if let Some((msg, provider)) = progress_only {
+                        // В параллельном режиме несколько шагов работают одновременно:
+                        // относим событие к выполняющемуся шагу с тем же агентом.
+                        let target = run
+                            .steps
+                            .iter()
+                            .position(|s| s.status == RunStatus::Running && s.agent == provider)
+                            .or(if run.parallel {
+                                None
+                            } else {
+                                Some(run.current_step)
+                            });
+                        if let Some(idx) = target
+                            && let Some(live) = run.steps.get_mut(idx)
+                        {
+                            live.last_activity = short_text(msg, 80);
+                        }
                     }
                     run.feed.push_front(line);
                     while run.feed.len() > 80 {
@@ -1787,14 +2081,38 @@ impl App {
         for step in &record.steps {
             self.push_step_message(step, to_chat);
         }
+        if let Some(merge) = &record.merge
+            && record.kind == RunKind::Single
+        {
+            let msg = ChatMessage {
+                title: "Worktree · сведение".into(),
+                kind: if merge.status.is_success() {
+                    ChatMsgKind::System
+                } else {
+                    ChatMsgKind::Error
+                },
+                body: worktree::merge_report_lines(merge).join("\n"),
+                meta: record.id.clone(),
+            };
+            if to_chat {
+                self.push_chat(msg);
+            } else {
+                self.team_transcript.push(msg);
+            }
+        }
         if record.kind != RunKind::Single {
             let changes = match &record.changes {
                 Some(files) if files.is_empty() => "изменений git нет".to_string(),
                 Some(files) => format!("изменено путей в git: {}", files.len()),
                 None => "git не отслеживался".to_string(),
             };
+            let merge = record
+                .merge
+                .as_ref()
+                .map(|merge| format!("\n{}", worktree::merge_report_lines(merge).join("\n")))
+                .unwrap_or_default();
             let summary = format!(
-                "Итог команды: {} · {} · {} · запуск {}\n{changes}",
+                "Итог команды: {} · {} · {} · запуск {}\n{changes}{merge}",
                 record.status.label_ru(),
                 record
                     .duration_ms

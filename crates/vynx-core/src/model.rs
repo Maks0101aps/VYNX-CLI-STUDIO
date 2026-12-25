@@ -137,6 +137,99 @@ impl FromStr for AccessMode {
     }
 }
 
+/// Стратегия сведения результатов из изолированных worktree.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MergeStrategy {
+    /// Автоматически вливать ветки шагов в текущую ветку проекта.
+    Auto,
+    /// Оставить ветки шагов для ручного слияния или cherry-pick.
+    Manual,
+    /// Не сводить и не сохранять изменения шагов (только отчёт и логи).
+    None,
+}
+
+impl MergeStrategy {
+    pub const ALL: [MergeStrategy; 3] = [
+        MergeStrategy::Auto,
+        MergeStrategy::Manual,
+        MergeStrategy::None,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            MergeStrategy::Auto => "auto",
+            MergeStrategy::Manual => "manual",
+            MergeStrategy::None => "none",
+        }
+    }
+
+    pub fn label_ru(self) -> &'static str {
+        match self {
+            MergeStrategy::Auto => "автоматически",
+            MergeStrategy::Manual => "вручную (ветки сохраняются)",
+            MergeStrategy::None => "не сводить",
+        }
+    }
+}
+
+impl fmt::Display for MergeStrategy {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl FromStr for MergeStrategy {
+    type Err = String;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "auto" => Ok(MergeStrategy::Auto),
+            "manual" => Ok(MergeStrategy::Manual),
+            "none" | "off" => Ok(MergeStrategy::None),
+            other => Err(format!(
+                "неизвестная стратегия сведения «{other}» (ожидается auto, manual или none)"
+            )),
+        }
+    }
+}
+
+/// Итог сведения одного шага или запуска в целом.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MergeStatus {
+    /// Ветка шага влита в проект.
+    Merged,
+    /// Ветка сохранена, слияние выполняет пользователь.
+    Manual,
+    /// Сведение не выполнялось (стратегия `none` или шаг не завершён).
+    Skipped,
+    /// Возник конфликт слияния; ветка сохранена, слияние отменено.
+    Conflict,
+    /// Не удалось выполнить слияние по технической причине.
+    Failed,
+}
+
+impl MergeStatus {
+    pub fn label_ru(self) -> &'static str {
+        match self {
+            MergeStatus::Merged => "сведено",
+            MergeStatus::Manual => "вручную (ветка сохранена)",
+            MergeStatus::Skipped => "не сводилось",
+            MergeStatus::Conflict => "конфликт",
+            MergeStatus::Failed => "ошибка сведения",
+        }
+    }
+
+    /// Конфликт или ошибка сведения делают запуск неуспешным.
+    pub fn is_success(self) -> bool {
+        matches!(
+            self,
+            MergeStatus::Merged | MergeStatus::Manual | MergeStatus::Skipped
+        )
+    }
+}
+
 /// Тип запуска: один агент или цепочка ролей.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

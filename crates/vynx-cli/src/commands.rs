@@ -13,9 +13,10 @@ use vynx_core::config::{
 };
 use vynx_core::git;
 use vynx_core::trust;
+use vynx_core::worktree;
 use vynx_core::{
-    AccessMode, ProjectRef, ProviderId, RunKind, RunRecord, RunStatus, RunStore, StepRecord,
-    VynxError, format_duration, new_run_id,
+    AccessMode, MergeStrategy, ProjectRef, ProviderId, RunKind, RunRecord, RunStatus, RunStore,
+    StepRecord, VynxError, format_duration, new_run_id,
 };
 use vynx_engine::step_timeout;
 
@@ -41,6 +42,7 @@ pub async fn dispatch(cli: Cli) -> Result<i32, VynxError> {
         },
         Command::History(args) => cmd_history(args),
         Command::Trust(args) => cmd_trust(args),
+        Command::Worktrees(args) => cmd_worktrees(args),
     }
 }
 
@@ -203,6 +205,11 @@ fn print_access_warning(access: AccessMode, step_label: &str) {
             "Внимание: {step_label} работает в режиме full-access — агент может менять файлы и выполнять команды без подтверждений."
         );
     }
+}
+
+/// Убрать осиротевшие worktree завершённых/пропавших запусков (не мешая итогу).
+pub(crate) fn prune_worktrees_quietly(store: &RunStore) {
+    let _ = worktree::prune_orphans(store, &worktree::worktrees_root(), None);
 }
 
 // ---------------------------------------------------------------------------
@@ -384,11 +391,23 @@ async fn cmd_run(args: RunArgs) -> Result<i32, VynxError> {
 
     let name = project_name(&project, &project_cfg);
     let git_before = git::snapshot(&project);
+    let merge_strategy = args
+        .merge
+        .map(MergeStrategy::from)
+        .unwrap_or(MergeStrategy::Auto);
+    // Изолированный запуск невозможен в не-git папке или с грязной рабочей копией:
+    // проверяем до создания записи в истории.
+    let base_commit = if args.isolated {
+        Some(worktree::ensure_clean_for_worktree(&project)?)
+    } else {
+        None
+    };
     let run_id = new_run_id();
     let log_rel = "steps/01-task".to_string();
 
     let mut step = StepRecord::new_pending(1, "task", provider, access, model.clone());
     step.log_dir = Some(log_rel.clone());
+    step.base_commit = base_commit.clone();
 
     let mut record = RunRecord::new_pending(
         run_id.clone(),
@@ -401,6 +420,8 @@ async fn cmd_run(args: RunArgs) -> Result<i32, VynxError> {
         git_before.branch.clone(),
         vec![step],
     );
+    record.isolated = args.isolated;
+    record.base_commit = base_commit.clone();
 
     let store = RunStore::from_env();
     let run_dir = store.run_dir(&run_id);
@@ -426,6 +447,13 @@ async fn cmd_run(args: RunArgs) -> Result<i32, VynxError> {
             access.label_ru(),
             model.as_deref().unwrap_or("выбор CLI по умолчанию")
         );
+        if let Some(base) = &base_commit {
+            eprintln!(
+                "Режим: изолированный worktree (база {}) · сведение: {}",
+                worktree::short_commit(base),
+                merge_strategy.as_str()
+            );
+        }
         eprintln!("Запуск: {run_id}");
     }
     if !args.json {
@@ -446,7 +474,12 @@ async fn cmd_run(args: RunArgs) -> Result<i32, VynxError> {
         timeout: args.timeout,
         plain_text: args.plain_text,
         cancel,
+        cancel_step: None,
         events,
+        isolated: args.isolated,
+        parallel: false,
+        jobs: 1,
+        merge: merge_strategy,
     };
     let result = execution
         .execute(&mut record, &store, &git_before, |_| {}, |_| {})
@@ -456,6 +489,9 @@ async fn cmd_run(args: RunArgs) -> Result<i32, VynxError> {
         let _ = handle.await;
     }
     result?;
+    if args.isolated {
+        prune_worktrees_quietly(&store);
+    }
 
     if args.json {
         println!("{}", serde_json::to_string_pretty(&record)?);
@@ -541,6 +577,16 @@ async fn cmd_team_run(args: TeamRunArgs) -> Result<i32, VynxError> {
             "План команды · проект «{name}» ({})",
             display_path(&project)
         );
+        if args.parallel {
+            println!(
+                "Режим: параллельно, до {} шагов одновременно, каждый в своём worktree · сведение: {}",
+                args.jobs.unwrap_or(2),
+                args.merge
+                    .map(MergeStrategy::from)
+                    .unwrap_or(MergeStrategy::Auto)
+                    .as_str()
+            );
+        }
         for (index, step) in team.iter().enumerate() {
             let status = &statuses[&step.agent];
             let cfg = provider_cfg(&configs, step.agent);
@@ -612,6 +658,18 @@ async fn cmd_team_run(args: TeamRunArgs) -> Result<i32, VynxError> {
     let git_before = git::snapshot(&project);
     let run_id = new_run_id();
     let total = team.len();
+    let parallel = args.parallel;
+    let jobs = args.jobs.unwrap_or(2);
+    let merge_strategy = args
+        .merge
+        .map(MergeStrategy::from)
+        .unwrap_or(MergeStrategy::Auto);
+    // Параллельный запуск требует чистый git-репозиторий: проверяем до записи в историю.
+    let base_commit = if parallel {
+        Some(worktree::ensure_clean_for_worktree(&project)?)
+    } else {
+        None
+    };
 
     let steps: Vec<StepRecord> = team
         .iter()
@@ -630,6 +688,7 @@ async fn cmd_team_run(args: TeamRunArgs) -> Result<i32, VynxError> {
                 index + 1,
                 safe_slug(&record.role)
             ));
+            record.base_commit = base_commit.clone();
             record
         })
         .collect();
@@ -645,6 +704,9 @@ async fn cmd_team_run(args: TeamRunArgs) -> Result<i32, VynxError> {
         git_before.branch.clone(),
         steps,
     );
+    record.isolated = parallel;
+    record.parallel = parallel;
+    record.base_commit = base_commit.clone();
 
     let store = RunStore::from_env();
     let run_dir = store.run_dir(&run_id);
@@ -664,6 +726,13 @@ async fn cmd_team_run(args: TeamRunArgs) -> Result<i32, VynxError> {
             branch,
             total
         );
+        if let Some(base) = &base_commit {
+            eprintln!(
+                "Режим: параллельно (до {jobs} шагов одновременно), worktree от {} · сведение: {}",
+                worktree::short_commit(base),
+                merge_strategy.as_str()
+            );
+        }
         eprintln!("Задача: {}", short_text(&task, 140));
     }
 
@@ -681,7 +750,12 @@ async fn cmd_team_run(args: TeamRunArgs) -> Result<i32, VynxError> {
         timeout: args.timeout,
         plain_text: args.plain_text,
         cancel,
+        cancel_step: None,
         events,
+        isolated: false,
+        parallel,
+        jobs,
+        merge: merge_strategy,
     };
     let result = execution
         .execute(
@@ -714,6 +788,9 @@ async fn cmd_team_run(args: TeamRunArgs) -> Result<i32, VynxError> {
         let _ = handle.await;
     }
     result?;
+    if parallel {
+        prune_worktrees_quietly(&store);
+    }
 
     if args.json {
         println!("{}", serde_json::to_string_pretty(&record)?);
@@ -769,11 +846,11 @@ fn cmd_history_list(args: HistoryListArgs) -> Result<i32, VynxError> {
     );
     for record in &records {
         println!(
-            "{}  {}  {:<10}  {:<10}  {} — {}",
+            "{}  {}  {:<10}  {:<18}  {} — {}",
             record.id,
             format_timestamp(&record.started_at),
             record.status.label_ru(),
-            record.kind.label_ru(),
+            run_mode_label(record),
             record.project.name,
             short_text(&record.task, 60)
         );
@@ -817,11 +894,22 @@ fn cmd_history_show(args: HistoryShowArgs) -> Result<i32, VynxError> {
     );
     println!(
         "Тип: {} · статус: {} · длительность: {} · начат: {}",
-        record.kind.label_ru(),
+        run_mode_label(&record),
         record.status.label_ru(),
         duration,
         format_timestamp(&record.started_at)
     );
+    if let Some(base) = &record.base_commit {
+        println!(
+            "Worktree: {} · база {}",
+            if record.parallel {
+                "параллельные шаги в отдельных worktree"
+            } else {
+                "изолированная копия"
+            },
+            worktree::short_commit(base)
+        );
+    }
     if let Some(error) = &record.error {
         println!("Причина: {}", short_text(error, 600));
     }
@@ -861,11 +949,73 @@ fn cmd_history_show(args: HistoryShowArgs) -> Result<i32, VynxError> {
         if let Some(hint) = &step.hint {
             println!("     подсказка: {hint}");
         }
+        if let Some(branch) = &step.worktree_branch {
+            let commit = step
+                .commit
+                .as_deref()
+                .map(|commit| format!(" · коммит {}", worktree::short_commit(commit)))
+                .unwrap_or_else(|| " · без изменений".to_string());
+            println!("     ветка: {branch}{commit}");
+        }
+        if let Some(path) = &step.worktree_path {
+            println!("     worktree: {path}");
+        }
+        if let Some(changes) = &step.changes
+            && !changes.is_empty()
+        {
+            let files: Vec<String> = changes
+                .iter()
+                .map(|change| format!("{} {}", change.status, change.path))
+                .collect();
+            println!("     изменения шага: {}", files.join(", "));
+        }
+        if let Some(conflict) = record
+            .merge
+            .as_ref()
+            .and_then(|report| report.steps.iter().find(|s| s.step_index == step.index))
+            && !conflict.conflicts.is_empty()
+        {
+            println!("     конфликты: {}", conflict.conflicts.join(", "));
+        }
+    }
+
+    if let Some(merge) = &record.merge {
+        println!();
+        for line in worktree::merge_report_lines(merge) {
+            println!("{line}");
+        }
     }
 
     println!();
     for line in changes_lines(&record.changes) {
         println!("{line}");
+    }
+
+    if args.diff {
+        let mut printed_diff = false;
+        for step in &record.steps {
+            let Some(diff) = step.diff.as_deref().filter(|text| !text.trim().is_empty()) else {
+                continue;
+            };
+            if !printed_diff {
+                println!();
+                println!("Diff шагов:");
+                printed_diff = true;
+            }
+            println!();
+            println!(
+                "### Шаг {} · {} · {}",
+                step.index,
+                step.role,
+                step.agent.title()
+            );
+            println!();
+            println!("{diff}");
+        }
+        if !printed_diff {
+            println!();
+            println!("Сохранённых diff шагов нет.");
+        }
     }
 
     println!();
@@ -900,6 +1050,56 @@ fn cmd_history_show(args: HistoryShowArgs) -> Result<i32, VynxError> {
     println!();
     println!("Логи и запись запуска: {}", display_path(&run_dir));
     Ok(0)
+}
+
+// ---------------------------------------------------------------------------
+// worktrees — очистка осиротевших копий
+// ---------------------------------------------------------------------------
+
+fn cmd_worktrees(args: WorktreesArgs) -> Result<i32, VynxError> {
+    match args.command {
+        WorktreesCommand::Prune(prune) => {
+            let store = RunStore::from_env();
+            let root = worktree::worktrees_root();
+            let report = worktree::prune_orphans(&store, &root, None)?;
+            if prune.json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "root": root.to_string_lossy(),
+                        "removed": report
+                            .removed
+                            .iter()
+                            .map(|path| path.to_string_lossy().into_owned())
+                            .collect::<Vec<_>>(),
+                        "removed_branches": report.removed_branches,
+                        "pruned_repos": report
+                            .pruned_repos
+                            .iter()
+                            .map(|path| path.to_string_lossy().into_owned())
+                            .collect::<Vec<_>>(),
+                        "errors": report.errors,
+                    }))?
+                );
+            } else {
+                println!("Корень worktree: {}", display_path(&root));
+                if report.removed.is_empty() && report.errors.is_empty() {
+                    println!("Осиротевших worktree нет.");
+                } else {
+                    for path in &report.removed {
+                        println!("Удалён worktree: {}", display_path(path));
+                    }
+                    for branch in &report.removed_branches {
+                        println!("Удалена ветка: {branch}");
+                    }
+                    for error in &report.errors {
+                        println!("Ошибка: {error}");
+                    }
+                }
+            }
+            Ok(if report.errors.is_empty() { 0 } else { 1 })
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------

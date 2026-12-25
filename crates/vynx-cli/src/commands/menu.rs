@@ -135,6 +135,8 @@ async fn action(key: &str, project: PathBuf) -> Result<i32, VynxError> {
                 plain_text: false,
                 json: false,
                 quiet: false,
+                isolated: false,
+                merge: None,
             })
             .await
         }
@@ -145,6 +147,9 @@ async fn action(key: &str, project: PathBuf) -> Result<i32, VynxError> {
                 plan: true,
                 timeout: None,
                 plain_text: false,
+                parallel: false,
+                jobs: None,
+                merge: None,
                 json: false,
                 quiet: false,
             };
@@ -190,6 +195,7 @@ async fn action(key: &str, project: PathBuf) -> Result<i32, VynxError> {
                 id,
                 json: false,
                 final_only: false,
+                diff: false,
             })
         }
         "6" => cmd_trust(TrustArgs {

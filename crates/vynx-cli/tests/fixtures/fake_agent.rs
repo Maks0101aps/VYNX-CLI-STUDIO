@@ -17,7 +17,12 @@
 //!   FAKE_FAIL_MODE      — режим сбоя для FAKE_FAIL_PROVIDER;
 //!   FAKE_WRITE_FILE     — файл в папке проекта, который «меняет» Codex в режиме
 //!                         workspace-write / danger-full-access;
-//!   FAKE_WRITE_CONTENT  — содержимое этого файла.
+//!   FAKE_WRITE_CONTENT  — содержимое этого файла;
+//!   FAKE_WRITE_FILE_<PROVIDER> / FAKE_WRITE_CONTENT_<PROVIDER> — то же самое для
+//!                         конкретного провайдера (CODEX, GEMINI, OPENCODE);
+//!                         запись происходит только при праве на изменения;
+//!   FAKE_SLEEP_MS       — задержка в миллисекундах перед ответом (общая);
+//!   FAKE_SLEEP_<PROVIDER>_MS — задержка для конкретного провайдера.
 //!
 //! Специальный аргумент `--vynx-fake-sleep` заставляет агента спать 30 секунд
 //! (используется в тесте отмены).
@@ -110,6 +115,16 @@ fn main() -> ExitCode {
     // Специальный флаг из extra_args для теста отмены.
     if args.iter().any(|arg| arg == "--vynx-fake-sleep") || mode == "sleep" {
         thread::sleep(Duration::from_secs(30));
+    } else {
+        let key = format!("FAKE_SLEEP_{}_MS", provider.to_uppercase());
+        let delay_ms = env::var(&key)
+            .ok()
+            .and_then(|v| v.parse::<u64>().ok())
+            .or_else(|| env::var("FAKE_SLEEP_MS").ok().and_then(|v| v.parse::<u64>().ok()))
+            .unwrap_or(0);
+        if delay_ms > 0 {
+            thread::sleep(Duration::from_millis(delay_ms));
+        }
     }
 
     match mode.as_str() {
@@ -143,23 +158,42 @@ fn main() -> ExitCode {
         _ => {}
     }
 
-    // «Изменение файла» агентом: только Codex с правом записи в проект.
-    let codex_writable = provider == "codex"
-        && args.windows(2).any(|pair| {
+    // «Изменение файла» агентом: только с правом записи в проект.
+    let writable = match provider.as_str() {
+        "codex" => args.windows(2).any(|pair| {
             pair[0] == "--sandbox"
                 && (pair[1] == "workspace-write" || pair[1] == "danger-full-access")
-        });
+        }),
+        "gemini" => args.iter().any(|arg| {
+            arg == "--approval-mode=auto_edit" || arg == "--approval-mode=yolo"
+        }),
+        "opencode" => !args.windows(2).any(|pair| pair == ["--agent", "plan"]),
+        _ => false,
+    };
+    let provider_key = provider.to_uppercase();
+    let (file_env, content_env, content_default) = (
+        format!("FAKE_WRITE_FILE_{provider_key}"),
+        format!("FAKE_WRITE_CONTENT_{provider_key}"),
+        if provider == "codex" {
+            Some("FAKE_WRITE_CONTENT")
+        } else {
+            None
+        },
+    );
+    let relative = env::var(&file_env)
+        .ok()
+        .or_else(|| if provider == "codex" { env::var("FAKE_WRITE_FILE").ok() } else { None })
+        .unwrap_or_default();
     let mut written_file: Option<String> = None;
-    if codex_writable
-        && let Ok(relative) = env::var("FAKE_WRITE_FILE")
-        && !relative.is_empty()
-    {
+    if writable && !relative.is_empty() {
         let path = cwd.join(&relative);
         if let Some(parent) = path.parent() {
             let _ = fs::create_dir_all(parent);
         }
-        let content = env::var("FAKE_WRITE_CONTENT")
-            .unwrap_or_else(|_| "изменено фейковым агентом\n".to_string());
+        let content = env::var(&content_env)
+            .ok()
+            .or_else(|| content_default.and_then(|key| env::var(key).ok()))
+            .unwrap_or_else(|| "изменено фейковым агентом\n".to_string());
         if fs::write(&path, content).is_ok() {
             written_file = Some(relative);
         }
@@ -258,7 +292,7 @@ fn emit_gemini(args: &[String], written_file: Option<&str>) {
     let prompt = prompt_from_args(args, "--prompt=");
     let answer = format!("FAKE gemini ответ. Задача: {prompt}");
     if let Some(path) = written_file {
-        eprintln!("fake note: gemini не должен менять файлы (запрошено {path})");
+        eprintln!("fake note: gemini изменил файл {path}");
     }
     println!(
         "{{\"session_id\":\"fake-gemini\",\"response\":{},\"stats\":{{\"models\":{{\"gemini-fake\":{{\"tokens\":{{\"input\":50,\"candidates\":10,\"total\":60,\"cached\":5}}}}}}}}}}",
@@ -270,7 +304,7 @@ fn emit_opencode(args: &[String], written_file: Option<&str>) {
     let prompt = opencode_prompt(args);
     let answer = format!("FAKE opencode ответ. Задача: {prompt}");
     if let Some(path) = written_file {
-        eprintln!("fake note: opencode не должен менять файлы (запрошено {path})");
+        eprintln!("fake note: opencode изменил файл {path}");
     }
     println!("{{\"type\":\"step_start\",\"part\":{{\"type\":\"step-start\"}}}}");
     println!(

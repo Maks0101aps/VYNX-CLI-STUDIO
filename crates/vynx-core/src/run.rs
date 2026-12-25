@@ -1,7 +1,9 @@
 use chrono::{SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
 
-use crate::model::{AccessMode, FailureKind, ProviderId, RunKind, RunStatus};
+use crate::model::{
+    AccessMode, FailureKind, MergeStatus, MergeStrategy, ProviderId, RunKind, RunStatus,
+};
 
 /// Текущее время в UTC, RFC 3339 с миллисекундами.
 pub fn now_rfc3339() -> String {
@@ -121,6 +123,24 @@ pub struct StepRecord {
     /// Папка с логами шага относительно папки запуска (например, `steps/01-planner`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub log_dir: Option<String>,
+    /// Абсолютный путь к изолированному worktree шага (если шаг выполнялся в нём).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worktree_path: Option<String>,
+    /// Временная ветка worktree, созданная для шага.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worktree_branch: Option<String>,
+    /// Коммит, от которого создан worktree (и база для diff/слияния).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_commit: Option<String>,
+    /// Коммит с изменениями шага в ветке worktree.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commit: Option<String>,
+    /// Файлы, изменённые шагом в его worktree.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changes: Option<Vec<FileChange>>,
+    /// Сохранённый diff шага (может быть обрезан по размеру).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diff: Option<String>,
 }
 
 impl StepRecord {
@@ -149,8 +169,43 @@ impl StepRecord {
             hint: None,
             usage: None,
             log_dir: None,
+            worktree_path: None,
+            worktree_branch: None,
+            base_commit: None,
+            commit: None,
+            changes: None,
+            diff: None,
         }
     }
+}
+
+/// Итог сведения одного шага из worktree.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StepMerge {
+    pub step_index: usize,
+    pub role: String,
+    pub branch: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commit: Option<String>,
+    pub status: MergeStatus,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub conflicts: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+}
+
+/// Отчёт о сведении результатов worktree-запуска.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MergeReport {
+    pub strategy: MergeStrategy,
+    pub status: MergeStatus,
+    pub base_commit: String,
+    #[serde(default)]
+    pub steps: Vec<StepMerge>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub conflicts: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
 }
 
 /// Полная запись запуска. Хранится в `~/.vynx/history/<id>/run.json`.
@@ -169,11 +224,23 @@ pub struct RunRecord {
     pub duration_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub git_branch: Option<String>,
+    /// Запуск выполнялся в изолированном worktree (`vynx run --isolated`).
+    #[serde(default)]
+    pub isolated: bool,
+    /// Независимые шаги команды выполнялись параллельно в отдельных worktree.
+    #[serde(default)]
+    pub parallel: bool,
+    /// Базовый коммит, от которого создавались worktree.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_commit: Option<String>,
     #[serde(default)]
     pub steps: Vec<StepRecord>,
     /// Итог по рабочей копии. `None` — не git-репозиторий или git недоступен.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub changes: Option<Vec<FileChange>>,
+    /// Отчёт о сведении результатов worktree (только для isolated/parallel).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub merge: Option<MergeReport>,
     /// Ошибка запуска целиком (например, падение одного из шагов команды).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
@@ -198,8 +265,12 @@ impl RunRecord {
             finished_at: None,
             duration_ms: None,
             git_branch,
+            isolated: false,
+            parallel: false,
+            base_commit: None,
             steps,
             changes: None,
+            merge: None,
             error: None,
         }
     }

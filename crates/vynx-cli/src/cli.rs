@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
-use vynx_core::{AccessMode, ProviderId};
+use vynx_core::{AccessMode, MergeStrategy, ProviderId};
 
 #[derive(Debug, Parser)]
 #[command(
@@ -57,6 +57,27 @@ pub enum Command {
     History(HistoryArgs),
     /// Проверить, подтвердить или отозвать доверие к локальной конфигурации проекта
     Trust(TrustArgs),
+    /// Изолированные worktree: очистка копий от прерванных запусков
+    Worktrees(WorktreesArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct WorktreesArgs {
+    #[command(subcommand)]
+    pub command: WorktreesCommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum WorktreesCommand {
+    /// Удалить worktree завершённых и пропавших запусков (ветки manual/conflict сохраняются)
+    Prune(WorktreesPruneArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct WorktreesPruneArgs {
+    /// Вывести отчёт в JSON
+    #[arg(long)]
+    pub json: bool,
 }
 
 #[derive(Debug, Args)]
@@ -140,6 +161,37 @@ impl From<AgentArg> for ProviderId {
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum MergeArg {
+    /// Автоматически вливать ветки шагов в текущую ветку проекта
+    Auto,
+    /// Оставить ветки шагов для ручного слияния или cherry-pick
+    Manual,
+    /// Не сводить и не сохранять изменения шагов
+    None,
+}
+
+impl From<MergeArg> for MergeStrategy {
+    fn from(value: MergeArg) -> Self {
+        match value {
+            MergeArg::Auto => MergeStrategy::Auto,
+            MergeArg::Manual => MergeStrategy::Manual,
+            MergeArg::None => MergeStrategy::None,
+        }
+    }
+}
+
+fn parse_jobs(raw: &str) -> Result<usize, String> {
+    let n: usize = raw
+        .parse()
+        .map_err(|_| format!("--jobs ожидает число от 1 до 16, получено: {raw}"))?;
+    if (1..=16).contains(&n) {
+        Ok(n)
+    } else {
+        Err(format!("--jobs ожидает число от 1 до 16, получено: {raw}"))
+    }
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
 pub enum AccessArg {
     /// Только чтение: агент изучает проект и не меняет файлы
     ReadOnly,
@@ -181,6 +233,12 @@ pub struct RunArgs {
     /// Режим совместимости: принимать обычный текст stdout как ответ, если CLI не вывел структурированный JSON
     #[arg(long)]
     pub plain_text: bool,
+    /// Выполнить агента в изолированном git worktree (нужен чистый репозиторий)
+    #[arg(long)]
+    pub isolated: bool,
+    /// Что делать с изменениями worktree: auto, manual или none (только с --isolated)
+    #[arg(long, value_enum, requires = "isolated")]
+    pub merge: Option<MergeArg>,
     /// Вывести итоговую запись запуска в JSON (ход работы не печатается)
     #[arg(long)]
     pub json: bool,
@@ -217,6 +275,20 @@ pub struct TeamRunArgs {
     /// Режим совместимости: принимать обычный текст stdout как ответ, если CLI не вывел структурированный JSON
     #[arg(long)]
     pub plain_text: bool,
+    /// Запустить независимые шаги параллельно, каждый в своём git worktree
+    #[arg(long)]
+    pub parallel: bool,
+    /// Максимум одновременно выполняемых шагов в параллельном режиме (по умолчанию 2)
+    #[arg(
+        long,
+        value_name = "N",
+        value_parser = parse_jobs,
+        requires = "parallel"
+    )]
+    pub jobs: Option<usize>,
+    /// Что делать с изменениями worktree: auto, manual или none (только с --parallel)
+    #[arg(long, value_enum, requires = "parallel")]
+    pub merge: Option<MergeArg>,
     /// Вывести итоговую запись запуска в JSON (ход работы не печатается)
     #[arg(long)]
     pub json: bool,
@@ -262,4 +334,7 @@ pub struct HistoryShowArgs {
     /// Вывести только итоговый текст последнего ответа (удобно для конвейеров)
     #[arg(long = "final", conflicts_with = "json")]
     pub final_only: bool,
+    /// Показать сохранённые diff шагов (для запусков в worktree)
+    #[arg(long)]
+    pub diff: bool,
 }
