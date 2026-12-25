@@ -4,14 +4,16 @@ members = [
     "crates/vynx-core",
     "crates/vynx-agents",
     "crates/vynx-cli",
+    "crates/vynx-engine",
 ]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.88"
 
 [workspace.dependencies]
+vynx-engine = { path = "crates/vynx-engine" }
 vynx-core = { path = "crates/vynx-core" }
 vynx-agents = { path = "crates/vynx-agents" }
 

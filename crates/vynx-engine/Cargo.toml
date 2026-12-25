@@ -1,0 +1,10 @@
+[package]
+name = "vynx-engine"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+vynx-core.workspace = true
+vynx-agents.workspace = true
+tokio.workspace = true
