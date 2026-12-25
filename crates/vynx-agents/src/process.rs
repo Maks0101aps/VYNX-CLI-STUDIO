@@ -13,6 +13,7 @@ use crate::adapter::{AgentError, InvocationContext};
 use crate::adapter_for;
 use crate::classify::classify_failure;
 use crate::parser::{AgentEvent, clean_text, shorten, strip_ansi};
+use crate::process_tree::ProcessTree;
 
 /// Максимум байт stdout/stderr, которые VYNX держит в памяти для одного шага.
 /// Логи на диске обрезаются с явной пометкой, если лимит превышен.
@@ -269,6 +270,9 @@ pub async fn run_agent(req: AgentRunRequest) -> StepOutcome {
     };
 
     let program_display = binary.to_string_lossy().into_owned();
+    // Job Object на Windows / отдельная группа процессов на Unix, чтобы
+    // остановка завершала и внуков, которых запустил агент.
+    let mut tree = ProcessTree::prepare();
     let mut command = Command::new(&binary);
     command
         .args(&invocation.args)
@@ -281,6 +285,7 @@ pub async fn run_agent(req: AgentRunRequest) -> StepOutcome {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
+    tree.configure(&mut command);
     for (key, value) in &invocation.extra_env {
         command.env(key, value);
     }
@@ -296,6 +301,7 @@ pub async fn run_agent(req: AgentRunRequest) -> StepOutcome {
             return quick_failure(started, message, kind, None);
         }
     };
+    tree.attach(&child);
 
     // --- stdout: потоковый разбор строк ---
     let stdout_pipe = child.stdout.take().expect("stdout должен быть piped");
@@ -389,7 +395,7 @@ pub async fn run_agent(req: AgentRunRequest) -> StepOutcome {
     let mut cancel = req.cancel.clone();
     let mut cancelled = *cancel.borrow();
     if cancelled {
-        let _ = child.start_kill();
+        tree.kill(&mut child);
     }
     let mut cancel_open = true;
     let mut wait_error: Option<String> = None;
@@ -398,7 +404,7 @@ pub async fn run_agent(req: AgentRunRequest) -> StepOutcome {
     loop {
         if !cancelled && *cancel.borrow() {
             cancelled = true;
-            let _ = child.start_kill();
+            tree.kill(&mut child);
         }
         match child.try_wait() {
             Ok(Some(status)) => {
@@ -408,7 +414,7 @@ pub async fn run_agent(req: AgentRunRequest) -> StepOutcome {
             Ok(None) => {}
             Err(err) => {
                 wait_error = Some(format!("не удалось дождаться завершения агента: {err}"));
-                let _ = child.start_kill();
+                tree.kill(&mut child);
                 break;
             }
         }
@@ -418,7 +424,7 @@ pub async fn run_agent(req: AgentRunRequest) -> StepOutcome {
                     Ok(()) => {
                         if *cancel.borrow() {
                             cancelled = true;
-                            let _ = child.start_kill();
+                            tree.kill(&mut child);
                         }
                     }
                     Err(_) => { cancel_open = false; }
@@ -428,6 +434,8 @@ pub async fn run_agent(req: AgentRunRequest) -> StepOutcome {
         }
     }
     drop(child);
+    // Если агент оставил фоновых потомков, они не должны держать pipes.
+    tree.kill_remaining();
 
     // --- дождаться чтения потоков ---
     let stdout_result = tokio::time::timeout(PIPE_DRAIN_TIMEOUT, stdout_task).await;

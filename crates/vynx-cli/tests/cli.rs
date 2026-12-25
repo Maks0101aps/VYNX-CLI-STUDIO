@@ -2579,3 +2579,112 @@ fn cancel_stops_running_agent_process() {
         "логи шага должны быть записаны даже при отмене"
     );
 }
+
+#[test]
+fn cancel_kills_agent_process_tree() {
+    let env = TestEnv::new("cancel-tree");
+    let log_dir = env.root.join("cancel-tree-logs");
+    let marker = env.root.join("grandchild.txt");
+    let started = env.root.join("grandchild.txt.started");
+    let config = vynx_core::config::ProviderConfig {
+        binary: Some(fake_agent_bin().to_string_lossy().into_owned()),
+        model: None,
+        extra_args: vec![
+            "--vynx-fake-sleep".to_string(),
+            "--vynx-fake-spawn".to_string(),
+            marker.to_string_lossy().into_owned(),
+            "--vynx-fake-delay-ms".to_string(),
+            "1500".to_string(),
+        ],
+    };
+
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let outcome = runtime.block_on(async {
+        let (cancel_tx, cancel_rx) = tokio::sync::watch::channel(false);
+        let project = env.project.clone();
+        let log_dir_for_task = log_dir.clone();
+        let task = tokio::spawn(async move {
+            vynx_agents::run_agent(vynx_agents::AgentRunRequest {
+                provider: ProviderId::Codex,
+                project,
+                prompt: "долгая задача".to_string(),
+                access: AccessMode::ReadOnly,
+                config,
+                model_override: None,
+                log_dir: log_dir_for_task,
+                cancel: cancel_rx,
+                events: None,
+            })
+            .await
+        });
+
+        // Дожидаемся, пока агент реально запустит фонового потомка.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !started.exists() && Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        assert!(started.exists(), "агент не запустил фонового потомка");
+        assert!(
+            !task.is_finished(),
+            "агент не должен успеть завершиться сам"
+        );
+        assert!(
+            !marker.exists(),
+            "потомок ещё не должен успеть записать маркер"
+        );
+
+        cancel_tx.send(true).unwrap();
+        let outcome = task.await.unwrap();
+        // Ждём дольше задержки потомка: если он выжил, маркер появится.
+        tokio::time::sleep(Duration::from_millis(1900)).await;
+        outcome
+    });
+
+    assert_eq!(outcome.status, RunStatus::Cancelled, "{:?}", outcome.error);
+    assert!(
+        !marker.exists(),
+        "фоновый потомок агента должен быть завершён вместе с агентом"
+    );
+}
+
+#[test]
+fn finished_step_kills_lingering_process_tree() {
+    let env = TestEnv::new("tree-leftover");
+    init_git_repo(&env.project);
+    let marker = env.root.join("lingering.txt");
+    let started = env.root.join("lingering.txt.started");
+    let mut config = fake_config(json!({}));
+    config["providers"]["gemini"]["extra_args"] = json!([
+        "--vynx-fake-spawn",
+        marker.to_string_lossy(),
+        "--vynx-fake-delay-ms",
+        "1500"
+    ]);
+    env.set_project_config(&config);
+    let project = env.project_arg();
+
+    let out = env.run(&[
+        "run",
+        "--agent",
+        "gemini",
+        "--project",
+        &project,
+        "задача",
+        "--json",
+    ]);
+    assert_eq!(out.status.code(), Some(0), "{}", describe(&out));
+    assert!(
+        started.exists(),
+        "агент должен был успеть запустить фонового потомка"
+    );
+    assert!(!marker.exists(), "потомок не должен успеть записать маркер");
+
+    std::thread::sleep(Duration::from_millis(1900));
+    assert!(
+        !marker.exists(),
+        "фоновый потомок не должен переживать завершение шага"
+    );
+}

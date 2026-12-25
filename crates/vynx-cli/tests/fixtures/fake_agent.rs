@@ -17,6 +17,11 @@
 //!
 //! Специальный аргумент `--vynx-fake-sleep` заставляет агента спать 30 секунд
 //! (используется в тесте отмены).
+//!
+//! Аргументы `--vynx-fake-spawn <файл-маркер> [--vynx-fake-delay-ms <мс>]`
+//! заставляют агента запустить фонового потомка, который через задержку
+//! (по умолчанию 700 мс) пишет маркер. Если дерево процессов остановлено
+//! правильно, маркер не появляется.
 
 use std::env;
 use std::fs::{self, OpenOptions};
@@ -28,6 +33,20 @@ use std::time::Duration;
 
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
+
+    // Фоновый потомок: спит и пишет маркер, если его не убили вместе с родителем.
+    if args.first().map(String::as_str) == Some("--vynx-fake-grandchild") {
+        let marker = args.get(1).cloned().unwrap_or_default();
+        let delay_ms = args
+            .get(2)
+            .and_then(|value| value.parse::<u64>().ok())
+            .unwrap_or(700);
+        thread::sleep(Duration::from_millis(delay_ms));
+        if !marker.is_empty() {
+            let _ = fs::write(&marker, "alive\n");
+        }
+        return ExitCode::SUCCESS;
+    }
 
     // Проверка доступности из VYNX: `fake-agent --version`.
     if args.iter().any(|arg| arg == "--version") {
@@ -54,6 +73,32 @@ fn main() -> ExitCode {
         Ok(_) => "ok".to_string(),
         Err(_) => global_mode,
     };
+
+    // Запустить фонового потомка, который переживёт родителя, если VYNX
+    // не завершает дерево процессов.
+    if let Some(index) = args.iter().position(|arg| arg == "--vynx-fake-spawn")
+        && let Some(marker) = args.get(index + 1)
+        && let Ok(exe) = env::current_exe()
+    {
+        let delay_ms = args
+            .iter()
+            .position(|arg| arg == "--vynx-fake-delay-ms")
+            .and_then(|position| args.get(position + 1))
+            .and_then(|value| value.parse::<u64>().ok())
+            .unwrap_or(700);
+        let spawned = std::process::Command::new(exe)
+            .arg("--vynx-fake-grandchild")
+            .arg(marker)
+            .arg(delay_ms.to_string())
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn();
+        if spawned.is_ok() {
+            // Сигнал тесту, что потомок уже запущен и его точно нужно убить.
+            let _ = fs::write(format!("{marker}.started"), "started\n");
+        }
+    }
 
     // Специальный флаг из extra_args для теста отмены.
     if args.iter().any(|arg| arg == "--vynx-fake-sleep") || mode == "sleep" {

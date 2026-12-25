@@ -11,6 +11,7 @@ pub mod gemini;
 pub mod opencode;
 pub mod parser;
 pub mod process;
+mod process_tree;
 
 use vynx_core::ProviderId;
 
