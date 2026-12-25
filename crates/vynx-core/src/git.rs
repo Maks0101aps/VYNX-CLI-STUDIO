@@ -20,21 +20,39 @@ pub struct GitSnapshot {
 
 fn fingerprint_dirty(project: &Path, snapshot: &mut GitSnapshot) {
     use sha2::{Digest, Sha256};
-    let Ok(root) = Command::new("git").arg("-C").arg(project)
-        .args(["rev-parse", "--show-toplevel"]).output() else { return };
-    if !root.status.success() { return; }
-    let Ok(root) = std::str::from_utf8(&root.stdout) else { return };
+    let Ok(root) = Command::new("git")
+        .arg("-C")
+        .arg(project)
+        .args(["rev-parse", "--show-toplevel"])
+        .output()
+    else {
+        return;
+    };
+    if !root.status.success() {
+        return;
+    }
+    let Ok(root) = std::str::from_utf8(&root.stdout) else {
+        return;
+    };
     let root = Path::new(root.trim_end_matches(['\r', '\n']));
     let mut budget = 128_u64 * 1024 * 1024;
     for path in snapshot.entries.keys() {
         let file = root.join(path);
-        let Ok(meta) = file.symlink_metadata() else { continue };
-        if !meta.is_file() || meta.len() > budget { continue; }
+        let Ok(meta) = file.symlink_metadata() else {
+            continue;
+        };
+        if !meta.is_file() || meta.len() > budget {
+            continue;
+        }
         budget -= meta.len();
-        let Ok(mut input) = std::fs::File::open(file) else { continue };
+        let Ok(mut input) = std::fs::File::open(file) else {
+            continue;
+        };
         let mut hash = Sha256::new();
         if std::io::copy(&mut input, &mut hash).is_ok() {
-            snapshot.fingerprints.insert(path.clone(), hash.finalize().into());
+            snapshot
+                .fingerprints
+                .insert(path.clone(), hash.finalize().into());
         }
     }
 }
@@ -161,9 +179,10 @@ pub fn changed_files(before: &GitSnapshot, after: &GitSnapshot) -> Option<Vec<Fi
         .iter()
         .filter(|(path, status)| {
             before.entries.get(*path) != Some(*status)
-                || before.fingerprints.get(*path).is_none_or(|old| {
-                    after.fingerprints.get(*path) != Some(old)
-                })
+                || before
+                    .fingerprints
+                    .get(*path)
+                    .is_none_or(|old| after.fingerprints.get(*path) != Some(old))
         })
         .map(|(path, status)| FileChange {
             path: path.clone(),
@@ -175,7 +194,9 @@ pub fn changed_files(before: &GitSnapshot, after: &GitSnapshot) -> Option<Vec<Fi
     for path in before.entries.keys() {
         if !after.entries.contains_key(path) {
             changes.push(FileChange {
-                path: path.clone(), status: "clean-or-removed".into(), preexisting: true,
+                path: path.clone(),
+                status: "clean-or-removed".into(),
+                preexisting: true,
             });
         }
     }

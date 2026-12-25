@@ -156,6 +156,46 @@ impl RunStore {
     }
 }
 
+/// Best-effort masking of common credential lines in persisted text.
+pub fn redact(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut private = false;
+    for line in text.split_inclusive('\n') {
+        let lower = line.to_ascii_lowercase();
+        private |= lower.contains("-----begin") && lower.contains("private key");
+        if private
+            || [
+                "bearer ",
+                "sk-proj-",
+                "ghp_",
+                "github_pat_",
+                "api_key=",
+                "api_key\"",
+                "access_token",
+                "refresh_token",
+                "password=",
+                "token=",
+                "authorization:",
+                "x-api-key:",
+                "aiza",
+            ]
+            .iter()
+            .any(|key| lower.contains(*key))
+        {
+            out.push_str("[REDACTED]");
+            if line.ends_with('\n') {
+                out.push('\n');
+            }
+        } else {
+            out.push_str(line);
+        }
+        if lower.contains("-----end") && lower.contains("private key") {
+            private = false;
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -259,28 +299,4 @@ mod tests {
         validate_run_id(&id).unwrap();
         assert_eq!(id.len(), 15 + 1 + 6);
     }
-}
-
-/// Best-effort masking of common credential lines in persisted text.
-pub fn redact(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut private = false;
-    for line in text.split_inclusive('\n') {
-        let lower = line.to_ascii_lowercase();
-        private |= lower.contains("-----begin") && lower.contains("private key");
-        if private || ["bearer ", "sk-proj-", "ghp_", "github_pat_", "api_key=",
-            "api_key\"", "access_token", "refresh_token", "password=", "token=",
-            "authorization:", "x-api-key:", "aiza"].iter().any(|key| lower.contains(*key)) {
-            out.push_str("[REDACTED]");
-            if line.ends_with('\n') {
-                out.push('\n');
-            }
-        } else {
-            out.push_str(line);
-        }
-        if lower.contains("-----end") && lower.contains("private key") {
-            private = false;
-        }
-    }
-    out
 }

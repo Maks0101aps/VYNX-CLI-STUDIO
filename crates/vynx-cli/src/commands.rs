@@ -1,4 +1,4 @@
-mod menu;
+pub(crate) mod menu;
 use std::collections::BTreeMap;
 use std::io::{IsTerminal, Read};
 use std::path::{Path, PathBuf};
@@ -7,7 +7,6 @@ use crate::cli::*;
 use crate::render::*;
 use tokio::sync::{mpsc, watch};
 use vynx_agents::{ProviderStatus, RunEvent, probe};
-use vynx_engine::step_timeout;
 use vynx_core::config::{
     ProjectConfig, ProviderConfig, global_config_path, load_global_config, load_project_config,
     project_config_path, resolved_providers, save_project_config,
@@ -18,11 +17,20 @@ use vynx_core::{
     AccessMode, ProjectRef, ProviderId, RunKind, RunRecord, RunStatus, RunStore, StepRecord,
     VynxError, format_duration, new_run_id,
 };
+use vynx_engine::step_timeout;
 
 pub async fn dispatch(cli: Cli) -> Result<i32, VynxError> {
     match cli.command {
-        Command::Menu => menu::menu().await,
-        Command::Setup { project } => menu::setup(&project).await,
+        Command::Menu { classic: true } => menu::menu().await,
+        Command::Menu { classic: false } => crate::tui::run(None, crate::tui::StartTab::Home).await,
+        Command::Setup {
+            project,
+            classic: true,
+        } => menu::setup(&project).await,
+        Command::Setup {
+            project,
+            classic: false,
+        } => crate::tui::run(Some(&project), crate::tui::StartTab::Settings).await,
         Command::Usage { project } => menu::usage(&project),
         Command::Doctor(args) => cmd_doctor(args).await,
         Command::Providers(args) => cmd_providers(args).await,
@@ -40,7 +48,7 @@ pub async fn dispatch(cli: Cli) -> Result<i32, VynxError> {
 // Общие помощники
 // ---------------------------------------------------------------------------
 
-fn canonical_project(path: &Path) -> Result<PathBuf, VynxError> {
+pub(crate) fn canonical_project(path: &Path) -> Result<PathBuf, VynxError> {
     let absolute = if path.is_absolute() {
         path.to_path_buf()
     } else {
@@ -57,7 +65,7 @@ fn canonical_project(path: &Path) -> Result<PathBuf, VynxError> {
     Ok(canonical)
 }
 
-fn project_name(project: &Path, config: &ProjectConfig) -> String {
+pub(crate) fn project_name(project: &Path, config: &ProjectConfig) -> String {
     if let Some(name) = config
         .name
         .as_deref()
@@ -74,15 +82,14 @@ fn project_name(project: &Path, config: &ProjectConfig) -> String {
         .to_string()
 }
 
-fn provider_cfg(
+pub(crate) fn provider_cfg(
     configs: &BTreeMap<ProviderId, ProviderConfig>,
     provider: ProviderId,
 ) -> ProviderConfig {
     configs.get(&provider).cloned().unwrap_or_default()
 }
 
-
-fn load_configs(
+pub(crate) fn load_configs(
     project: &Path,
 ) -> Result<(ProjectConfig, BTreeMap<ProviderId, ProviderConfig>), VynxError> {
     let project_cfg = load_project_config(project)?;
@@ -181,7 +188,6 @@ fn spawn_ctrl_c_watcher() -> (watch::Receiver<bool>, tokio::task::JoinHandle<()>
     });
     (receiver, handle)
 }
-
 
 fn exit_code_for(status: RunStatus) -> i32 {
     match status {
@@ -442,7 +448,9 @@ async fn cmd_run(args: RunArgs) -> Result<i32, VynxError> {
         cancel,
         events,
     };
-    let result = execution.execute(&mut record, &store, &git_before, |_| {}).await;
+    let result = execution
+        .execute(&mut record, &store, &git_before, |_| {}, |_| {})
+        .await;
     watcher.abort();
     if let Some(handle) = printer {
         let _ = handle.await;
@@ -463,7 +471,7 @@ async fn cmd_run(args: RunArgs) -> Result<i32, VynxError> {
 // team run — цепочка ролей
 // ---------------------------------------------------------------------------
 
-fn safe_slug(text: &str) -> String {
+pub(crate) fn safe_slug(text: &str) -> String {
     let slug: String = text
         .chars()
         .map(|ch| {
@@ -675,15 +683,32 @@ async fn cmd_team_run(args: TeamRunArgs) -> Result<i32, VynxError> {
         cancel,
         events,
     };
-    let result = execution.execute(&mut record, &store, &git_before, |step| {
-        if show_progress {
-            eprintln!("Шаг {}/{} · {} · {} · {}", step.index, total, step.role,
-                step.agent.title(), step.access);
-        }
-        if !args.json {
-            print_access_warning(step.access, &format!("шаг {}/{} ({})", step.index, total, step.role));
-        }
-    }).await;
+    let result = execution
+        .execute(
+            &mut record,
+            &store,
+            &git_before,
+            |step| {
+                if show_progress {
+                    eprintln!(
+                        "Шаг {}/{} · {} · {} · {}",
+                        step.index,
+                        total,
+                        step.role,
+                        step.agent.title(),
+                        step.access
+                    );
+                }
+                if !args.json {
+                    print_access_warning(
+                        step.access,
+                        &format!("шаг {}/{} ({})", step.index, total, step.role),
+                    );
+                }
+            },
+            |_| {},
+        )
+        .await;
     watcher.abort();
     if let Some(handle) = printer {
         let _ = handle.await;
