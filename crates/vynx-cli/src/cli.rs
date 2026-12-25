@@ -35,6 +35,27 @@ pub enum Command {
     Team(TeamArgs),
     /// Показать историю запусков или подробности одного запуска
     History(HistoryArgs),
+    /// Проверить, подтвердить или отозвать доверие к локальной конфигурации проекта
+    Trust(TrustArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct TrustArgs {
+    /// Папка проекта
+    #[arg(long, value_name = "PATH", default_value = ".")]
+    pub project: PathBuf,
+    /// Показать список доверенных проектов
+    #[arg(long, conflicts_with_all = ["grant", "revoke"])]
+    pub list: bool,
+    /// Подтвердить доверие к проекту с текущими разрешениями
+    #[arg(long, conflicts_with = "revoke")]
+    pub grant: bool,
+    /// Отозвать доверие к проекту
+    #[arg(long)]
+    pub revoke: bool,
+    /// Вывести результат в JSON
+    #[arg(long)]
+    pub json: bool,
 }
 
 #[derive(Debug, Args)]

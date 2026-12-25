@@ -12,6 +12,7 @@ use vynx_core::config::{
 };
 use vynx_core::git;
 use vynx_core::roles::{PreviousOutput, build_step_prompt};
+use vynx_core::trust;
 use vynx_core::{
     AccessMode, ProjectRef, ProviderId, RunKind, RunRecord, RunStatus, RunStore, StepRecord,
     VynxError, format_duration, new_run_id, now_rfc3339,
@@ -27,6 +28,7 @@ pub async fn dispatch(cli: Cli) -> Result<i32, VynxError> {
             TeamCommand::Run(run) => cmd_team_run(run).await,
         },
         Command::History(args) => cmd_history(args),
+        Command::Trust(args) => cmd_trust(args),
     }
 }
 
@@ -79,6 +81,7 @@ fn load_configs(
     project: &Path,
 ) -> Result<(ProjectConfig, BTreeMap<ProviderId, ProviderConfig>), VynxError> {
     let project_cfg = load_project_config(project)?;
+    trust::check_trust(project, &project_cfg, &trust::trust_store_path())?;
     let global = load_global_config(&global_config_path())?;
     let configs = resolved_providers(&project_cfg, &global);
     Ok((project_cfg, configs))
@@ -91,6 +94,7 @@ fn configs_for_optional_project(
     match project {
         Some(project) => {
             let project_cfg = load_project_config(project)?;
+            trust::check_trust(project, &project_cfg, &trust::trust_store_path())?;
             Ok(resolved_providers(&project_cfg, &global))
         }
         None => Ok(resolved_providers(&ProjectConfig::default(), &global)),
@@ -321,6 +325,9 @@ fn cmd_init(args: InitArgs) -> Result<i32, VynxError> {
     println!(
         "Команда по умолчанию: planner (Gemini, read-only) → builder (Codex, workspace-write) → reviewer (OpenCode, read-only)."
     );
+    if let Some(hint) = trust::init_trust_hint(&project) {
+        println!("{hint}");
+    }
     println!(
         "Проверьте агентов: vynx doctor --project \"{}\"",
         display_path(&project)
@@ -985,5 +992,169 @@ fn cmd_history_show(args: HistoryShowArgs) -> Result<i32, VynxError> {
 
     println!();
     println!("Логи и запись запуска: {}", display_path(&run_dir));
+    Ok(0)
+}
+
+// ---------------------------------------------------------------------------
+// trust — доверие к локальной конфигурации проекта
+// ---------------------------------------------------------------------------
+
+fn cmd_trust(args: TrustArgs) -> Result<i32, VynxError> {
+    let store_path = trust::trust_store_path();
+    let mut store = trust::load_trust_store(&store_path)?;
+
+    if args.list {
+        if args.json {
+            let items: Vec<serde_json::Value> = store
+                .projects
+                .iter()
+                .map(|(path, record)| {
+                    serde_json::json!({
+                        "path": path,
+                        "trusted_at": record.trusted_at,
+                        "fingerprint": record.fingerprint,
+                        "permissions": record.permissions,
+                    })
+                })
+                .collect();
+            println!("{}", serde_json::to_string_pretty(&items)?);
+        } else if store.projects.is_empty() {
+            println!("Список доверенных проектов пуст.");
+        } else {
+            println!("Доверенные проекты ({}):", store.projects.len());
+            for (path, record) in &store.projects {
+                println!("  {path}");
+                println!("    подтверждено: {}", record.trusted_at);
+                for line in &record.permissions {
+                    println!("    - {line}");
+                }
+            }
+        }
+        return Ok(0);
+    }
+
+    let project = canonical_project(&args.project)?;
+    let config = load_project_config(&project)?;
+    let permissions = trust::requested_permissions(&config);
+    let requires_trust = !permissions.is_empty();
+    let path_text = display_path(&project);
+    let config_path = display_path(&project_config_path(&project));
+
+    if args.revoke {
+        let revoked = trust::revoke_trust(&mut store, &project);
+        if revoked {
+            trust::save_trust_store(&store_path, &store)?;
+        }
+        if args.json {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "project": path_text,
+                    "revoked": revoked,
+                }))?
+            );
+        } else if revoked {
+            println!("Доверие к проекту отозвано: {path_text}");
+        } else {
+            println!("Проект не был в списке доверенных: {path_text}");
+        }
+        return Ok(0);
+    }
+
+    if args.grant {
+        let record = trust::grant_trust(&mut store, &project, &config);
+        trust::save_trust_store(&store_path, &store)?;
+        if args.json {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "project": path_text,
+                    "state": "trusted",
+                    "trusted": true,
+                    "allowed": true,
+                    "requires_trust": requires_trust,
+                    "trusted_at": record.trusted_at,
+                    "fingerprint": record.fingerprint,
+                    "permissions": record.permissions,
+                }))?
+            );
+        } else {
+            println!("Доверие подтверждено: {path_text}");
+            if record.permissions.is_empty() {
+                println!("Опасных разрешений в локальном конфиге нет — доверие не требуется.");
+            } else {
+                println!("Подтверждённые разрешения:");
+                for line in &record.permissions {
+                    println!("  - {line}");
+                }
+            }
+        }
+        return Ok(0);
+    }
+
+    let state = trust::evaluate_trust(&project, &config, &store);
+    let trusted = matches!(state, trust::TrustState::Trusted { .. });
+    if args.json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "project": path_text,
+                "config": config_path,
+                "state": state.as_str(),
+                "trusted": trusted,
+                "allowed": state.allowed(),
+                "requires_trust": requires_trust,
+                "permissions": permissions,
+                "added": state.added(),
+                "removed": state.removed(),
+                "trusted_at": state.record().map(|record| record.trusted_at.clone()),
+            }))?
+        );
+        return Ok(0);
+    }
+
+    println!("Проект: {path_text}");
+    println!("Конфигурация: {config_path}");
+    let state_label = match &state {
+        trust::TrustState::NotRequired => "доверие не требуется (опасных разрешений нет)",
+        trust::TrustState::Trusted { .. } => "доверен",
+        trust::TrustState::Untrusted => "не доверен",
+        trust::TrustState::Changed { .. } => "разрешения изменились после подтверждения",
+    };
+    println!("Статус доверия: {state_label}");
+    if let Some(record) = state.record() {
+        println!("Подтверждено: {}", record.trusted_at);
+    }
+    if permissions.is_empty() {
+        println!("Разрешения из локального конфига: опасных нет.");
+    } else {
+        println!("Разрешения из локального конфига:");
+        for line in &permissions {
+            println!("  - {line}");
+        }
+    }
+    match &state {
+        trust::TrustState::NotRequired | trust::TrustState::Trusted { .. } => {}
+        trust::TrustState::Untrusted => {
+            println!("Проект не доверен. Проверьте разрешения и подтвердите:");
+            println!("  vynx trust --project \"{path_text}\" --grant");
+        }
+        trust::TrustState::Changed { added, removed, .. } => {
+            if !added.is_empty() {
+                println!("Добавлены:");
+                for line in added {
+                    println!("  + {line}");
+                }
+            }
+            if !removed.is_empty() {
+                println!("Удалены:");
+                for line in removed {
+                    println!("  - {line}");
+                }
+            }
+            println!("Подтвердите новые разрешения:");
+            println!("  vynx trust --project \"{path_text}\" --grant");
+        }
+    }
     Ok(0)
 }

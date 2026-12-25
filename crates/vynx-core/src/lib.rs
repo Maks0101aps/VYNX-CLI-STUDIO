@@ -10,6 +10,7 @@ pub mod model;
 pub mod roles;
 pub mod run;
 pub mod store;
+pub mod trust;
 
 pub use error::VynxError;
 pub use model::{AccessMode, FailureKind, ProviderId, RunKind, RunStatus};

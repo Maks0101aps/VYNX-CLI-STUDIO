@@ -154,6 +154,23 @@ impl TestEnv {
     fn history_dir(&self) -> PathBuf {
         self.home.join("history")
     }
+
+    /// Подтвердить доверие проекту с его текущими разрешениями.
+    fn trust_project(&self) {
+        let out = self.run(&["trust", "--project", &self.project_arg(), "--grant"]);
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "не удалось подтвердить доверие к проекту:\n{}",
+            describe(&out)
+        );
+    }
+
+    /// Записать конфиг проекта и подтвердить его разрешения.
+    fn set_project_config(&self, config: &Value) {
+        write_project_config(&self.project, config);
+        self.trust_project();
+    }
 }
 
 impl Drop for TestEnv {
@@ -354,7 +371,7 @@ fn count_run_dirs(env: &TestEnv) -> usize {
 #[test]
 fn doctor_and_providers_report_available_agents() {
     let env = TestEnv::new("doctor");
-    write_project_config(&env.project, &fake_config(json!({})));
+    env.set_project_config(&fake_config(json!({})));
     let project = env.project_arg();
 
     // --- doctor --json ---
@@ -423,7 +440,7 @@ fn doctor_and_providers_report_available_agents() {
 #[test]
 fn doctor_without_available_agents_returns_one() {
     let env = TestEnv::new("doctor-missing");
-    write_project_config(&env.project, &missing_binary_config(&env.root));
+    env.set_project_config(&missing_binary_config(&env.root));
     let project = env.project_arg();
 
     let out = env.run(&["doctor", "--project", &project, "--json"]);
@@ -462,6 +479,8 @@ fn init_creates_template_and_requires_force_to_overwrite() {
         stdout(&out)
     );
     assert!(stdout(&out).contains("vynx doctor"), "{}", stdout(&out));
+    assert!(stdout(&out).contains("vynx trust"), "{}", stdout(&out));
+    assert!(stdout(&out).contains("--grant"), "{}", stdout(&out));
 
     let saved: Value = serde_json::from_str(&fs::read_to_string(&config_path).unwrap()).unwrap();
     assert_eq!(saved["version"], json!(1));
@@ -523,7 +542,7 @@ fn init_creates_template_and_requires_force_to_overwrite() {
 fn run_single_codex_read_only_then_workspace_write() {
     let env = TestEnv::new("run-single");
     init_git_repo(&env.project);
-    write_project_config(&env.project, &fake_config(json!({})));
+    env.set_project_config(&fake_config(json!({})));
     let project = env.project_arg();
 
     // --- read-only: ничего не меняет, пишет историю и логи ---
@@ -722,7 +741,7 @@ fn run_single_codex_read_only_then_workspace_write() {
 #[test]
 fn run_outside_git_repo_reports_untracked_changes() {
     let env = TestEnv::new("run-nogit");
-    write_project_config(&env.project, &fake_config(json!({})));
+    env.set_project_config(&fake_config(json!({})));
     let project = env.project_arg();
 
     let out = env.run(&[
@@ -765,7 +784,7 @@ fn run_outside_git_repo_reports_untracked_changes() {
 #[test]
 fn run_task_sources_stdin_task_file_and_validation() {
     let env = TestEnv::new("run-tasks");
-    write_project_config(&env.project, &fake_config(json!({})));
+    env.set_project_config(&fake_config(json!({})));
     let project = env.project_arg();
 
     // Задача из stdin.
@@ -908,7 +927,7 @@ fn run_task_sources_stdin_task_file_and_validation() {
 #[test]
 fn run_unavailable_agent_fails_before_creating_history() {
     let env = TestEnv::new("run-missing");
-    write_project_config(&env.project, &missing_binary_config(&env.root));
+    env.set_project_config(&missing_binary_config(&env.root));
     let project = env.project_arg();
 
     let out = env.run(&[
@@ -941,7 +960,7 @@ fn run_failures_are_classified_and_saved() {
     // --- квота ---
     let env = TestEnv::new("run-quota");
     init_git_repo(&env.project);
-    write_project_config(&env.project, &fake_config(json!({})));
+    env.set_project_config(&fake_config(json!({})));
     let project = env.project_arg();
 
     let out = env.run_with_env(
@@ -1078,7 +1097,7 @@ fn run_failures_are_classified_and_saved() {
 #[test]
 fn prompt_text_cannot_inject_agent_flags() {
     let env = TestEnv::new("injection");
-    write_project_config(&env.project, &fake_config(json!({})));
+    env.set_project_config(&fake_config(json!({})));
     let project = env.project_arg();
 
     // Gemini: промпт выглядит как флаги, но остаётся одним аргументом --prompt=...
@@ -1175,15 +1194,12 @@ fn project_default_access_and_global_config_merge() {
         }),
     );
     // Проектный конфиг: своя модель и default_access.
-    write_project_config(
-        &env.project,
-        &json!({
-            "version": 1,
-            "name": "Демо",
-            "default_access": "workspace-write",
-            "providers": { "codex": { "model": "project-model" } }
-        }),
-    );
+    env.set_project_config(&json!({
+        "version": 1,
+        "name": "Демо",
+        "default_access": "workspace-write",
+        "providers": { "codex": { "model": "project-model" } }
+    }));
 
     // Модель проекта важнее глобальной, extra_args наследуются, default_access применён.
     let out = env.run_with_env(
@@ -1253,14 +1269,11 @@ fn project_default_access_and_global_config_merge() {
 
     // Непустой extra_args проекта заменяет глобальный.
     env.clear_calls();
-    write_project_config(
-        &env.project,
-        &json!({
-            "version": 1,
-            "default_access": "read-only",
-            "providers": { "codex": { "extra_args": ["--ephemeral"] } }
-        }),
-    );
+    env.set_project_config(&json!({
+        "version": 1,
+        "default_access": "read-only",
+        "providers": { "codex": { "extra_args": ["--ephemeral"] } }
+    }));
     let out = env.run(&[
         "run",
         "--agent",
@@ -1364,13 +1377,221 @@ fn invalid_config_is_reported_with_path_and_reason() {
     );
 
     // Битый глобальный конфиг тоже приводит к понятной ошибке.
-    write_project_config(&env.project, &fake_config(json!({})));
+    env.set_project_config(&fake_config(json!({})));
     write_json(&env.home.join("config.json"), &json!({ "bad": 1 }));
     let out = env.run(&["doctor", "--project", &project]);
     assert_eq!(out.status.code(), Some(1), "{}", describe(&out));
     let message = stderr(&out);
     assert!(message.contains("config.json"), "{message}");
     assert!(message.contains("unknown field"), "{message}");
+}
+
+#[test]
+fn untrusted_project_config_requires_explicit_grant() {
+    let env = TestEnv::new("trust");
+    init_git_repo(&env.project);
+    let project = env.project_arg();
+    write_project_config(&env.project, &fake_config(json!({})));
+
+    // До подтверждения опасный конфиг проекта не используется.
+    let out = env.run(&[
+        "run",
+        "--agent",
+        "codex",
+        "--project",
+        &project,
+        "задача",
+        "--json",
+    ]);
+    assert_eq!(out.status.code(), Some(1), "{}", describe(&out));
+    let message = stderr(&out);
+    assert!(message.contains("Проект не доверен"), "{message}");
+    assert!(message.contains(".vynx"), "{message}");
+    for provider in ["codex", "gemini", "opencode"] {
+        assert!(
+            message.contains(&format!("providers.{provider}.binary = ")),
+            "{message}"
+        );
+    }
+    assert!(message.contains("vynx trust"), "{message}");
+    assert!(stdout(&out).is_empty(), "{}", stdout(&out));
+    assert!(env.calls().is_empty(), "агент не должен запускаться");
+    assert!(!env.history_dir().exists(), "история не должна создаваться");
+
+    // Статус без --grant: доверия нет, показаны запрошенные разрешения.
+    let out = env.run(&["trust", "--project", &project, "--json"]);
+    assert_eq!(out.status.code(), Some(0), "{}", describe(&out));
+    let info = stdout_json(&out);
+    assert_eq!(info["state"], json!("untrusted"));
+    assert_eq!(info["trusted"], json!(false));
+    assert_eq!(info["allowed"], json!(false));
+    assert_eq!(info["requires_trust"], json!(true));
+    let permissions = info["permissions"].as_array().unwrap();
+    assert!(
+        permissions.iter().any(|line| line
+            .as_str()
+            .unwrap()
+            .starts_with("providers.codex.binary = ")),
+        "{permissions:?}"
+    );
+    let canonical_project = info["project"].as_str().unwrap().to_string();
+
+    let out = env.run(&["trust", "--project", &project]);
+    assert_eq!(out.status.code(), Some(0), "{}", describe(&out));
+    let text = stdout(&out);
+    assert!(text.contains("Статус доверия: не доверен"), "{text}");
+    assert!(text.contains("--grant"), "{text}");
+
+    // Явное подтверждение снимает блокировку.
+    let out = env.run(&["trust", "--project", &project, "--grant", "--json"]);
+    assert_eq!(out.status.code(), Some(0), "{}", describe(&out));
+    let granted = stdout_json(&out);
+    assert_eq!(granted["trusted"], json!(true));
+    assert_eq!(granted["allowed"], json!(true));
+    assert_eq!(granted["state"], json!("trusted"));
+
+    let out = env.run(&["trust", "--list", "--json"]);
+    assert_eq!(out.status.code(), Some(0), "{}", describe(&out));
+    let list = stdout_json(&out);
+    let entries = list.as_array().unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0]["path"], json!(canonical_project));
+
+    let out = env.run(&[
+        "run",
+        "--agent",
+        "codex",
+        "--project",
+        &project,
+        "задача",
+        "--json",
+    ]);
+    assert_eq!(out.status.code(), Some(0), "{}", describe(&out));
+    let record = stdout_record(&out);
+    assert_eq!(record.status, RunStatus::Succeeded);
+    assert_eq!(env.calls().len(), 1);
+
+    // Изменение опасного разрешения в конфиге делает доверие устаревшим.
+    env.clear_calls();
+    let mut changed = fake_config(json!({}));
+    changed["providers"]["codex"]["extra_args"] = json!(["--color", "never"]);
+    write_project_config(&env.project, &changed);
+    let out = env.run(&[
+        "run",
+        "--agent",
+        "codex",
+        "--project",
+        &project,
+        "задача",
+        "--json",
+    ]);
+    assert_eq!(out.status.code(), Some(1), "{}", describe(&out));
+    let message = stderr(&out);
+    assert!(message.contains("устарело"), "{message}");
+    assert!(
+        message.contains("+ providers.codex.extra_args = [\"--color\" \"never\"]"),
+        "{message}"
+    );
+    assert!(env.calls().is_empty(), "агент не должен запускаться");
+    assert_eq!(count_run_dirs(&env), 1, "новая запись не создаётся");
+
+    let out = env.run(&["trust", "--project", &project, "--json"]);
+    assert_eq!(out.status.code(), Some(0), "{}", describe(&out));
+    let stale = stdout_json(&out);
+    assert_eq!(stale["state"], json!("changed"));
+    assert_eq!(stale["trusted"], json!(false));
+    assert_eq!(stale["allowed"], json!(false));
+    assert_eq!(
+        stale["added"],
+        json!(["providers.codex.extra_args = [\"--color\" \"never\"]"])
+    );
+    assert_eq!(stale["removed"], json!([]));
+
+    // Повторное подтверждение и изменение только модели доверие не сбрасывает.
+    let out = env.run(&["trust", "--project", &project, "--grant"]);
+    assert_eq!(out.status.code(), Some(0), "{}", describe(&out));
+
+    let mut safe_edit = changed.clone();
+    safe_edit["providers"]["codex"]["model"] = json!("gpt-test");
+    safe_edit["name"] = json!("Новое имя");
+    write_project_config(&env.project, &safe_edit);
+    let out = env.run(&["trust", "--project", &project, "--json"]);
+    assert_eq!(out.status.code(), Some(0), "{}", describe(&out));
+    let info = stdout_json(&out);
+    assert_eq!(info["state"], json!("trusted"));
+    assert_eq!(info["allowed"], json!(true));
+
+    let out = env.run(&[
+        "run",
+        "--agent",
+        "codex",
+        "--project",
+        &project,
+        "задача",
+        "--json",
+    ]);
+    assert_eq!(out.status.code(), Some(0), "{}", describe(&out));
+    assert_eq!(env.calls().len(), 1);
+
+    // Отзыв доверия снова блокирует запуск.
+    env.clear_calls();
+    let out = env.run(&["trust", "--project", &project, "--revoke"]);
+    assert_eq!(out.status.code(), Some(0), "{}", describe(&out));
+    assert!(stdout(&out).contains("отозвано"), "{}", stdout(&out));
+    let out = env.run(&["run", "--agent", "codex", "--project", &project, "задача"]);
+    assert_eq!(out.status.code(), Some(1), "{}", describe(&out));
+    assert!(
+        stderr(&out).contains("Проект не доверен"),
+        "{}",
+        stderr(&out)
+    );
+    assert!(env.calls().is_empty());
+}
+
+#[test]
+fn safe_project_config_needs_no_trust_and_uses_global_binaries() {
+    let env = TestEnv::new("trust-safe");
+    init_git_repo(&env.project);
+    write_json(
+        &env.home.join("config.json"),
+        &json!({ "providers": fake_providers() }),
+    );
+    // Опасных полей нет: binary берётся из глобального конфига, доступ read-only.
+    write_project_config(
+        &env.project,
+        &json!({
+            "version": 1,
+            "name": "Безопасный",
+            "default_access": "read-only",
+            "providers": { "codex": { "model": "project-model" } }
+        }),
+    );
+    let project = env.project_arg();
+
+    let out = env.run(&["trust", "--project", &project, "--json"]);
+    assert_eq!(out.status.code(), Some(0), "{}", describe(&out));
+    let info = stdout_json(&out);
+    assert_eq!(info["state"], json!("not_required"));
+    assert_eq!(info["allowed"], json!(true));
+    assert_eq!(info["requires_trust"], json!(false));
+
+    let out = env.run(&[
+        "run",
+        "--agent",
+        "codex",
+        "--project",
+        &project,
+        "задача",
+        "--json",
+    ]);
+    assert_eq!(out.status.code(), Some(0), "{}", describe(&out));
+    let record = stdout_record(&out);
+    assert_eq!(record.status, RunStatus::Succeeded);
+    assert_eq!(record.project.name, "Безопасный");
+    assert_eq!(record.steps[0].model.as_deref(), Some("project-model"));
+    assert_eq!(record.steps[0].access, AccessMode::ReadOnly);
+    assert_eq!(env.calls().len(), 1);
+    assert_same_dir(&call_cwd(&env.calls()[0]), &env.project);
 }
 
 // ---------------------------------------------------------------------------
@@ -1381,7 +1602,7 @@ fn invalid_config_is_reported_with_path_and_reason() {
 fn team_plan_shows_chain_and_availability_without_running() {
     let env = TestEnv::new("team-plan");
     init_git_repo(&env.project);
-    write_project_config(&env.project, &fake_config(json!({})));
+    env.set_project_config(&fake_config(json!({})));
     let project = env.project_arg();
 
     // --- текст ---
@@ -1425,7 +1646,7 @@ fn team_plan_shows_chain_and_availability_without_running() {
     let mut config = fake_config(json!({}));
     config["providers"]["opencode"]["binary"] =
         json!(env.root.join("нет-opencode").to_string_lossy());
-    write_project_config(&env.project, &config);
+    env.set_project_config(&config);
     let out = env.run(&["team", "run", "--project", &project, "--plan"]);
     assert_eq!(out.status.code(), Some(0), "{}", describe(&out));
     let plan = stdout(&out);
@@ -1444,7 +1665,7 @@ fn team_plan_shows_chain_and_availability_without_running() {
 fn team_run_executes_chain_and_passes_previous_outputs() {
     let env = TestEnv::new("team-run");
     init_git_repo(&env.project);
-    write_project_config(&env.project, &fake_config(json!({})));
+    env.set_project_config(&fake_config(json!({})));
     let project = env.project_arg();
     let task = "Добавь ретраи в HTTP-клиент";
 
@@ -1705,23 +1926,20 @@ fn team_run_executes_chain_and_passes_previous_outputs() {
 fn team_with_custom_roles_and_access_overrides() {
     let env = TestEnv::new("team-custom");
     init_git_repo(&env.project);
-    write_project_config(
-        &env.project,
-        &fake_config(json!({
-            "team": [
-                { "role": "planner", "agent": "gemini" },
-                { "role": "builder", "agent": "codex", "access": "read-only" },
-                {
-                    "role": "custom",
-                    "name": "security",
-                    "agent": "opencode",
-                    "instructions": "Проверь изменения на утечки секретов."
-                },
-                { "role": "fixer", "agent": "codex" },
-                { "role": "reviewer", "agent": "gemini", "instructions": "Финальная проверка: коротко." }
-            ]
-        })),
-    );
+    env.set_project_config(&fake_config(json!({
+        "team": [
+            { "role": "planner", "agent": "gemini" },
+            { "role": "builder", "agent": "codex", "access": "read-only" },
+            {
+                "role": "custom",
+                "name": "security",
+                "agent": "opencode",
+                "instructions": "Проверь изменения на утечки секретов."
+            },
+            { "role": "fixer", "agent": "codex" },
+            { "role": "reviewer", "agent": "gemini", "instructions": "Финальная проверка: коротко." }
+        ]
+    })));
     let project = env.project_arg();
 
     // План: доступы по умолчанию для ролей и явное переопределение builder → read-only.
@@ -1843,7 +2061,7 @@ fn team_with_custom_roles_and_access_overrides() {
 fn team_stops_on_failed_step_and_marks_rest_pending() {
     let env = TestEnv::new("team-fail");
     init_git_repo(&env.project);
-    write_project_config(&env.project, &fake_config(json!({})));
+    env.set_project_config(&fake_config(json!({})));
     let project = env.project_arg();
 
     // --- квота на шаге builder: reviewer не запускается ---
@@ -1974,7 +2192,7 @@ fn team_preflight_rejects_unavailable_agent_without_creating_run() {
     let mut config = fake_config(json!({}));
     config["providers"]["opencode"]["binary"] =
         json!(env.root.join("нет-opencode").to_string_lossy());
-    write_project_config(&env.project, &config);
+    env.set_project_config(&config);
     let project = env.project_arg();
 
     let out = env.run(&["team", "run", "--project", &project, "задача", "--json"]);
@@ -1993,7 +2211,7 @@ fn team_preflight_rejects_unavailable_agent_without_creating_run() {
     // Даже первая пара доступных агентов не должна запускаться до проверки всех.
     let mut config = fake_config(json!({}));
     config["providers"]["gemini"]["binary"] = json!(env.root.join("нет-gemini").to_string_lossy());
-    write_project_config(&env.project, &config);
+    env.set_project_config(&config);
     let out = env.run(&["team", "run", "--project", &project, "задача"]);
     assert_eq!(out.status.code(), Some(1), "{}", describe(&out));
     assert!(stderr(&out).contains("Gemini"), "{}", stderr(&out));
@@ -2008,7 +2226,7 @@ fn team_preflight_rejects_unavailable_agent_without_creating_run() {
 fn history_lists_filters_and_shows_runs() {
     let env = TestEnv::new("history");
     init_git_repo(&env.project);
-    write_project_config(&env.project, &fake_config(json!({})));
+    env.set_project_config(&fake_config(json!({})));
     let project = env.project_arg();
 
     // Пустая история.
@@ -2185,7 +2403,7 @@ fn history_lists_filters_and_shows_runs() {
 fn history_keeps_failed_and_cancelled_free_records_with_logs() {
     let env = TestEnv::new("history-failed");
     init_git_repo(&env.project);
-    write_project_config(&env.project, &fake_config(json!({})));
+    env.set_project_config(&fake_config(json!({})));
     let project = env.project_arg();
 
     let out = env.run_with_env(
