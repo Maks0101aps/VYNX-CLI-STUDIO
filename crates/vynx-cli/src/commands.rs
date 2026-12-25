@@ -248,6 +248,9 @@ async fn cmd_doctor(args: DoctorArgs) -> Result<i32, VynxError> {
             if let Some(binary) = &status.binary {
                 println!("       {binary}");
             }
+            if let Some(warning) = &status.warning {
+                println!("       предупреждение: {warning}");
+            }
         } else if let Some(binary) = &status.binary {
             println!(
                 "[!!]   {} ({}) — найден, но не запускается: {binary}",
@@ -301,6 +304,9 @@ async fn cmd_providers(args: ProvidersArgs) -> Result<i32, VynxError> {
                     status.version.as_deref().unwrap_or("версия неизвестна"),
                     status.binary.as_deref().unwrap_or(&status.requested)
                 );
+                if let Some(warning) = &status.warning {
+                    println!("     предупреждение: {warning}");
+                }
             } else {
                 println!(
                     "[--] {:<8} недоступен — {}",
@@ -362,6 +368,7 @@ async fn cmd_run(args: RunArgs) -> Result<i32, VynxError> {
         .unwrap_or(AccessMode::ReadOnly);
     let config = provider_cfg(&configs, provider);
     let timeout_secs = step_timeout(args.timeout, &config);
+    let plain_text = args.plain_text || config.plain_text;
 
     let model_override = match args.model.as_deref() {
         Some(value) => match value.trim() {
@@ -455,6 +462,7 @@ async fn cmd_run(args: RunArgs) -> Result<i32, VynxError> {
         access,
         config,
         model_override,
+        plain_text,
         timeout_secs,
         log_dir: run_dir.join(&log_rel),
         cancel: cancel_rx,
@@ -722,6 +730,7 @@ async fn cmd_team_run(args: TeamRunArgs) -> Result<i32, VynxError> {
         let access = record.steps[index].access;
         let cfg = provider_cfg(&configs, provider);
         let timeout_secs = step_timeout(args.timeout, &cfg);
+        let plain_text = args.plain_text || cfg.plain_text;
         let log_rel = record.steps[index]
             .log_dir
             .clone()
@@ -767,6 +776,7 @@ async fn cmd_team_run(args: TeamRunArgs) -> Result<i32, VynxError> {
             access,
             config: cfg,
             model_override: None,
+            plain_text,
             timeout_secs,
             log_dir: run_dir.join(&log_rel),
             cancel: cancel_rx.clone(),

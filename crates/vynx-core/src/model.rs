@@ -200,6 +200,9 @@ pub enum FailureKind {
     Auth,
     CommandNotFound,
     Timeout,
+    /// CLI завершился успешно, но его вывод не удалось разобрать как
+    /// ожидаемый структурированный ответ (битый JSON, нет итогового поля).
+    InvalidResponse,
     Other,
 }
 
@@ -210,6 +213,7 @@ impl FailureKind {
             FailureKind::Auth => "похоже, требуется вход в аккаунт",
             FailureKind::CommandNotFound => "похоже, не найдена команда",
             FailureKind::Timeout => "похоже на таймаут",
+            FailureKind::InvalidResponse => "некорректный или неполный структурированный ответ CLI",
             FailureKind::Other => "ошибка",
         }
     }

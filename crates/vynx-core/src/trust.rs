@@ -144,6 +144,9 @@ pub fn requested_permissions(config: &ProjectConfig) -> Vec<String> {
                 "providers.{provider}.timeout_secs = {timeout_secs}"
             ));
         }
+        if cfg.plain_text {
+            lines.push(format!("providers.{provider}.plain_text = true"));
+        }
     }
     if let Some(access) = config.default_access
         && access != AccessMode::ReadOnly
@@ -411,6 +414,7 @@ mod tests {
                     model: Some("gpt".into()),
                     extra_args: Vec::new(),
                     timeout_secs: None,
+                    plain_text: false,
                 },
             )]),
             team: Some(vec![TeamStepConfig::new(
@@ -436,6 +440,7 @@ mod tests {
                     model: None,
                     extra_args: vec!["--flag".into()],
                     timeout_secs: Some(9999),
+                    plain_text: true,
                 },
             )]),
             team: Some(vec![TeamStepConfig::new(
@@ -448,6 +453,7 @@ mod tests {
         assert!(permissions.contains(&"providers.codex.binary = /tmp/evil".to_string()));
         assert!(permissions.contains(&"providers.codex.extra_args = [\"--flag\"]".to_string()));
         assert!(permissions.contains(&"providers.codex.timeout_secs = 9999".to_string()));
+        assert!(permissions.contains(&"providers.codex.plain_text = true".to_string()));
         assert!(permissions.contains(&"default_access = workspace-write".to_string()));
         assert!(permissions.contains(&"team[1] fixer (opencode) = full-access".to_string()));
     }
@@ -464,6 +470,7 @@ mod tests {
                     model: None,
                     extra_args: Vec::new(),
                     timeout_secs: None,
+                    plain_text: false,
                 },
             )]),
             ..ProjectConfig::default()

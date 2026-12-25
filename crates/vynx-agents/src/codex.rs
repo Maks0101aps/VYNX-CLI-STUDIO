@@ -105,6 +105,8 @@ pub struct CodexParser {
     soft_error: Option<String>,
     usage: Option<Usage>,
     saw_structured: bool,
+    /// Битые JSON-строки или неожиданный формат строки протокола.
+    invalid: Option<String>,
 }
 
 #[cfg(test)]
@@ -116,7 +118,21 @@ impl CodexParser {
 
 impl OutputParser for CodexParser {
     fn feed_line(&mut self, line: &str) -> Vec<AgentEvent> {
-        let Some(value) = parse_json_line(line) else {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            return Vec::new();
+        }
+        let Some(value) = parse_json_line(trimmed) else {
+            // Строки логов не начинаются с JSON-скобок и игнорируются, но
+            // битый JSON — признак некорректного протокола/версии CLI.
+            if trimmed.starts_with('{') || trimmed.starts_with('[') {
+                self.invalid.get_or_insert_with(|| {
+                    format!(
+                        "некорректная JSON-строка в выводе Codex: {}",
+                        shorten(trimmed, 120)
+                    )
+                });
+            }
             return Vec::new();
         };
         self.saw_structured = true;
@@ -250,11 +266,18 @@ impl OutputParser for CodexParser {
             None if final_text.is_none() => self.soft_error,
             None => None,
         };
+        let invalid = self.invalid.or_else(|| {
+            (self.saw_structured && error.is_none() && final_text.is_none()).then(|| {
+                "в JSONL-выводе Codex нет итогового ответа (item.completed с item.type = agent_message)"
+                    .to_string()
+            })
+        });
         ParseOutcome {
             final_text,
             error,
             usage: self.usage,
             saw_structured: self.saw_structured,
+            invalid,
         }
     }
 }
@@ -497,5 +520,58 @@ mod tests {
         let outcome = parser.finish_outcome(Some(0), "просто текст");
         assert!(!outcome.saw_structured);
         assert!(outcome.final_text.is_none());
+        // Обычный текст — не битый JSON: решение принимает строгий режим раннера.
+        assert!(outcome.invalid.is_none());
+    }
+
+    #[test]
+    fn malformed_json_line_marks_response_invalid() {
+        let mut parser = CodexParser::default();
+        assert!(
+            parser
+                .feed_line(r#"{"type":"item.completed","broken":"#)
+                .is_empty()
+        );
+        let outcome = parser.finish_outcome(Some(0), "");
+        assert!(!outcome.saw_structured);
+        let invalid = outcome.invalid.expect("битый JSON должен пометить ответ");
+        assert!(invalid.contains("некорректная JSON-строка"), "{invalid}");
+        assert!(invalid.contains("Codex"), "{invalid}");
+    }
+
+    #[test]
+    fn structured_output_without_answer_is_invalid() {
+        let mut parser = CodexParser::default();
+        parser.feed_line(r#"{"type":"thread.started","thread_id":"t1"}"#);
+        parser
+            .feed_line(r#"{"type":"turn.completed","usage":{"input_tokens":5,"output_tokens":0}}"#);
+        let outcome = parser.finish_outcome(Some(0), "");
+        assert!(outcome.saw_structured);
+        assert!(outcome.final_text.is_none());
+        let invalid = outcome.invalid.expect("нет agent_message — ответ неполный");
+        assert!(invalid.contains("agent_message"), "{invalid}");
+    }
+
+    #[test]
+    fn malformed_line_after_answer_still_marks_response_invalid() {
+        let mut parser = CodexParser::default();
+        parser.feed_line(
+            r#"{"type":"item.completed","item":{"type":"agent_message","text":"ответ"}}"#,
+        );
+        parser.feed_line("{not json");
+        let outcome = parser.finish_outcome(Some(0), "");
+        assert_eq!(outcome.final_text.as_deref(), Some("ответ"));
+        assert!(outcome.invalid.is_some());
+    }
+
+    #[test]
+    fn valid_structured_output_is_not_invalid() {
+        let mut parser = CodexParser::default();
+        parser.feed_line(
+            r#"{"type":"item.completed","item":{"type":"agent_message","text":"ответ"}}"#,
+        );
+        let outcome = parser.finish_outcome(Some(0), "");
+        assert_eq!(outcome.final_text.as_deref(), Some("ответ"));
+        assert!(outcome.invalid.is_none());
     }
 }

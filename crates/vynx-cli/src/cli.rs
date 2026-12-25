@@ -158,6 +158,9 @@ pub struct RunArgs {
     /// Лимит времени на выполнение шага в секундах (перекрывает timeout_secs из конфига; по умолчанию 600)
     #[arg(long, value_name = "SECONDS", value_parser = clap::value_parser!(u64).range(1..))]
     pub timeout: Option<u64>,
+    /// Режим совместимости: принимать обычный текст stdout как ответ, если CLI не вывел структурированный JSON
+    #[arg(long)]
+    pub plain_text: bool,
     /// Вывести итоговую запись запуска в JSON (ход работы не печатается)
     #[arg(long)]
     pub json: bool,
@@ -191,6 +194,9 @@ pub struct TeamRunArgs {
     /// Лимит времени на каждый шаг в секундах (перекрывает timeout_secs из конфига; по умолчанию 600)
     #[arg(long, value_name = "SECONDS", value_parser = clap::value_parser!(u64).range(1..))]
     pub timeout: Option<u64>,
+    /// Режим совместимости: принимать обычный текст stdout как ответ, если CLI не вывел структурированный JSON
+    #[arg(long)]
+    pub plain_text: bool,
     /// Вывести итоговую запись запуска в JSON (ход работы не печатается)
     #[arg(long)]
     pub json: bool,

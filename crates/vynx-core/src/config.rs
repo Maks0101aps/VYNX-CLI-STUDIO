@@ -14,6 +14,8 @@ use crate::roles::{RoleKind, default_access_for_role, default_team};
 /// `model` — необязательная модель, передаётся в родном формате CLI.
 /// `extra_args` — дополнительные аргументы, которые добавляются в конец
 /// командной строки агента (например, флаги выбора профиля).
+/// `plain_text` — явный режим совместимости: разрешить принимать обычный
+/// текст stdout как итоговый ответ, если CLI не дал структурированного ответа.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ProviderConfig {
@@ -24,6 +26,15 @@ pub struct ProviderConfig {
     /// используется значение по умолчанию (10 минут).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub timeout_secs: Option<u64>,
+    /// Режим совместимости для CLI со старым/текстовым выводом: если
+    /// структурированного ответа нет, принять stdout как обычный текст.
+    /// По умолчанию `false`: такой ответ считается `invalid_response`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub plain_text: bool,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 impl ProviderConfig {
@@ -46,11 +57,16 @@ impl ProviderConfig {
         let timeout_secs = project
             .and_then(|cfg| cfg.timeout_secs)
             .or_else(|| global.and_then(|cfg| cfg.timeout_secs));
+        // Режим совместимости — ослабление строгой проверки; включается,
+        // если его запросил проект или глобальный конфиг.
+        let plain_text = project.map(|cfg| cfg.plain_text).unwrap_or(false)
+            || global.map(|cfg| cfg.plain_text).unwrap_or(false);
         ProviderConfig {
             binary,
             model,
             extra_args,
             timeout_secs,
+            plain_text,
         }
     }
 }
@@ -374,30 +390,39 @@ mod tests {
             model: Some("global-model".into()),
             extra_args: vec!["--global".into()],
             timeout_secs: Some(120),
+            plain_text: true,
         };
         let project = ProviderConfig {
             binary: None,
             model: Some("project-model".into()),
             extra_args: vec![],
             timeout_secs: None,
+            plain_text: false,
         };
         let merged = ProviderConfig::merge(Some(&global), Some(&project));
         assert_eq!(merged.binary.as_deref(), Some("/global/codex"));
         assert_eq!(merged.model.as_deref(), Some("project-model"));
         assert_eq!(merged.extra_args, vec!["--global".to_string()]);
         assert_eq!(merged.timeout_secs, Some(120));
+        assert!(merged.plain_text);
 
         let project_with_args = ProviderConfig {
             binary: Some("/project/codex".into()),
             model: None,
             extra_args: vec!["--project".into()],
             timeout_secs: Some(30),
+            plain_text: true,
         };
         let merged = ProviderConfig::merge(Some(&global), Some(&project_with_args));
         assert_eq!(merged.binary.as_deref(), Some("/project/codex"));
         assert_eq!(merged.model.as_deref(), Some("global-model"));
         assert_eq!(merged.extra_args, vec!["--project".to_string()]);
         assert_eq!(merged.timeout_secs, Some(30));
+        assert!(merged.plain_text);
+
+        // Без режима совместимости в обоих конфигах он выключен.
+        let merged = ProviderConfig::merge(None, None);
+        assert!(!merged.plain_text);
     }
 
     #[test]

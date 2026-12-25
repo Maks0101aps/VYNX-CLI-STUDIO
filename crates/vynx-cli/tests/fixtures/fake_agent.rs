@@ -8,7 +8,11 @@
 //!
 //! Управление поведением через переменные окружения:
 //!   FAKE_LOG            — файл, куда дописывается JSON-строка о каждом вызове;
-//!   FAKE_MODE           — ok | quota | auth | exit1 | empty | sleep (по умолчанию ok);
+//!   FAKE_MODE           — ok | quota | auth | exit1 | empty | sleep | malformed | plain | missing
+//!                         (по умолчанию ok);
+//!                         malformed — битый JSON при коде 0, plain — обычный текст,
+//!                         missing — структурированный вывод без итогового ответа;
+//!   FAKE_VERSION        — строка, которую печатает `--version` (по умолчанию `fake-agent 1.0.0`);
 //!   FAKE_FAIL_PROVIDER  — если задан, режим из FAKE_FAIL_MODE применяется только к нему;
 //!   FAKE_FAIL_MODE      — режим сбоя для FAKE_FAIL_PROVIDER;
 //!   FAKE_WRITE_FILE     — файл в папке проекта, который «меняет» Codex в режиме
@@ -50,7 +54,10 @@ fn main() -> ExitCode {
 
     // Проверка доступности из VYNX: `fake-agent --version`.
     if args.iter().any(|arg| arg == "--version") {
-        println!("fake-agent 1.0.0");
+        println!(
+            "{}",
+            env::var("FAKE_VERSION").unwrap_or_else(|_| "fake-agent 1.0.0".to_string())
+        );
         return ExitCode::SUCCESS;
     }
 
@@ -121,6 +128,18 @@ fn main() -> ExitCode {
         "empty" => {
             return ExitCode::SUCCESS;
         }
+        "malformed" => {
+            println!("{{\"type\":\"item.completed\",\"broken\":");
+            return ExitCode::SUCCESS;
+        }
+        "plain" => {
+            println!("обычный текст от фейкового агента {provider} (не JSON)");
+            return ExitCode::SUCCESS;
+        }
+        "missing" => {
+            emit_missing_answer(&provider);
+            return ExitCode::SUCCESS;
+        }
         _ => {}
     }
 
@@ -158,6 +177,25 @@ fn main() -> ExitCode {
         }
     }
     ExitCode::SUCCESS
+}
+
+fn emit_missing_answer(provider: &str) {
+    match provider {
+        "codex" => {
+            println!("{{\"type\":\"thread.started\",\"thread_id\":\"fake-thread\"}}");
+            println!(
+                "{{\"type\":\"turn.completed\",\"usage\":{{\"input_tokens\":5,\"output_tokens\":0}}}}"
+            );
+        }
+        "gemini" => println!("{{\"session_id\":\"fake-gemini\",\"stats\":{{}}}}"),
+        "opencode" => {
+            println!("{{\"type\":\"step_start\",\"part\":{{\"type\":\"step-start\"}}}}");
+            println!(
+                "{{\"type\":\"step_finish\",\"part\":{{\"type\":\"step-finish\",\"reason\":\"stop\"}}}}"
+            );
+        }
+        _ => {}
+    }
 }
 
 fn detect_provider(args: &[String]) -> String {

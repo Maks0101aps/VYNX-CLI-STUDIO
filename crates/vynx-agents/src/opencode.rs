@@ -135,6 +135,8 @@ pub struct OpenCodeParser {
     soft_error: Option<String>,
     usage: UsageAccumulator,
     saw_structured: bool,
+    /// Битые JSON-строки или неожиданный формат строки протокола.
+    invalid: Option<String>,
 }
 
 #[cfg(test)]
@@ -146,7 +148,21 @@ impl OpenCodeParser {
 
 impl OutputParser for OpenCodeParser {
     fn feed_line(&mut self, line: &str) -> Vec<AgentEvent> {
-        let Some(value) = parse_json_line(line) else {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            return Vec::new();
+        }
+        let Some(value) = parse_json_line(trimmed) else {
+            // Строки логов игнорируются, а битый JSON — признак проблемы
+            // протокола или несовместимой версии CLI.
+            if trimmed.starts_with('{') || trimmed.starts_with('[') {
+                self.invalid.get_or_insert_with(|| {
+                    format!(
+                        "некорректная JSON-строка в выводе OpenCode: {}",
+                        shorten(trimmed, 120)
+                    )
+                });
+            }
             return Vec::new();
         };
         self.saw_structured = true;
@@ -238,11 +254,16 @@ impl OutputParser for OpenCodeParser {
             None if final_text.is_none() => self.soft_error,
             None => None,
         };
+        let invalid = self.invalid.or_else(|| {
+            (self.saw_structured && error.is_none() && final_text.is_none())
+                .then(|| "в JSONL-выводе OpenCode нет события text с итоговым ответом".to_string())
+        });
         ParseOutcome {
             final_text,
             error,
             usage: self.usage.into_usage(),
             saw_structured: self.saw_structured,
+            invalid,
         }
     }
 }
@@ -463,5 +484,33 @@ mod tests {
         let outcome = parser.finish_outcome(Some(0), "INFO server started");
         assert!(!outcome.saw_structured);
         assert!(outcome.final_text.is_none());
+        assert!(outcome.invalid.is_none());
+    }
+
+    #[test]
+    fn malformed_json_line_marks_response_invalid() {
+        let mut parser = OpenCodeParser::default();
+        assert!(
+            parser
+                .feed_line(r#"{"type":"text","part":{"text":"#)
+                .is_empty()
+        );
+        let outcome = parser.finish_outcome(Some(0), "");
+        assert!(!outcome.saw_structured);
+        let invalid = outcome.invalid.expect("битый JSON должен пометить ответ");
+        assert!(invalid.contains("некорректная JSON-строка"), "{invalid}");
+        assert!(invalid.contains("OpenCode"), "{invalid}");
+    }
+
+    #[test]
+    fn structured_output_without_text_is_invalid() {
+        let mut parser = OpenCodeParser::default();
+        parser.feed_line(r#"{"type":"step_start","part":{"type":"step-start"}}"#);
+        parser.feed_line(r#"{"type":"step_finish","part":{"type":"step-finish"}}"#);
+        let outcome = parser.finish_outcome(Some(0), "");
+        assert!(outcome.saw_structured);
+        assert!(outcome.final_text.is_none());
+        let invalid = outcome.invalid.expect("нет text — ответ неполный");
+        assert!(invalid.contains("text"), "{invalid}");
     }
 }

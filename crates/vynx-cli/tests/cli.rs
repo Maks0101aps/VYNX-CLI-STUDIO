@@ -92,6 +92,7 @@ impl TestEnv {
             .env_remove("FAKE_FAIL_MODE")
             .env_remove("FAKE_WRITE_FILE")
             .env_remove("FAKE_WRITE_CONTENT")
+            .env_remove("FAKE_VERSION")
             .stdin(Stdio::null());
         cmd
     }
@@ -1812,6 +1813,386 @@ fn timeout_stops_agent_and_marks_step_timeout() {
     assert_eq!(out.status.code(), Some(2), "{}", describe(&out));
 }
 
+#[test]
+fn strict_parsing_rejects_malformed_and_missing_answers() {
+    let env = TestEnv::new("strict-parsing");
+    init_git_repo(&env.project);
+    env.set_project_config(&fake_config(json!({})));
+    let project = env.project_arg();
+
+    let cases: &[(&str, &str, &str)] = &[
+        ("codex", "malformed", "некорректная JSON-строка"),
+        ("codex", "missing", "agent_message"),
+        ("gemini", "malformed", "некорректный JSON"),
+        ("gemini", "missing", "response"),
+        ("opencode", "malformed", "некорректная JSON-строка"),
+        ("opencode", "missing", "text"),
+        ("gemini", "plain", "обычный текст"),
+    ];
+    for (agent, mode, needle) in cases {
+        env.clear_calls();
+        let out = env.run_with_env(
+            &[
+                "run",
+                "--agent",
+                agent,
+                "--project",
+                &project,
+                "строгая проверка",
+                "--json",
+            ],
+            &[("FAKE_MODE", mode)],
+        );
+        let context = format!("{agent}/{mode}");
+        assert_eq!(out.status.code(), Some(1), "{context}: {}", describe(&out));
+        let record = stdout_record(&out);
+        assert_eq!(record.status, RunStatus::Failed, "{context}");
+        let step = &record.steps[0];
+        assert_eq!(step.status, RunStatus::Failed, "{context}");
+        assert_eq!(step.exit_code, Some(0), "{context}");
+        assert_eq!(
+            step.failure_kind,
+            Some(vynx_core::FailureKind::InvalidResponse),
+            "{context}: {:?}",
+            step.error
+        );
+        assert_eq!(step.final_response, None, "{context}");
+        let error = step.error.as_deref().expect("должна быть причина");
+        assert!(error.contains(needle), "{context}: {error}");
+        let hint = step.hint.as_deref().expect("должна быть подсказка");
+        assert!(hint.contains("--plain-text"), "{context}: {hint}");
+        assert!(
+            hint.contains(&format!("providers.{agent}.plain_text = true")),
+            "{context}: {hint}"
+        );
+        assert!(hint.contains("vynx doctor"), "{context}: {hint}");
+        assert_eq!(
+            env.calls().len(),
+            1,
+            "{context}: агент запускается один раз"
+        );
+
+        let run_dir = env.history_dir().join(&record.id);
+        assert!(
+            run_dir
+                .join("steps")
+                .join("01-task")
+                .join("stdout.log")
+                .exists(),
+            "{context}: логи шага должны сохраняться"
+        );
+    }
+}
+
+#[test]
+fn plain_text_compatibility_mode_is_explicit() {
+    let env = TestEnv::new("plain-text");
+    init_git_repo(&env.project);
+    let project = env.project_arg();
+
+    // 1. Режим из конфига проекта (проект должен быть подтверждён).
+    let mut config = fake_config(json!({}));
+    config["providers"]["codex"]["plain_text"] = json!(true);
+    env.set_project_config(&config);
+    let out = env.run_with_env(
+        &[
+            "run",
+            "--agent",
+            "codex",
+            "--project",
+            &project,
+            "текст",
+            "--json",
+        ],
+        &[("FAKE_MODE", "plain")],
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", describe(&out));
+    let record = stdout_record(&out);
+    assert_eq!(record.status, RunStatus::Succeeded);
+    assert_eq!(
+        record.steps[0].final_response.as_deref(),
+        Some("обычный текст от фейкового агента codex (не JSON)")
+    );
+    assert_eq!(record.steps[0].failure_kind, None);
+
+    // 2. Конфиг Gemini тоже поддерживает режим совместимости.
+    let mut config = fake_config(json!({}));
+    config["providers"]["gemini"]["plain_text"] = json!(true);
+    env.set_project_config(&config);
+    env.clear_calls();
+    let out = env.run_with_env(
+        &[
+            "run",
+            "--agent",
+            "gemini",
+            "--project",
+            &project,
+            "текст",
+            "--json",
+        ],
+        &[("FAKE_MODE", "plain")],
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", describe(&out));
+    let record = stdout_record(&out);
+    assert!(
+        record.steps[0]
+            .final_response
+            .as_deref()
+            .unwrap()
+            .contains("фейкового агента gemini")
+    );
+
+    // 3. Флаг --plain-text включает режим без правки конфига.
+    env.set_project_config(&fake_config(json!({})));
+    env.clear_calls();
+    let out = env.run_with_env(
+        &[
+            "run",
+            "--agent",
+            "opencode",
+            "--project",
+            &project,
+            "текст",
+            "--plain-text",
+            "--json",
+        ],
+        &[("FAKE_MODE", "plain")],
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", describe(&out));
+    let record = stdout_record(&out);
+    assert!(
+        record.steps[0]
+            .final_response
+            .as_deref()
+            .unwrap()
+            .contains("фейкового агента opencode")
+    );
+
+    // 4. В команде флаг применяется ко всем шагам.
+    env.clear_calls();
+    let out = env.run_with_env(
+        &[
+            "team",
+            "run",
+            "--project",
+            &project,
+            "общая задача",
+            "--plain-text",
+            "--json",
+        ],
+        &[("FAKE_MODE", "plain")],
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", describe(&out));
+    let record = stdout_record(&out);
+    assert_eq!(record.status, RunStatus::Succeeded);
+    assert_eq!(
+        record
+            .steps
+            .iter()
+            .map(|step| step.status)
+            .collect::<Vec<_>>(),
+        [RunStatus::Succeeded; 3]
+    );
+    for step in &record.steps {
+        assert!(
+            step.final_response
+                .as_deref()
+                .unwrap()
+                .contains("обычный текст"),
+            "шаг {}: {:?}",
+            step.index,
+            step.final_response
+        );
+    }
+    assert_eq!(env.calls().len(), 3);
+}
+
+#[test]
+fn plain_text_in_project_config_requires_trust() {
+    let env = TestEnv::new("plain-trust");
+    // Глобальный конфиг принадлежит пользователю: бинарники фейковых агентов
+    // задаются там, а проектный конфиг просит только режим совместимости.
+    write_json(
+        &env.home.join("config.json"),
+        &json!({ "providers": fake_providers() }),
+    );
+    let project = env.project_arg();
+    write_project_config(
+        &env.project,
+        &json!({
+            "version": 1,
+            "providers": { "codex": { "plain_text": true } }
+        }),
+    );
+
+    let out = env.run_with_env(
+        &[
+            "run",
+            "--agent",
+            "codex",
+            "--project",
+            &project,
+            "задача",
+            "--json",
+        ],
+        &[("FAKE_MODE", "plain")],
+    );
+    assert_eq!(out.status.code(), Some(1), "{}", describe(&out));
+    let message = stderr(&out);
+    assert!(message.contains("Проект не доверен"), "{message}");
+    assert!(
+        message.contains("+ providers.codex.plain_text = true"),
+        "{message}"
+    );
+    assert!(message.contains("vynx trust"), "{message}");
+    assert!(
+        env.calls().is_empty(),
+        "неподтверждённый конфиг не запускается"
+    );
+
+    // После явного подтверждения тот же конфиг работает.
+    env.trust_project();
+    let out = env.run_with_env(
+        &[
+            "run",
+            "--agent",
+            "codex",
+            "--project",
+            &project,
+            "задача",
+            "--json",
+        ],
+        &[("FAKE_MODE", "plain")],
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", describe(&out));
+    let record = stdout_record(&out);
+    assert_eq!(record.status, RunStatus::Succeeded);
+    assert!(
+        record.steps[0]
+            .final_response
+            .as_deref()
+            .unwrap()
+            .contains("обычный текст")
+    );
+}
+
+#[test]
+fn invalid_structured_response_stops_team_chain() {
+    let env = TestEnv::new("invalid-chain");
+    init_git_repo(&env.project);
+    env.set_project_config(&fake_config(json!({})));
+    let project = env.project_arg();
+
+    let out = env.run_with_env(
+        &["team", "run", "--project", &project, "цепочка", "--json"],
+        &[
+            ("FAKE_FAIL_PROVIDER", "codex"),
+            ("FAKE_FAIL_MODE", "missing"),
+        ],
+    );
+    assert_eq!(out.status.code(), Some(1), "{}", describe(&out));
+    let record = stdout_record(&out);
+    assert_eq!(record.status, RunStatus::Failed);
+    assert_eq!(record.steps[0].status, RunStatus::Succeeded);
+    assert_eq!(record.steps[1].status, RunStatus::Failed);
+    assert_eq!(
+        record.steps[1].failure_kind,
+        Some(vynx_core::FailureKind::InvalidResponse)
+    );
+    assert!(
+        record.steps[1]
+            .error
+            .as_deref()
+            .unwrap()
+            .contains("agent_message")
+    );
+    assert_eq!(record.steps[2].status, RunStatus::Pending);
+    assert_eq!(record.steps[2].started_at, None);
+    let error = record.error.as_deref().unwrap();
+    assert!(error.contains("builder"), "{error}");
+    assert!(error.contains("agent_message"), "{error}");
+    let providers: Vec<String> = env.calls().iter().map(call_provider).collect();
+    assert_eq!(
+        providers,
+        ["gemini", "codex"],
+        "reviewer не должен запускаться после некорректного ответа builder"
+    );
+}
+
+#[test]
+fn incompatible_cli_version_is_reported_before_launch() {
+    let env = TestEnv::new("version-check");
+    init_git_repo(&env.project);
+    env.set_project_config(&fake_config(json!({})));
+    let project = env.project_arg();
+
+    let out = env.run_with_env(
+        &["doctor", "--project", &project, "--json"],
+        &[("FAKE_VERSION", "fake-agent 0.0.1")],
+    );
+    assert_eq!(out.status.code(), Some(1), "{}", describe(&out));
+    let statuses = stdout_json(&out);
+    for status in statuses.as_array().unwrap() {
+        assert_eq!(status["available"], json!(false), "{status}");
+        assert_eq!(status["version"], json!("fake-agent 0.0.1"), "{status}");
+        let error = status["error"].as_str().unwrap();
+        assert!(
+            error.contains("ниже минимальной поддерживаемой 0.1.0"),
+            "{error}"
+        );
+        assert!(error.contains("обновите"), "{error}");
+    }
+
+    env.clear_calls();
+    let out = env.run_with_env(
+        &[
+            "run",
+            "--agent",
+            "codex",
+            "--project",
+            &project,
+            "задача",
+            "--json",
+        ],
+        &[("FAKE_VERSION", "fake-agent 0.0.1")],
+    );
+    assert_eq!(out.status.code(), Some(1), "{}", describe(&out));
+    let message = stderr(&out);
+    assert!(
+        message.contains("ниже минимальной поддерживаемой"),
+        "{message}"
+    );
+    assert!(message.contains("vynx doctor"), "{message}");
+    assert!(env.calls().is_empty(), "несовместимый CLI не запускается");
+
+    // Нераспознанная версия не блокирует, но даёт предупреждение.
+    let out = env.run_with_env(
+        &["doctor", "--project", &project, "--json"],
+        &[("FAKE_VERSION", "fake-agent dev")],
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", describe(&out));
+    let statuses = stdout_json(&out);
+    for status in statuses.as_array().unwrap() {
+        assert_eq!(status["available"], json!(true), "{status}");
+        let warning = status["warning"].as_str().unwrap();
+        assert!(
+            warning.contains("не удалось распознать версию"),
+            "{warning}"
+        );
+        assert!(warning.contains("0.1.0"), "{warning}");
+    }
+    let out = env.run_with_env(
+        &["providers", "--project", &project],
+        &[("FAKE_VERSION", "fake-agent dev")],
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", describe(&out));
+    assert!(
+        stdout(&out).contains("предупреждение: не удалось распознать версию"),
+        "{}",
+        stdout(&out)
+    );
+}
+
 // ---------------------------------------------------------------------------
 // team run
 // ---------------------------------------------------------------------------
@@ -2688,6 +3069,7 @@ fn cancel_stops_running_agent_process() {
         // Этот флаг понимает только фейковый агент: он «зависает» на 30 секунд.
         extra_args: vec!["--vynx-fake-sleep".to_string()],
         timeout_secs: None,
+        plain_text: false,
     };
 
     let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -2707,6 +3089,7 @@ fn cancel_stops_running_agent_process() {
                 access: AccessMode::ReadOnly,
                 config,
                 model_override: None,
+                plain_text: false,
                 timeout_secs: 60,
                 log_dir: log_dir_for_task,
                 cancel: cancel_rx,
@@ -2757,6 +3140,7 @@ fn cancel_kills_agent_process_tree() {
             "1500".to_string(),
         ],
         timeout_secs: None,
+        plain_text: false,
     };
 
     let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -2775,6 +3159,7 @@ fn cancel_kills_agent_process_tree() {
                 access: AccessMode::ReadOnly,
                 config,
                 model_override: None,
+                plain_text: false,
                 timeout_secs: 60,
                 log_dir: log_dir_for_task,
                 cancel: cancel_rx,

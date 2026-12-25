@@ -15,7 +15,9 @@ mod process_tree;
 
 use vynx_core::ProviderId;
 
-pub use adapter::{AgentAdapter, AgentError, Invocation, InvocationContext};
+pub use adapter::{
+    AgentAdapter, AgentError, CliVersion, Invocation, InvocationContext, VersionCompatibility,
+};
 pub use classify::classify_failure;
 pub use codex::CodexAdapter;
 pub use gemini::GeminiAdapter;

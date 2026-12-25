@@ -1,9 +1,90 @@
+use std::fmt;
 use std::path::Path;
 
 use thiserror::Error;
 use vynx_core::{AccessMode, ProviderId};
 
 use crate::parser::OutputParser;
+
+/// Версия CLI в формате `major.minor.patch`, найденная в выводе `--version`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct CliVersion {
+    pub major: u64,
+    pub minor: u64,
+    pub patch: u64,
+}
+
+impl CliVersion {
+    /// Найти первую версию вида `X.Y` или `X.Y.Z` в строке.
+    pub fn parse(text: &str) -> Option<Self> {
+        fn take_number(bytes: &[u8], index: &mut usize) -> Option<u64> {
+            let start = *index;
+            while *index < bytes.len() && bytes[*index].is_ascii_digit() {
+                *index += 1;
+            }
+            if start == *index {
+                return None;
+            }
+            std::str::from_utf8(&bytes[start..*index])
+                .ok()?
+                .parse()
+                .ok()
+        }
+
+        let bytes = text.as_bytes();
+        let mut index = 0;
+        while index < bytes.len() {
+            if !bytes[index].is_ascii_digit() {
+                index += 1;
+                continue;
+            }
+            let mut cursor = index;
+            let Some(major) = take_number(bytes, &mut cursor) else {
+                index += 1;
+                continue;
+            };
+            if bytes.get(cursor) == Some(&b'.') {
+                cursor += 1;
+                if let Some(minor) = take_number(bytes, &mut cursor) {
+                    let mut patch = 0;
+                    if bytes.get(cursor) == Some(&b'.') {
+                        let mut after = cursor + 1;
+                        if let Some(value) = take_number(bytes, &mut after) {
+                            patch = value;
+                        }
+                    }
+                    return Some(Self {
+                        major,
+                        minor,
+                        patch,
+                    });
+                }
+            }
+            index = cursor.max(index + 1);
+        }
+        None
+    }
+}
+
+impl fmt::Display for CliVersion {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}.{}.{}", self.major, self.minor, self.patch)
+    }
+}
+
+/// Результат проверки версии установленного CLI.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VersionCompatibility {
+    /// Версия распознана и не ниже минимальной поддерживаемой.
+    Supported { found: CliVersion },
+    /// Версия ниже минимальной: ожидаемый протокол может не поддерживаться.
+    TooOld {
+        found: CliVersion,
+        minimum: CliVersion,
+    },
+    /// В выводе `--version` не нашлось версии: совместимость не подтверждена.
+    Unknown { minimum: CliVersion },
+}
 
 /// Ошибка адаптера или запуска агента.
 #[derive(Debug, Error)]
@@ -76,6 +157,33 @@ pub trait AgentAdapter: Send + Sync {
         Ok(())
     }
 
+    /// Минимальная версия CLI, чей протокол вывода и флаги поддерживает адаптер.
+    ///
+    /// Это консервативный нижний порог: более старые версии получают понятную
+    /// ошибку совместимости, а расхождения формата у более новых ловит строгий
+    /// парсер (`InvalidResponse`).
+    fn min_version(&self) -> &'static str {
+        "0.1.0"
+    }
+
+    /// Проверить совместимость версии, выведенной `--version`.
+    fn check_version(&self, version_line: &str) -> VersionCompatibility {
+        let Some(minimum) = CliVersion::parse(self.min_version()) else {
+            return VersionCompatibility::Unknown {
+                minimum: CliVersion {
+                    major: 0,
+                    minor: 0,
+                    patch: 0,
+                },
+            };
+        };
+        match CliVersion::parse(version_line) {
+            Some(found) if found < minimum => VersionCompatibility::TooOld { found, minimum },
+            Some(found) => VersionCompatibility::Supported { found },
+            None => VersionCompatibility::Unknown { minimum },
+        }
+    }
+
     fn build_invocation(&self, ctx: &InvocationContext<'_>) -> Result<Invocation, AgentError>;
 
     fn output_parser(&self) -> Box<dyn OutputParser>;
@@ -112,4 +220,81 @@ pub(crate) fn reject_access_flags(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::codex::CodexAdapter;
+
+    #[test]
+    fn parses_cli_version_from_version_line() {
+        assert_eq!(
+            CliVersion::parse("codex-cli 0.50.0"),
+            Some(CliVersion {
+                major: 0,
+                minor: 50,
+                patch: 0
+            })
+        );
+        assert_eq!(
+            CliVersion::parse("gemini v0.74.1"),
+            Some(CliVersion {
+                major: 0,
+                minor: 74,
+                patch: 1
+            })
+        );
+        assert_eq!(
+            CliVersion::parse("fake-agent 1.0.0"),
+            Some(CliVersion {
+                major: 1,
+                minor: 0,
+                patch: 0
+            })
+        );
+        assert_eq!(
+            CliVersion::parse("opencode 1.2"),
+            Some(CliVersion {
+                major: 1,
+                minor: 2,
+                patch: 0
+            })
+        );
+        assert_eq!(CliVersion::parse("версия неизвестна"), None);
+        assert_eq!(CliVersion::parse("2026-12-25"), None);
+        assert_eq!(
+            CliVersion {
+                major: 0,
+                minor: 1,
+                patch: 0
+            }
+            .to_string(),
+            "0.1.0"
+        );
+    }
+
+    #[test]
+    fn check_version_reports_supported_too_old_and_unknown() {
+        let adapter = CodexAdapter;
+        assert_eq!(
+            adapter.check_version("codex-cli 0.50.0"),
+            VersionCompatibility::Supported {
+                found: CliVersion {
+                    major: 0,
+                    minor: 50,
+                    patch: 0
+                }
+            }
+        );
+        assert!(matches!(
+            adapter.check_version("codex-cli 0.0.9"),
+            VersionCompatibility::TooOld { .. }
+        ));
+        assert!(matches!(
+            adapter.check_version("codex-cli (dev build)"),
+            VersionCompatibility::Unknown { .. }
+        ));
+        assert_eq!(adapter.min_version(), "0.1.0");
+    }
 }

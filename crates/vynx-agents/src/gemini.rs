@@ -109,9 +109,17 @@ impl OutputParser for GeminiParser {
             return ParseOutcome::default();
         }
         let Some(value) = parse_json_document(trimmed) else {
-            // Не JSON — возможно, старая версия CLI или предупреждение;
-            // раннер использует stdout как обычный текст.
-            return ParseOutcome::default();
+            // Не JSON-объект. Если вывод хотя бы похож на JSON (строка
+            // начинается с `{`), это битый/обрезанный ответ; иначе — обычный
+            // текст, который в строгом режиме не принимается за ответ.
+            let invalid = looks_like_json(trimmed).then(|| {
+                "некорректный JSON в выводе Gemini: ответ обрезан или не является JSON-объектом"
+                    .to_string()
+            });
+            return ParseOutcome {
+                invalid,
+                ..ParseOutcome::default()
+            };
         };
 
         let error = value.get("error").and_then(extract_error);
@@ -120,14 +128,25 @@ impl OutputParser for GeminiParser {
             .and_then(Value::as_str)
             .and_then(clean_text);
         let usage = value.get("stats").and_then(gemini_usage);
+        let invalid = (error.is_none() && final_text.is_none())
+            .then(|| "в JSON-ответе Gemini отсутствует непустое поле response".to_string());
 
         ParseOutcome {
             final_text,
             error,
             usage,
             saw_structured: true,
+            invalid,
         }
     }
+}
+
+/// Есть ли в выводе строка, начинающаяся как JSON-объект/массив.
+fn looks_like_json(text: &str) -> bool {
+    text.lines().any(|line| {
+        let trimmed = line.trim_start();
+        trimmed.starts_with('{') || trimmed.starts_with('[')
+    })
 }
 
 /// Найти JSON-объект в выводе: целиком или начиная со строки, которая
@@ -402,11 +421,47 @@ mod tests {
         assert!(!outcome.saw_structured);
         assert!(outcome.final_text.is_none());
         assert!(outcome.error.is_none());
+        assert!(outcome.invalid.is_none());
     }
 
     #[test]
     fn empty_output_is_empty_outcome() {
         let outcome = GeminiParser.finish_outcome(Some(0), "   \n");
         assert_eq!(outcome, ParseOutcome::default());
+    }
+
+    #[test]
+    fn malformed_json_marks_response_invalid() {
+        let outcome = GeminiParser.finish_outcome(Some(0), "{\"response\": \"обрезано\"");
+        assert!(!outcome.saw_structured);
+        assert!(outcome.final_text.is_none());
+        let invalid = outcome.invalid.expect("битый JSON должен пометить ответ");
+        assert!(invalid.contains("некорректный JSON"), "{invalid}");
+    }
+
+    #[test]
+    fn missing_response_field_is_invalid() {
+        let outcome = GeminiParser.finish_outcome(Some(0), r#"{"session_id":"s1","stats":{}}"#);
+        assert!(outcome.saw_structured);
+        assert!(outcome.final_text.is_none());
+        assert!(outcome.error.is_none());
+        let invalid = outcome.invalid.expect("нет response — ответ неполный");
+        assert!(invalid.contains("response"), "{invalid}");
+    }
+
+    #[test]
+    fn empty_response_field_is_invalid() {
+        let outcome =
+            GeminiParser.finish_outcome(Some(0), r#"{"session_id":"s1","response":"   "}"#);
+        assert!(outcome.final_text.is_none());
+        assert!(outcome.invalid.is_some());
+    }
+
+    #[test]
+    fn error_response_is_not_marked_invalid() {
+        let stdout = r#"{"response":"","error":{"message":"Quota exceeded"},"stats":{}}"#;
+        let outcome = GeminiParser.finish_outcome(Some(1), stdout);
+        assert!(outcome.error.is_some());
+        assert!(outcome.invalid.is_none());
     }
 }

@@ -40,6 +40,10 @@ pub struct ParseOutcome {
     pub usage: Option<Usage>,
     /// Был ли в выводе структурированный формат (JSON/JSONL).
     pub saw_structured: bool,
+    /// Причина, по которой структурированный ответ некорректен или неполон:
+    /// битый JSON, отсутствие обязательного поля ответа. В строгом режиме
+    /// такой шаг получает `FailureKind::InvalidResponse`.
+    pub invalid: Option<String>,
 }
 
 /// Потоковый разбор stdout агента: строки подаются по мере поступления.

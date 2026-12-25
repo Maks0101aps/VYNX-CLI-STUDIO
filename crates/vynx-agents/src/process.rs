@@ -9,7 +9,7 @@ use tokio::sync::{mpsc, watch};
 use vynx_core::config::ProviderConfig;
 use vynx_core::{AccessMode, FailureKind, ProviderId, RunStatus, Usage};
 
-use crate::adapter::{AgentError, InvocationContext};
+use crate::adapter::{AgentError, InvocationContext, VersionCompatibility};
 use crate::adapter_for;
 use crate::classify::classify_failure;
 use crate::parser::{AgentEvent, clean_text, shorten, strip_ansi};
@@ -46,6 +46,9 @@ pub struct ProviderStatus {
     pub error: Option<String>,
     /// Как войти через официальный CLI (VYNX не хранит токены).
     pub login_hint: String,
+    /// Предупреждение проверки (например, версию CLI не удалось распознать).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warning: Option<String>,
 }
 
 /// Событие хода работы агента для интерфейса (CLI сейчас, Studio позже).
@@ -71,6 +74,9 @@ pub struct AgentRunRequest {
     pub config: ProviderConfig,
     /// Модель из `--model`; перекрывает `config.model`.
     pub model_override: Option<String>,
+    /// Режим совместимости: принимать обычный текст stdout как ответ,
+    /// если CLI не дал структурированного ответа.
+    pub plain_text: bool,
     /// Лимит времени на шаг в секундах (минимум 1). По истечении агент
     /// и всё его дерево процессов останавливаются, шаг получает `Timeout`.
     pub timeout_secs: u64,
@@ -141,6 +147,7 @@ pub async fn probe(provider: ProviderId, config: &ProviderConfig) -> ProviderSta
             version: None,
             error: Some(err.to_string()),
             login_hint,
+            warning: None,
         };
     }
 
@@ -155,28 +162,53 @@ pub async fn probe(provider: ProviderId, config: &ProviderConfig) -> ProviderSta
                 version: None,
                 error: Some(err.to_string()),
                 login_hint,
+                warning: None,
             };
         }
     };
 
+    let resolved = binary.to_string_lossy().into_owned();
     match probe_version(&binary).await {
-        Ok(version) => ProviderStatus {
-            provider,
-            requested,
-            binary: Some(binary.to_string_lossy().into_owned()),
-            available: true,
-            version: Some(version),
-            error: None,
-            login_hint,
-        },
+        Ok(version) => {
+            let compatibility = adapter.check_version(&version);
+            let (available, error, warning) = match compatibility {
+                VersionCompatibility::Supported { .. } => (true, None, None),
+                VersionCompatibility::TooOld { found, minimum } => (
+                    false,
+                    Some(format!(
+                        "версия CLI ({version}) ниже минимальной поддерживаемой {minimum}: найдено {found}, нужно не ниже {minimum}; обновите {} CLI",
+                        provider.title()
+                    )),
+                    None,
+                ),
+                VersionCompatibility::Unknown { minimum } => (
+                    true,
+                    None,
+                    Some(format!(
+                        "не удалось распознать версию CLI «{version}»; совместимость не проверена (ожидается версия не ниже {minimum})"
+                    )),
+                ),
+            };
+            ProviderStatus {
+                provider,
+                requested,
+                binary: Some(resolved),
+                available,
+                version: Some(version),
+                error,
+                login_hint,
+                warning,
+            }
+        }
         Err(error) => ProviderStatus {
             provider,
             requested,
-            binary: Some(binary.to_string_lossy().into_owned()),
+            binary: Some(resolved),
             available: false,
             version: None,
             error: Some(error),
             login_hint,
+            warning: None,
         },
     }
 }
@@ -491,6 +523,8 @@ pub async fn run_agent(req: AgentRunRequest) -> StepOutcome {
     let mut error: Option<String> = None;
     let status;
 
+    let mut invalid_response = false;
+
     if cancelled {
         status = RunStatus::Cancelled;
     } else if timed_out {
@@ -514,12 +548,18 @@ pub async fn run_agent(req: AgentRunRequest) -> StepOutcome {
             Some(line) => format!("{base}: {}", shorten(line, 300)),
             None => base,
         });
+    } else if !req.plain_text && parsed.invalid.is_some() {
+        // Строгий режим: битый JSON, неожиданный формат или отсутствие
+        // обязательного поля ответа не принимаются за итог шага.
+        status = RunStatus::Failed;
+        error = parsed.invalid.clone();
+        invalid_response = true;
     } else if let Some(text) = parsed.final_text.clone() {
         status = RunStatus::Succeeded;
         final_response = Some(text);
-    } else if !parsed.saw_structured {
-        // CLI не дал структурированного вывода (например, другая версия или
-        // текстовый режим) — используем stdout как обычный текст ответа.
+    } else if req.plain_text {
+        // Явный режим совместимости: структурированного ответа нет —
+        // используем stdout как обычный текст.
         match clean_text(&stdout_raw) {
             Some(text) => {
                 status = RunStatus::Succeeded;
@@ -528,17 +568,24 @@ pub async fn run_agent(req: AgentRunRequest) -> StepOutcome {
             None => {
                 status = RunStatus::Failed;
                 error = Some("агент завершился без вывода".to_string());
+                invalid_response = true;
             }
         }
+    } else if parsed.saw_structured {
+        status = RunStatus::Failed;
+        error =
+            Some("структурированный вывод CLI не содержал итогового текстового ответа".to_string());
+        invalid_response = true;
     } else if stdout_raw.trim().is_empty() {
         status = RunStatus::Failed;
         error = Some("агент завершился без вывода".to_string());
+        invalid_response = true;
     } else {
         status = RunStatus::Failed;
         error = Some(
-            "агент завершился без итогового текстового ответа (структурированный вывод не содержал ответа)"
-                .to_string(),
+            "агент вывел обычный текст вместо структурированного ответа; строгий режим VYNX не принимает такой вывод за итог".to_string(),
         );
+        invalid_response = true;
     }
 
     let mut failure_kind = None;
@@ -548,6 +595,12 @@ pub async fn run_agent(req: AgentRunRequest) -> StepOutcome {
             failure_kind = Some(FailureKind::Timeout);
             hint = Some(format!(
                 "Агент не уложился в отведённое время ({timeout_secs} с) и был остановлен. Увеличьте лимит через --timeout или providers.{provider}.timeout_secs, либо упростите задачу."
+            ));
+        } else if invalid_response {
+            failure_kind = Some(FailureKind::InvalidResponse);
+            hint = Some(format!(
+                "Проверьте версию {} CLI (`vynx doctor`) и при необходимости обновите агента. Если CLI штатно выводит обычный текст, включите режим совместимости: --plain-text или providers.{provider}.plain_text = true.",
+                provider.title()
             ));
         } else {
             let combined = format!("{}\n{}", error.clone().unwrap_or_default(), stderr_raw);
