@@ -1,10 +1,22 @@
 use serde_json::Value;
 use vynx_core::{AccessMode, ProviderId, Usage};
 
-use crate::adapter::{AgentAdapter, AgentError, Invocation, InvocationContext};
+use crate::adapter::{
+    AgentAdapter, AgentError, Invocation, InvocationContext, reject_access_flags,
+};
 use crate::parser::{
     AgentEvent, OutputParser, ParseOutcome, add_opt, clean_text, extract_error, json_u64,
 };
+
+/// Флаги Gemini, которые меняют режим подтверждений, набор инструментов
+/// или доступные каталоги.
+const GEMINI_ACCESS_LONG_FLAGS: &[&str] = &[
+    "--approval-mode",
+    "--yolo",
+    "--allowed-tools",
+    "--include-directories",
+];
+const GEMINI_ACCESS_SHORT_FLAGS: &[&str] = &["-y"];
 
 /// Адаптер Google Gemini CLI.
 ///
@@ -27,7 +39,17 @@ impl AgentAdapter for GeminiAdapter {
         "запустите `gemini` в терминале и войдите через аккаунт Google (в том числе Google AI Pro/Ultra)"
     }
 
+    fn validate_extra_args(&self, extra_args: &[String]) -> Result<(), AgentError> {
+        reject_access_flags(
+            ProviderId::Gemini,
+            extra_args,
+            GEMINI_ACCESS_LONG_FLAGS,
+            GEMINI_ACCESS_SHORT_FLAGS,
+        )
+    }
+
     fn build_invocation(&self, ctx: &InvocationContext<'_>) -> Result<Invocation, AgentError> {
+        self.validate_extra_args(ctx.extra_args)?;
         let mut args: Vec<String> = vec![
             "--output-format=json".into(),
             format!("--approval-mode={}", approval_mode_for(ctx.access)),
@@ -334,6 +356,44 @@ mod tests {
         assert_eq!(outcome.final_text.as_deref(), Some("Готово"));
         assert!(outcome.saw_structured);
         assert!(outcome.usage.is_none());
+    }
+
+    #[test]
+    fn extra_args_cannot_override_approval_mode_or_tools() {
+        let forbidden: &[&[&str]] = &[
+            &["--approval-mode=yolo"],
+            &["--approval-mode", "yolo"],
+            &["--yolo"],
+            &["--yolo=true"],
+            &["-y"],
+            &["-yolo"],
+            &["--allowed-tools=run_shell_command"],
+            &["--allowed-tools", "write_file"],
+            &["--include-directories", ".."],
+            &["--include-directories=.."],
+        ];
+        for args in forbidden {
+            let extra: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
+            let err = GeminiAdapter
+                .validate_extra_args(&extra)
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains("режим доступа"), "{args:?}: {err}");
+            let result = GeminiAdapter.build_invocation(&InvocationContext {
+                project: std::path::Path::new("."),
+                prompt: "задача",
+                access: AccessMode::ReadOnly,
+                model: None,
+                extra_args: &extra,
+            });
+            assert!(result.is_err(), "{args:?}");
+        }
+
+        let allowed: Vec<String> = ["--debug"].into_iter().map(str::to_string).collect();
+        assert!(GeminiAdapter.validate_extra_args(&allowed).is_ok());
+        let inv = invocation(AccessMode::ReadOnly, None, &allowed, "задача");
+        assert!(inv.args.contains(&"--debug".to_string()));
+        assert!(inv.args.contains(&"--approval-mode=plan".to_string()));
     }
 
     #[test]

@@ -1594,6 +1594,66 @@ fn safe_project_config_needs_no_trust_and_uses_global_binaries() {
     assert_same_dir(&call_cwd(&env.calls()[0]), &env.project);
 }
 
+#[test]
+fn extra_args_cannot_escalate_access_mode() {
+    let env = TestEnv::new("access-extra-args");
+    init_git_repo(&env.project);
+    let project = env.project_arg();
+    let mut config = fake_config(json!({}));
+    config["providers"]["codex"]["extra_args"] = json!(["--sandbox", "danger-full-access"]);
+    env.set_project_config(&config);
+
+    // read-only запуск не должен позволить extra_args сменить песочницу.
+    let out = env.run(&[
+        "run",
+        "--agent",
+        "codex",
+        "--project",
+        &project,
+        "задача",
+        "--json",
+    ]);
+    assert_eq!(out.status.code(), Some(1), "{}", describe(&out));
+    let message = stderr(&out);
+    assert!(message.contains("меняет режим доступа"), "{message}");
+    assert!(message.contains("extra_args"), "{message}");
+    assert!(message.contains("--sandbox"), "{message}");
+    assert!(stdout(&out).is_empty(), "{}", stdout(&out));
+    assert!(env.calls().is_empty(), "агент не должен запускаться");
+    assert!(!env.history_dir().exists());
+
+    // doctor тоже показывает причину, а не «готов».
+    let out = env.run(&["doctor", "--project", &project, "--json"]);
+    assert_eq!(out.status.code(), Some(0), "{}", describe(&out));
+    let statuses = stdout_json(&out);
+    let codex = statuses
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["provider"] == json!("codex"))
+        .unwrap();
+    assert_eq!(codex["available"], json!(false));
+    assert!(
+        codex["error"]
+            .as_str()
+            .unwrap()
+            .contains("меняет режим доступа"),
+        "{codex}"
+    );
+
+    // Команда, где builder использует Codex, тоже не стартует.
+    config["providers"]["codex"]["extra_args"] =
+        json!(["--dangerously-bypass-approvals-and-sandbox"]);
+    env.set_project_config(&config);
+    let out = env.run(&["team", "run", "--project", &project, "задача"]);
+    assert_eq!(out.status.code(), Some(1), "{}", describe(&out));
+    let message = stderr(&out);
+    assert!(message.contains("команда не запущена"), "{message}");
+    assert!(message.contains("меняет режим доступа"), "{message}");
+    assert!(env.calls().is_empty());
+    assert!(!env.history_dir().exists());
+}
+
 // ---------------------------------------------------------------------------
 // team run
 // ---------------------------------------------------------------------------

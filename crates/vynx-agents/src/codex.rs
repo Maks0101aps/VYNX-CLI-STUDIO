@@ -1,7 +1,9 @@
 use serde_json::Value;
 use vynx_core::{AccessMode, ProviderId, Usage};
 
-use crate::adapter::{AgentAdapter, AgentError, Invocation, InvocationContext};
+use crate::adapter::{
+    AgentAdapter, AgentError, Invocation, InvocationContext, reject_access_flags,
+};
 use crate::parser::{
     AgentEvent, OutputParser, ParseOutcome, clean_text, extract_error, json_u64, parse_json_line,
     shorten,
@@ -14,6 +16,21 @@ use crate::parser::{
 /// выглядеть как флаг. Ответ читается из JSONL-событий `item.completed`
 /// с типом `agent_message`.
 pub struct CodexAdapter;
+
+/// Флаги Codex, которые меняют песочницу, политику подтверждений,
+/// профиль/конфиг, рабочий каталог или набор доступных каталогов.
+const CODEX_ACCESS_LONG_FLAGS: &[&str] = &[
+    "--sandbox",
+    "--dangerously-bypass-approvals-and-sandbox",
+    "--full-auto",
+    "--ask-for-approval",
+    "--config",
+    "--profile",
+    "--yolo",
+    "--cd",
+    "--add-dir",
+];
+const CODEX_ACCESS_SHORT_FLAGS: &[&str] = &["-s", "-a", "-c", "-p", "-C"];
 
 impl AgentAdapter for CodexAdapter {
     fn provider(&self) -> ProviderId {
@@ -28,7 +45,17 @@ impl AgentAdapter for CodexAdapter {
         "выполните `codex login` в терминале и войдите через ChatGPT"
     }
 
+    fn validate_extra_args(&self, extra_args: &[String]) -> Result<(), AgentError> {
+        reject_access_flags(
+            ProviderId::Codex,
+            extra_args,
+            CODEX_ACCESS_LONG_FLAGS,
+            CODEX_ACCESS_SHORT_FLAGS,
+        )
+    }
+
     fn build_invocation(&self, ctx: &InvocationContext<'_>) -> Result<Invocation, AgentError> {
+        self.validate_extra_args(ctx.extra_args)?;
         let mut args: Vec<String> = vec![
             "exec".into(),
             "--json".into(),
@@ -412,6 +439,54 @@ mod tests {
         assert!(outcome.error.is_none());
         assert_eq!(outcome.final_text.as_deref(), Some("ответ"));
         assert!(parse_json_line(r#"{"type":"error"}"#).is_some());
+    }
+
+    #[test]
+    fn extra_args_cannot_override_sandbox_or_approval_policy() {
+        let forbidden: &[&[&str]] = &[
+            &["--sandbox", "danger-full-access"],
+            &["--sandbox=danger-full-access"],
+            &["-s", "danger-full-access"],
+            &["-sdanger-full-access"],
+            &["--dangerously-bypass-approvals-and-sandbox"],
+            &["--full-auto"],
+            &["-c", "sandbox_mode=\"danger-full-access\""],
+            &["--config=sandbox_mode=\"danger-full-access\""],
+            &["--profile", "unsafe"],
+            &["-punsafe"],
+            &["--ask-for-approval", "never"],
+            &["-a", "never"],
+            &["--cd", "/tmp"],
+            &["-C", "/tmp"],
+            &["--add-dir", "/tmp"],
+        ];
+        for args in forbidden {
+            let extra: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
+            let err = CodexAdapter
+                .validate_extra_args(&extra)
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains("режим доступа"), "{args:?}: {err}");
+            assert!(err.contains("extra_args"), "{args:?}: {err}");
+            // Даже read-only не позволяет собрать команду с опасным флагом.
+            let result = CodexAdapter.build_invocation(&InvocationContext {
+                project: std::path::Path::new("."),
+                prompt: "задача",
+                access: AccessMode::ReadOnly,
+                model: None,
+                extra_args: &extra,
+            });
+            assert!(result.is_err(), "{args:?}");
+        }
+
+        let allowed: Vec<String> = ["--color", "never", "--ephemeral"]
+            .into_iter()
+            .map(str::to_string)
+            .collect();
+        assert!(CodexAdapter.validate_extra_args(&allowed).is_ok());
+        let inv = invocation(AccessMode::ReadOnly, None, &allowed, "задача");
+        assert!(inv.args.contains(&"--ephemeral".to_string()));
+        assert!(inv.args.contains(&"never".to_string()));
     }
 
     #[test]

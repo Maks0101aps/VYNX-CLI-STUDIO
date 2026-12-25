@@ -124,6 +124,18 @@ pub async fn probe(provider: ProviderId, config: &ProviderConfig) -> ProviderSta
         .to_string();
     let login_hint = adapter.login_hint().to_string();
 
+    if let Err(err) = adapter.validate_extra_args(&config.extra_args) {
+        return ProviderStatus {
+            provider,
+            requested,
+            binary: None,
+            available: false,
+            version: None,
+            error: Some(err.to_string()),
+            login_hint,
+        };
+    }
+
     let binary = match resolve_binary(provider, config) {
         Ok(binary) => binary,
         Err(err) => {

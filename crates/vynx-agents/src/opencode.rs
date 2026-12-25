@@ -1,11 +1,17 @@
 use serde_json::Value;
 use vynx_core::{AccessMode, ProviderId, Usage};
 
-use crate::adapter::{AgentAdapter, AgentError, Invocation, InvocationContext};
+use crate::adapter::{
+    AgentAdapter, AgentError, Invocation, InvocationContext, reject_access_flags,
+};
 use crate::parser::{
     AgentEvent, OutputParser, ParseOutcome, add_opt, clean_text, extract_error, json_u64,
     parse_json_line, shorten,
 };
+
+/// Флаги OpenCode, которые меняют агента или включают авто-подтверждения.
+const OPENCODE_ACCESS_LONG_FLAGS: &[&str] =
+    &["--agent", "--auto", "--dangerously-skip-permissions"];
 
 /// Адаптер OpenCode CLI.
 ///
@@ -32,7 +38,17 @@ impl AgentAdapter for OpenCodeAdapter {
         "выполните `opencode auth login` и выберите провайдера и способ входа"
     }
 
+    fn validate_extra_args(&self, extra_args: &[String]) -> Result<(), AgentError> {
+        reject_access_flags(
+            ProviderId::Opencode,
+            extra_args,
+            OPENCODE_ACCESS_LONG_FLAGS,
+            &[],
+        )
+    }
+
     fn build_invocation(&self, ctx: &InvocationContext<'_>) -> Result<Invocation, AgentError> {
+        self.validate_extra_args(ctx.extra_args)?;
         let mut args: Vec<String> = vec!["run".into(), "--format".into(), "json".into()];
         match ctx.access {
             AccessMode::ReadOnly => {
@@ -400,6 +416,44 @@ mod tests {
         assert_eq!(events, [AgentEvent::error("Provider quota exceeded")]);
         let outcome = parser.finish_outcome(Some(1), "");
         assert_eq!(outcome.error.as_deref(), Some("Provider quota exceeded"));
+    }
+
+    #[test]
+    fn extra_args_cannot_override_agent_or_auto_approve() {
+        let forbidden: &[&[&str]] = &[
+            &["--agent", "build"],
+            &["--agent=build"],
+            &["--auto"],
+            &["--auto=true"],
+            &["--dangerously-skip-permissions"],
+        ];
+        for args in forbidden {
+            let extra: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
+            let err = OpenCodeAdapter
+                .validate_extra_args(&extra)
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains("режим доступа"), "{args:?}: {err}");
+            let result = OpenCodeAdapter.build_invocation(&InvocationContext {
+                project: std::path::Path::new("."),
+                prompt: "задача",
+                access: AccessMode::ReadOnly,
+                model: None,
+                extra_args: &extra,
+            });
+            assert!(result.is_err(), "{args:?}");
+        }
+
+        let allowed: Vec<String> = ["--title", "Ревью"]
+            .into_iter()
+            .map(str::to_string)
+            .collect();
+        assert!(OpenCodeAdapter.validate_extra_args(&allowed).is_ok());
+        let inv = invocation(AccessMode::ReadOnly, None, &allowed, "задача");
+        assert!(inv.args.contains(&"--agent".to_string()));
+        assert!(inv.args.contains(&"plan".to_string()));
+        assert!(inv.args.contains(&"Ревью".to_string()));
+        assert!(!inv.args.iter().any(|arg| arg == "--auto"));
     }
 
     #[test]
