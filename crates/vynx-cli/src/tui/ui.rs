@@ -12,7 +12,9 @@ use super::app::{
 };
 use super::input::{TextInput, wrap_text};
 use super::theme as th;
-use crate::render::{changes_lines, display_path, format_timestamp, short_text, status_badge};
+use crate::render::{
+    changes_lines, display_path, format_timestamp, run_mode_label, short_text, status_badge,
+};
 use vynx_core::config::TeamStepConfig;
 use vynx_core::{AccessMode, ProviderId, RunKind, RunStatus, format_duration, trust};
 
@@ -123,8 +125,8 @@ fn draw_header(frame: &mut Frame, app: &App, area: Rect) {
         let busy = app
             .active_run
             .as_ref()
-            .and_then(|run| run.steps.get(run.current_step))
-            .is_some_and(|s| s.status == RunStatus::Running && s.agent == p);
+            .and_then(|run| run.steps.iter().find(|s| s.status == RunStatus::Running))
+            .is_some_and(|s| s.agent == p);
         let (icon, color) = if busy {
             (th::spinner_frame(app.tick), th::CYAN)
         } else {
@@ -366,6 +368,19 @@ fn draw_live_strip(frame: &mut Frame, app: &App, area: Rect, _for_purpose: RunPu
     let secs = run.started.elapsed().as_secs_f64();
     let title = if run.preflight {
         format!("Проверка агентов · {secs:.0} с")
+    } else if run.parallel {
+        let running = run
+            .steps
+            .iter()
+            .filter(|s| s.status == RunStatus::Running)
+            .count();
+        let done = run.steps.iter().filter(|s| s.status.is_terminal()).count();
+        format!(
+            "Параллельно · {} в работе · {done}/{} готово · ↑↓ шаг · Ctrl+X стоп шага · Esc все · {}",
+            running,
+            run.steps.len(),
+            th::spinner_frame(app.tick)
+        )
     } else {
         format!(
             "Шаг {}/{} · {} · Esc — остановить",
@@ -516,7 +531,14 @@ fn draw_team(frame: &mut Frame, app: &App, area: Rect) {
         .split(area);
 
     let focused = app.focus == Focus::Content;
-    let plan_block = rounded_block("Команда · конвейер ролей".into(), focused);
+    let plan_block = rounded_block(
+        if app.team_parallel {
+            "Команда · параллельно в worktree (Ctrl+P режим, Ctrl+M сведение)".into()
+        } else {
+            "Команда · конвейер ролей (Ctrl+P параллельно)".into()
+        },
+        focused,
+    );
     let inner = plan_block.inner(rows[0]);
     frame.render_widget(plan_block, rows[0]);
 
@@ -528,8 +550,14 @@ fn draw_team(frame: &mut Frame, app: &App, area: Rect) {
         } else {
             status_badge(status).to_string()
         };
+        let selected = app
+            .active_run
+            .as_ref()
+            .filter(|r| r.parallel)
+            .is_some_and(|r| r.selected_step == i);
+        let marker = if selected { "▶" } else { " " };
         let mut row_text = format!(
-            " {} {} {} · {} · {}",
+            " {marker}{} {} · {} · {} · {}",
             spinner_or_badge,
             status.label_ru(),
             step.effective_name(),
@@ -614,7 +642,12 @@ fn draw_team(frame: &mut Frame, app: &App, area: Rect) {
         frame,
         rows[2],
         if app.active_run.is_some() {
-            "Выполняется цепочка · Esc — остановить".into()
+            "Выполняется запуск · Esc — остановить все".into()
+        } else if app.team_parallel {
+            format!(
+                "Задача команде · Enter — параллельно (до 2 worktree, сведение {})",
+                app.team_merge.as_str()
+            )
         } else {
             "Задача команде · Enter — запустить цепочку".into()
         },
@@ -657,7 +690,6 @@ fn team_activity(app: &App, index: usize, started: &std::time::Instant) -> Strin
         .active_run
         .as_ref()
         .filter(|r| r.purpose == RunPurpose::Team)
-        && index == run.current_step
         && run
             .steps
             .get(index)
@@ -914,7 +946,10 @@ fn draw_history(frame: &mut Frame, app: &App, area: Rect) {
         );
     }
 
-    let right_block = rounded_block("Запись запуска · PgUp/PgDn — прокрутка".into(), false);
+    let right_block = rounded_block(
+        "Запись запуска · d diff · PgUp/PgDn прокрутка".into(),
+        false,
+    );
     let right_inner = right_block.inner(cols[1]);
     frame.render_widget(right_block, cols[1]);
     let mut lines = Vec::new();
@@ -927,7 +962,7 @@ fn draw_history(frame: &mut Frame, app: &App, area: Rect) {
             format!(
                 "{} · {} · длительность {}",
                 rec.status.label_ru(),
-                rec.kind.label_ru(),
+                run_mode_label(rec),
                 rec.duration_ms
                     .map(format_duration)
                     .unwrap_or_else(|| "—".into())
@@ -936,6 +971,12 @@ fn draw_history(frame: &mut Frame, app: &App, area: Rect) {
                 .fg(th::status_color(rec.status))
                 .bg(th::PANEL),
         ));
+        if let Some(base) = &rec.base_commit {
+            lines.push(Line::styled(
+                format!("  база {}", vynx_core::worktree::short_commit(base)),
+                th::muted_style().bg(th::PANEL),
+            ));
+        }
         lines.push(Line::raw(""));
         lines.push(Line::styled("Задача:", th::accent_style().bg(th::PANEL)));
         for raw in rec.task.lines().take(12) {
@@ -957,6 +998,25 @@ fn draw_history(frame: &mut Frame, app: &App, area: Rect) {
                     .fg(th::status_color(s.status))
                     .bg(th::PANEL),
             ));
+            if let Some(branch) = &s.worktree_branch {
+                lines.push(Line::styled(
+                    format!(
+                        "   ветка {}{}",
+                        branch,
+                        s.commit
+                            .as_deref()
+                            .map(|c| format!(" · коммит {}", vynx_core::worktree::short_commit(c)))
+                            .unwrap_or_default()
+                    ),
+                    th::muted_style().bg(th::PANEL).fg(th::CYAN),
+                ));
+                if let Some(wt) = &s.worktree_path {
+                    lines.push(Line::styled(
+                        format!("   worktree {}", short_text(wt, 80)),
+                        th::muted_style().bg(th::PANEL),
+                    ));
+                }
+            }
             if let Some(resp) = &s.final_response {
                 for raw in resp.lines().take(16) {
                     lines.push(Line::styled(format!("   {raw}"), th::panel_style()));
@@ -969,10 +1029,21 @@ fn draw_history(frame: &mut Frame, app: &App, area: Rect) {
                 ));
             }
         }
+        if let Some(merge) = &rec.merge {
+            lines.push(Line::raw(""));
+            for l in vynx_core::worktree::merge_report_lines(merge) {
+                lines.push(Line::styled(l, th::panel_style().fg(th::TEXT)));
+            }
+        }
         lines.push(Line::raw(""));
         for l in changes_lines(&rec.changes).into_iter().take(8) {
             lines.push(Line::styled(l, th::muted_style().bg(th::PANEL)));
         }
+        lines.push(Line::raw(""));
+        lines.push(Line::styled(
+            "  [d / Enter] просмотр diff и конфликтов",
+            Style::default().fg(th::CYAN).bg(th::PANEL),
+        ));
     } else {
         lines.push(Line::styled(
             "Выберите запуск стрелками ↑↓",
@@ -1366,16 +1437,20 @@ fn draw_toast_bar(frame: &mut Frame, app: &App, area: Rect) {
 fn draw_hotkey_bar(frame: &mut Frame, app: &App, area: Rect) {
     let text = match app.selected {
         0 => {
-            " Enter отправить  Tab агент  F2 модель  /access режим  ↑↓ история  PgUp чат  Esc меню  Alt+1..9 разделы  ? помощь"
+            " Enter отправить  Tab агент  F2 модель  Ctrl+I worktree  /access режим  ↑↓ история  PgUp чат  Esc меню  Alt+1..9 разделы  ? помощь"
         }
-        1 => " Enter запустить команду  Esc меню / остановить цепочку  Alt+1..9 разделы  ? помощь",
+        1 => {
+            " Enter команда  Ctrl+P параллельно  Ctrl+M сведение  Ctrl+X стоп шага  Ctrl+D diff  ↑↓ шаг  Esc стоп все  ? помощь"
+        }
         2 => {
             " r проверить версии заново  8 (в меню) проверка доступа  F5 обновить всё  Esc меню  ? помощь"
         }
         3 => {
             " ↑↓ поле  ←→ значение  Enter список моделей  s сохранить  g доверие  Esc меню  ? помощь"
         }
-        4 => " ↑↓ выбор запуска  PgUp/PgDn текст  p все проекты  r обновить  Esc меню  ? помощь",
+        4 => {
+            " ↑↓ выбор запуска  d/Enter diff  PgUp/PgDn текст  p все проекты  r обновить  Esc меню  ? помощь"
+        }
         5 => " g подтвердить доверие  x отозвать доверие  Esc меню  ? помощь",
         6 => " r обновить историю  Esc меню  F5 перепроверить агентов  ? помощь",
         7 => " ←→ выбрать агента  Enter проверить доступ (квота)  Esc меню  ? помощь",
@@ -1395,7 +1470,7 @@ fn draw_modal(frame: &mut Frame, _app: &App, modal: &Modal, area: Rect) {
         Modal::Help => {
             let rect = centered_rect(78, 84, area);
             frame.render_widget(Clear, rect);
-            let block = rounded_block("Горячие клавиши и возможности VYNX 0.3.1".into(), true);
+            let block = rounded_block("Горячие клавиши и возможности VYNX 0.3.3".into(), true);
             let inner = block.inner(rect);
             frame.render_widget(block, rect);
             let lines = vec![
@@ -1421,16 +1496,36 @@ fn draw_modal(frame: &mut Frame, _app: &App, modal: &Modal, area: Rect) {
                     "  Tab — сменить агента (Codex → Gemini → OpenCode) · F2 — выбрать модель",
                 ),
                 Line::raw(
-                    "  /model [имя|auto]  /agent codex  /access read-only  /team <задача>  /clear",
+                    "  Ctrl+I — изолированный worktree · /isolated [on|off]  /access  /team  /clear",
                 ),
                 Line::raw(
                     "  Во время работы агента Esc останавливает его (дерево процессов гасится).",
                 ),
                 Line::raw(""),
-                Line::styled("Модели и роли (пункт 4)", th::accent_style().bg(th::PANEL)),
-                Line::raw("  Модель выбирается из списка стрелками с поиском или вручную."),
+                Line::styled(
+                    "Команда (пункт 2) — конвейер и параллельные worktree",
+                    th::accent_style().bg(th::PANEL),
+                ),
                 Line::raw(
-                    "  Агенты и доступы шагов меняются ← →. Сохранение — [s], с защитой от конфликта.",
+                    "  Enter — запустить шаги · Ctrl+P — переключить последовательно / параллельно",
+                ),
+                Line::raw(
+                    "  Ctrl+M — сведение auto → manual → none (ветки с конфликтом сохраняются)",
+                ),
+                Line::raw(
+                    "  ↑↓ — выбрать шаг · Ctrl+X — отменить выбранный шаг · Esc — отменить все",
+                ),
+                Line::raw("  Ctrl+D — просмотр diff / конфликтов последнего запуска"),
+                Line::raw(""),
+                Line::styled(
+                    "История (пункт 5) и настройки (пункт 4)",
+                    th::accent_style().bg(th::PANEL),
+                ),
+                Line::raw(
+                    "  d или Enter — diff, ветки и конфликты выбранного запуска · PgUp/PgDn прокрутка",
+                ),
+                Line::raw(
+                    "  Модель выбирается из списка стрелками; агенты/доступы шагов меняются ← →, [s] сохранить.",
                 ),
                 Line::raw(""),
                 Line::styled(
@@ -1571,6 +1666,55 @@ fn draw_modal(frame: &mut Frame, _app: &App, modal: &Modal, area: Rect) {
             ]));
             frame.render_widget(Paragraph::new(text).wrap(Wrap { trim: false }), inner);
         }
+        Modal::Diff {
+            title,
+            lines,
+            scroll,
+        } => {
+            let rect = centered_rect(88, 86, area);
+            frame.render_widget(Clear, rect);
+            let block = rounded_block(title.clone(), true);
+            let inner = block.inner(rect);
+            frame.render_widget(block, rect);
+            let mut content: Vec<Line> = if lines.is_empty() {
+                vec![Line::styled(
+                    "Изменений и конфликтов в этом запуске нет.",
+                    th::muted_style().bg(th::PANEL),
+                )]
+            } else {
+                lines
+                    .iter()
+                    .map(|l| {
+                        let color = if l.contains("конфликт") || l.starts_with('!') {
+                            th::RED
+                        } else if l.contains("Сведение") || l.contains("ветка ") {
+                            th::CYAN
+                        } else if l.starts_with("---") || l.starts_with("+++") {
+                            th::AMBER
+                        } else if l.starts_with('+') {
+                            th::GREEN
+                        } else if l.starts_with('-') {
+                            th::RED
+                        } else {
+                            th::TEXT
+                        };
+                        Line::styled(l.clone(), th::panel_style().fg(color))
+                    })
+                    .collect()
+            };
+            content.push(Line::raw(""));
+            content.push(Line::styled(
+                " ↑↓ / PgUp PgDn / Home End — прокрутка · Esc / Enter / q — закрыть",
+                Style::default().fg(th::AMBER).bg(th::PANEL),
+            ));
+            frame.render_widget(
+                Paragraph::new(content)
+                    .style(th::panel_style())
+                    .wrap(Wrap { trim: false })
+                    .scroll(((*scroll).min(u16::MAX as usize) as u16, 0)),
+                inner,
+            );
+        }
     }
 }
 
@@ -1635,6 +1779,19 @@ mod tests {
                 title: "Test".into(),
                 lines: vec!["Hello world".into()],
                 action: crate::tui::app::ConfirmAction::GrantTrust,
+            });
+            terminal.draw(|f| draw(f, &app)).unwrap();
+            app.modal = Some(Modal::Diff {
+                title: "Diff / конфликты".into(),
+                lines: vec![
+                    "Сведение результатов: конфликт (стратегия auto)".into(),
+                    "  конфликт: src/main.rs".into(),
+                    "--- a/src/main.rs".into(),
+                    "+++ b/src/main.rs".into(),
+                    "+ новая строка".into(),
+                    "- старая строка".into(),
+                ],
+                scroll: 0,
             });
             terminal.draw(|f| draw(f, &app)).unwrap();
             app.modal = None;

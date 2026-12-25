@@ -46,6 +46,17 @@ pub fn status_badge(status: RunStatus) -> &'static str {
     }
 }
 
+/// Короткая метка режима запуска: тип, параллельность/worktree.
+pub fn run_mode_label(record: &RunRecord) -> String {
+    let mut parts = vec![record.kind.label_ru().to_string()];
+    if record.parallel {
+        parts.push("параллельно".into());
+    } else if record.isolated {
+        parts.push("worktree".into());
+    }
+    parts.join(" · ")
+}
+
 /// Строки про изменённые файлы (для вывода в терминал).
 pub fn changes_lines(changes: &Option<Vec<FileChange>>) -> Vec<String> {
     match changes {
@@ -199,16 +210,28 @@ pub fn print_summary(record: &RunRecord, run_dir: &Path, team: bool) {
                 },
                 _ => String::new(),
             };
+            let branch = step
+                .worktree_branch
+                .as_deref()
+                .map(|branch| format!(" · ветка {branch}"))
+                .unwrap_or_default();
             eprintln!(
-                "  {} {}. {} · {} · {} · {}{}",
+                "  {} {}. {} · {} · {} · {}{}{}",
                 status_badge(step.status),
                 step.index,
                 step.role,
                 step.agent,
                 step.access,
                 step.status.label_ru(),
-                details
+                details,
+                branch
             );
+        }
+    }
+
+    if let Some(merge) = &record.merge {
+        for line in vynx_core::worktree::merge_report_lines(merge) {
+            eprintln!("{line}");
         }
     }
 

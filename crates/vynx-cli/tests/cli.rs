@@ -92,6 +92,16 @@ impl TestEnv {
             .env_remove("FAKE_FAIL_MODE")
             .env_remove("FAKE_WRITE_FILE")
             .env_remove("FAKE_WRITE_CONTENT")
+            .env_remove("FAKE_WRITE_FILE_CODEX")
+            .env_remove("FAKE_WRITE_CONTENT_CODEX")
+            .env_remove("FAKE_WRITE_FILE_GEMINI")
+            .env_remove("FAKE_WRITE_CONTENT_GEMINI")
+            .env_remove("FAKE_WRITE_FILE_OPENCODE")
+            .env_remove("FAKE_WRITE_CONTENT_OPENCODE")
+            .env_remove("FAKE_SLEEP_MS")
+            .env_remove("FAKE_SLEEP_CODEX_MS")
+            .env_remove("FAKE_SLEEP_GEMINI_MS")
+            .env_remove("FAKE_SLEEP_OPENCODE_MS")
             .env_remove("FAKE_VERSION")
             .stdin(Stdio::null());
         cmd
@@ -3234,4 +3244,648 @@ fn finished_step_kills_lingering_process_tree() {
         !marker.exists(),
         "фоновый потомок не должен переживать завершение шага"
     );
+}
+
+// ---------------------------------------------------------------------------
+// 0.3.3: изолированные worktree, параллельные шаги и сведение результатов
+// ---------------------------------------------------------------------------
+
+fn git_output(project: &Path, args: &[&str]) -> String {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(project)
+        .args(args)
+        .output()
+        .expect("git недоступен");
+    assert!(out.status.success(), "git {:?}: {}", args, stderr(&out));
+    text(&out.stdout)
+}
+
+fn vynx_branches(project: &Path) -> Vec<String> {
+    git_output(project, &["branch", "--list", "vynx-*"])
+        .lines()
+        .map(|line| line.trim().trim_start_matches("* ").trim().to_string())
+        .filter(|line| !line.is_empty())
+        .collect()
+}
+
+fn git_is_clean(project: &Path) -> bool {
+    git_output(project, &["status", "--porcelain"])
+        .trim()
+        .is_empty()
+}
+
+fn two_writable_steps_config() -> Value {
+    fake_config(json!({
+        "team": [
+            { "role": "builder", "agent": "codex", "access": "workspace-write" },
+            { "role": "reviewer", "agent": "gemini", "access": "workspace-write" },
+        ]
+    }))
+}
+
+#[test]
+fn isolated_run_auto_merges_and_records_worktree() {
+    let env = TestEnv::new("wt-auto");
+    init_git_repo(&env.project);
+    env.set_project_config(&fake_config(json!({})));
+    let project = env.project_arg();
+
+    let out = env.run_with_env(
+        &[
+            "run",
+            "--project",
+            &project,
+            "--agent",
+            "codex",
+            "--access",
+            "workspace-write",
+            "--isolated",
+            "--json",
+            "сделать фичу",
+        ],
+        &[
+            ("FAKE_WRITE_FILE", "feature.txt"),
+            ("FAKE_WRITE_CONTENT", "из изолированного worktree\n"),
+        ],
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", describe(&out));
+    let rec = stdout_record(&out);
+    assert_eq!(rec.status, RunStatus::Succeeded);
+    assert!(rec.isolated, "запуск должен быть помечен изолированным");
+    assert!(!rec.parallel);
+    assert!(
+        rec.base_commit.is_some(),
+        "базовый коммит должен фиксироваться"
+    );
+    let step = &rec.steps[0];
+    assert!(
+        step.worktree_path.is_some(),
+        "путь worktree должен сохраняться"
+    );
+    assert!(
+        step.worktree_branch.is_some(),
+        "ветка шага должна сохраняться"
+    );
+    assert!(step.commit.is_some(), "изменения должны быть зафиксированы");
+    let merge = rec.merge.as_ref().expect("отчёт о сведении обязателен");
+    assert_eq!(merge.status, vynx_core::MergeStatus::Merged);
+    assert_eq!(merge.steps.len(), 1);
+    assert_eq!(merge.steps[0].status, vynx_core::MergeStatus::Merged);
+    assert_eq!(
+        fs::read_to_string(env.project.join("feature.txt")).unwrap(),
+        "из изолированного worktree\n"
+    );
+    assert!(git_is_clean(&env.project), "проект должен остаться чистым");
+    assert!(
+        vynx_branches(&env.project).is_empty(),
+        "временные ветки должны быть удалены после слияния"
+    );
+    assert_eq!(
+        fs::read_dir(env.home.join("worktrees"))
+            .map(|d| d.flatten().count())
+            .unwrap_or(0),
+        0,
+        "временные worktree должны быть удалены"
+    );
+
+    let show = env.run(&["history", "show", &rec.id, "--diff"]);
+    assert_eq!(show.status.code(), Some(0), "{}", describe(&show));
+    let shown = stdout(&show);
+    assert!(shown.contains("ветка "), "{shown}");
+    assert!(shown.contains("feature.txt"), "{shown}");
+    assert!(shown.contains("Сведение результатов"), "{shown}");
+}
+
+#[test]
+fn isolated_run_manual_keeps_branch_and_none_discards_changes() {
+    for (strategy, keep_branch) in [("manual", true), ("none", false)] {
+        let env = TestEnv::new(&format!("wt-{strategy}"));
+        init_git_repo(&env.project);
+        env.set_project_config(&fake_config(json!({})));
+        let project = env.project_arg();
+
+        let out = env.run_with_env(
+            &[
+                "run",
+                "--project",
+                &project,
+                "--agent",
+                "codex",
+                "--access",
+                "workspace-write",
+                "--isolated",
+                "--merge",
+                strategy,
+                "--json",
+                "задача",
+            ],
+            &[
+                ("FAKE_WRITE_FILE", "draft.txt"),
+                ("FAKE_WRITE_CONTENT", "черновик\n"),
+            ],
+        );
+        assert_eq!(out.status.code(), Some(0), "{}", describe(&out));
+        let rec = stdout_record(&out);
+        let merge = rec.merge.as_ref().unwrap();
+        if keep_branch {
+            assert_eq!(merge.status, vynx_core::MergeStatus::Manual);
+            assert_eq!(merge.steps[0].status, vynx_core::MergeStatus::Manual);
+        } else {
+            assert_eq!(merge.status, vynx_core::MergeStatus::Skipped);
+            assert_eq!(merge.steps[0].status, vynx_core::MergeStatus::Skipped);
+        }
+        assert!(
+            !env.project.join("draft.txt").exists(),
+            "изменения не должны попасть в проект при стратегии {strategy}"
+        );
+        assert!(git_is_clean(&env.project));
+        assert_eq!(
+            vynx_branches(&env.project).len() == 1,
+            keep_branch,
+            "ветка должна {}при стратегии {strategy}",
+            if keep_branch {
+                "сохраняться"
+            } else {
+                "удаляться"
+            }
+        );
+    }
+}
+
+#[test]
+fn isolated_run_refuses_dirty_tree_and_missing_git_without_history() {
+    // Грязная рабочая копия.
+    let dirty = TestEnv::new("wt-dirty");
+    init_git_repo(&dirty.project);
+    dirty.set_project_config(&fake_config(json!({})));
+    fs::write(dirty.project.join("main.txt"), "грязное изменение\n").unwrap();
+    let out = dirty.run(&[
+        "run",
+        "--project",
+        &dirty.project_arg(),
+        "--agent",
+        "codex",
+        "--isolated",
+        "задача",
+    ]);
+    assert_ne!(out.status.code(), Some(0), "{}", describe(&out));
+    assert!(
+        stderr(&out).contains("незакоммиченные изменения"),
+        "должно быть объяснение про незакоммиченные изменения:\n{}",
+        describe(&out)
+    );
+    assert_eq!(count_run_dirs(&dirty), 0, "история не должна создаваться");
+
+    // Папка вообще не git-репозиторий.
+    let no_git = TestEnv::new("wt-nogit");
+    no_git.set_project_config(&fake_config(json!({})));
+    let out = no_git.run(&[
+        "run",
+        "--project",
+        &no_git.project_arg(),
+        "--agent",
+        "codex",
+        "--isolated",
+        "задача",
+    ]);
+    assert_ne!(out.status.code(), Some(0), "{}", describe(&out));
+    assert!(
+        stderr(&out).contains("git"),
+        "должно быть объяснение про отсутствие git:\n{}",
+        describe(&out)
+    );
+    assert_eq!(count_run_dirs(&no_git), 0, "история не должна создаваться");
+}
+
+#[test]
+fn team_parallel_runs_in_separate_worktrees_and_merges_both() {
+    let env = TestEnv::new("wt-parallel");
+    init_git_repo(&env.project);
+    env.set_project_config(&two_writable_steps_config());
+    let project = env.project_arg();
+
+    let out = env.run_with_env(
+        &[
+            "team",
+            "run",
+            "--project",
+            &project,
+            "--parallel",
+            "--jobs",
+            "2",
+            "--json",
+            "независимые задачи",
+        ],
+        &[
+            ("FAKE_WRITE_FILE_CODEX", "codex.txt"),
+            ("FAKE_WRITE_CONTENT_CODEX", "от codex\n"),
+            ("FAKE_WRITE_FILE_GEMINI", "gemini.txt"),
+            ("FAKE_WRITE_CONTENT_GEMINI", "от gemini\n"),
+        ],
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", describe(&out));
+    let rec = stdout_record(&out);
+    assert_eq!(rec.status, RunStatus::Succeeded);
+    assert!(rec.parallel && rec.isolated);
+    assert_eq!(rec.steps.len(), 2);
+    let merge = rec.merge.as_ref().unwrap();
+    assert_eq!(merge.status, vynx_core::MergeStatus::Merged);
+    assert!(
+        merge
+            .steps
+            .iter()
+            .all(|s| s.status == vynx_core::MergeStatus::Merged)
+    );
+
+    // Каждый шаг работал в своём worktree, отличном от проекта.
+    let cwds: Vec<PathBuf> = env.calls().iter().map(call_cwd).collect();
+    assert_eq!(cwds.len(), 2, "каждый агент должен быть вызван один раз");
+    assert_ne!(cwds[0], cwds[1], "worktree шагов должны быть разными");
+    let project_canon =
+        vynx_core::worktree::strip_verbatim_prefix(&fs::canonicalize(&env.project).unwrap());
+    let mut expected: Vec<PathBuf> = rec
+        .steps
+        .iter()
+        .map(|s| {
+            vynx_core::worktree::strip_verbatim_prefix(Path::new(
+                s.worktree_path.as_deref().unwrap(),
+            ))
+        })
+        .collect();
+    let mut actual: Vec<PathBuf> = cwds
+        .iter()
+        .map(|cwd| vynx_core::worktree::strip_verbatim_prefix(cwd))
+        .collect();
+    expected.sort();
+    actual.sort();
+    assert_eq!(
+        actual, expected,
+        "агенты должны работать в записанных worktree"
+    );
+    for cwd in &actual {
+        assert_ne!(
+            cwd, &project_canon,
+            "агент не должен работать прямо в проекте"
+        );
+        assert!(
+            cwd.starts_with(env.home.join("worktrees")),
+            "worktree должен находиться в VYNX_HOME/worktrees: {}",
+            cwd.display()
+        );
+    }
+
+    assert_eq!(
+        fs::read_to_string(env.project.join("codex.txt")).unwrap(),
+        "от codex\n"
+    );
+    assert_eq!(
+        fs::read_to_string(env.project.join("gemini.txt")).unwrap(),
+        "от gemini\n"
+    );
+    assert!(git_is_clean(&env.project));
+    assert!(vynx_branches(&env.project).is_empty());
+}
+
+#[test]
+fn team_parallel_conflicting_changes_reports_conflict_and_keeps_branch() {
+    let env = TestEnv::new("wt-conflict");
+    init_git_repo(&env.project);
+    env.set_project_config(&two_writable_steps_config());
+    let project = env.project_arg();
+
+    let out = env.run_with_env(
+        &[
+            "team",
+            "run",
+            "--project",
+            &project,
+            "--parallel",
+            "--json",
+            "общий файл",
+        ],
+        &[
+            ("FAKE_WRITE_FILE_CODEX", "shared.txt"),
+            ("FAKE_WRITE_CONTENT_CODEX", "версия codex\n"),
+            ("FAKE_WRITE_FILE_GEMINI", "shared.txt"),
+            ("FAKE_WRITE_CONTENT_GEMINI", "версия gemini\n"),
+        ],
+    );
+    assert_ne!(out.status.code(), Some(0), "{}", describe(&out));
+    let rec = stdout_record(&out);
+    assert_eq!(rec.status, RunStatus::Failed);
+    let merge = rec.merge.as_ref().expect("отчёт о сведении обязателен");
+    assert_eq!(merge.status, vynx_core::MergeStatus::Conflict);
+    assert!(
+        merge.conflicts.iter().any(|c| c == "shared.txt"),
+        "в отчёте должен быть конфликтный файл: {:?}",
+        merge.conflicts
+    );
+    assert!(
+        merge
+            .steps
+            .iter()
+            .any(|s| s.status == vynx_core::MergeStatus::Merged)
+    );
+    assert!(
+        merge
+            .steps
+            .iter()
+            .any(|s| s.status == vynx_core::MergeStatus::Conflict)
+    );
+    // Первый шаг влился чисто, второй дал конфликт и был отменён:
+    // проект остаётся на версии первого шага, без незавершённого слияния.
+    assert_eq!(
+        fs::read_to_string(env.project.join("shared.txt")).unwrap(),
+        "версия codex\n"
+    );
+    assert!(
+        git_is_clean(&env.project),
+        "проект должен быть восстановлен в чистое состояние"
+    );
+    let branches = vynx_branches(&env.project);
+    assert_eq!(
+        branches.len(),
+        1,
+        "ветка с конфликтом должна сохраниться: {branches:?}"
+    );
+
+    let show = env.run(&["history", "show", &rec.id, "--diff"]);
+    assert_eq!(show.status.code(), Some(0), "{}", describe(&show));
+    let shown = stdout(&show);
+    assert!(shown.contains("конфликт"), "{shown}");
+    assert!(shown.contains("shared.txt"), "{shown}");
+}
+
+#[test]
+fn team_parallel_one_failing_step_does_not_block_other() {
+    let env = TestEnv::new("wt-one-fails");
+    init_git_repo(&env.project);
+    env.set_project_config(&two_writable_steps_config());
+    let project = env.project_arg();
+
+    let out = env.run_with_env(
+        &[
+            "team",
+            "run",
+            "--project",
+            &project,
+            "--parallel",
+            "--json",
+            "два шага",
+        ],
+        &[
+            ("FAKE_WRITE_FILE_CODEX", "ok.txt"),
+            ("FAKE_WRITE_CONTENT_CODEX", "успешно\n"),
+            ("FAKE_FAIL_PROVIDER", "gemini"),
+            ("FAKE_FAIL_MODE", "exit1"),
+        ],
+    );
+    assert_ne!(out.status.code(), Some(0), "{}", describe(&out));
+    let rec = stdout_record(&out);
+    assert_eq!(rec.status, RunStatus::Failed);
+    assert_eq!(rec.steps[0].status, RunStatus::Succeeded);
+    assert_eq!(rec.steps[1].status, RunStatus::Failed);
+    assert_eq!(
+        fs::read_to_string(env.project.join("ok.txt")).unwrap(),
+        "успешно\n"
+    );
+    assert!(git_is_clean(&env.project));
+    assert!(vynx_branches(&env.project).is_empty());
+}
+
+#[test]
+fn team_parallel_cancel_mid_run_cleans_worktrees() {
+    let env = TestEnv::new("wt-cancel");
+    init_git_repo(&env.project);
+    env.set_project_config(&two_writable_steps_config());
+
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let (cancel_tx, cancel_rx) = tokio::sync::watch::channel(false);
+    let project = env.project.clone();
+    let (record, elapsed) = runtime.block_on(async {
+        let configs = {
+            let mut map = std::collections::BTreeMap::new();
+            for provider in vynx_core::ProviderId::ALL {
+                map.insert(
+                    provider,
+                    vynx_core::config::ProviderConfig {
+                        binary: Some(fake_agent_bin().to_string_lossy().into_owned()),
+                        model: None,
+                        extra_args: vec!["--vynx-fake-sleep".to_string()],
+                        timeout_secs: None,
+                        plain_text: false,
+                    },
+                );
+            }
+            map
+        };
+        let cfg = vynx_core::config::load_project_config(&project).unwrap();
+        let team = cfg.effective_team();
+        let store = vynx_core::RunStore::from_env();
+        let before = vynx_core::git::snapshot(&project);
+        let steps = team
+            .iter()
+            .enumerate()
+            .map(|(i, s)| {
+                let mut st = vynx_core::StepRecord::new_pending(
+                    i + 1,
+                    s.effective_name(),
+                    s.agent,
+                    s.effective_access(),
+                    None,
+                );
+                st.log_dir = Some(format!("steps/{:02}", i + 1));
+                st
+            })
+            .collect();
+        let mut record = vynx_core::RunRecord::new_pending(
+            vynx_core::new_run_id(),
+            vynx_core::RunKind::Team,
+            "долгая параллельная задача".into(),
+            vynx_core::ProjectRef {
+                name: "test".into(),
+                path: project.to_string_lossy().into_owned(),
+            },
+            before.branch.clone(),
+            steps,
+        );
+        store.create(&record).unwrap();
+        let started = Instant::now();
+        let task = tokio::spawn(async move {
+            vynx_engine::Execution {
+                project: &project,
+                configs: &configs,
+                team: Some(&team),
+                timeout: None,
+                plain_text: false,
+                cancel: cancel_rx,
+                cancel_step: None,
+                events: None,
+                isolated: false,
+                parallel: true,
+                jobs: 2,
+                merge: vynx_core::MergeStrategy::Auto,
+            }
+            .execute(&mut record, &store, &before, |_| {}, |_| {})
+            .await
+            .unwrap();
+            record
+        });
+        tokio::time::sleep(Duration::from_millis(900)).await;
+        assert!(!task.is_finished(), "шаги должны ещё выполняться");
+        cancel_tx.send(true).unwrap();
+        let record = task.await.unwrap();
+        (record, started.elapsed())
+    });
+    assert!(
+        elapsed < Duration::from_secs(12),
+        "отмена заняла слишком долго: {elapsed:?}"
+    );
+    assert_eq!(record.status, RunStatus::Cancelled);
+    assert!(
+        record
+            .steps
+            .iter()
+            .all(|s| s.status == RunStatus::Cancelled)
+    );
+    assert!(git_is_clean(&env.project));
+    assert!(vynx_branches(&env.project).is_empty());
+}
+
+#[test]
+fn team_parallel_cancel_single_step_lets_other_finish() {
+    let env = TestEnv::new("wt-step-cancel");
+    init_git_repo(&env.project);
+    env.set_project_config(&two_writable_steps_config());
+    // Движок вызывается напрямую (не через CLI), поэтому переменные агента
+    // задаём в процессе теста. CLI-тесты их явно очищают в base_command.
+    unsafe { std::env::set_var("FAKE_WRITE_FILE_GEMINI", "gemini.txt") };
+
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let (cancel_tx, cancel_rx) = tokio::sync::watch::channel(false);
+    let (step_cancel_tx, step_cancel_rx) = tokio::sync::watch::channel(None);
+    let project = env.project.clone();
+    let record = runtime.block_on(async {
+        let mut configs = std::collections::BTreeMap::new();
+        for provider in vynx_core::ProviderId::ALL {
+            let extra_args = if provider == vynx_core::ProviderId::Codex {
+                vec!["--vynx-fake-sleep".to_string()]
+            } else {
+                Vec::new()
+            };
+            configs.insert(
+                provider,
+                vynx_core::config::ProviderConfig {
+                    binary: Some(fake_agent_bin().to_string_lossy().into_owned()),
+                    model: None,
+                    extra_args,
+                    timeout_secs: None,
+                    plain_text: false,
+                },
+            );
+        }
+        let cfg = vynx_core::config::load_project_config(&project).unwrap();
+        let team = cfg.effective_team();
+        let store = vynx_core::RunStore::from_env();
+        let before = vynx_core::git::snapshot(&project);
+        let steps = team
+            .iter()
+            .enumerate()
+            .map(|(i, s)| {
+                let mut st = vynx_core::StepRecord::new_pending(
+                    i + 1,
+                    s.effective_name(),
+                    s.agent,
+                    s.effective_access(),
+                    None,
+                );
+                st.log_dir = Some(format!("steps/{:02}", i + 1));
+                st
+            })
+            .collect();
+        let mut record = vynx_core::RunRecord::new_pending(
+            vynx_core::new_run_id(),
+            vynx_core::RunKind::Team,
+            "отменить один шаг".into(),
+            vynx_core::ProjectRef {
+                name: "test".into(),
+                path: project.to_string_lossy().into_owned(),
+            },
+            before.branch.clone(),
+            steps,
+        );
+        store.create(&record).unwrap();
+        let task = tokio::spawn(async move {
+            vynx_engine::Execution {
+                project: &project,
+                configs: &configs,
+                team: Some(&team),
+                timeout: None,
+                plain_text: false,
+                cancel: cancel_rx,
+                cancel_step: Some(step_cancel_rx),
+                events: None,
+                isolated: false,
+                parallel: true,
+                jobs: 2,
+                merge: vynx_core::MergeStrategy::Auto,
+            }
+            .execute(&mut record, &store, &before, |_| {}, |_| {})
+            .await
+            .unwrap();
+            record
+        });
+        tokio::time::sleep(Duration::from_millis(700)).await;
+        assert!(!task.is_finished(), "шаги должны ещё выполняться");
+        step_cancel_tx.send(Some(1)).unwrap();
+        let record = task.await.unwrap();
+        let _ = cancel_tx;
+        record
+    });
+
+    assert_eq!(record.steps[0].status, RunStatus::Cancelled);
+    assert_eq!(record.steps[1].status, RunStatus::Succeeded);
+    assert_eq!(record.status, RunStatus::Cancelled);
+    let merge = record.merge.as_ref().unwrap();
+    assert_eq!(merge.status, vynx_core::MergeStatus::Merged);
+    assert_eq!(merge.steps[0].status, vynx_core::MergeStatus::Skipped);
+    assert_eq!(merge.steps[1].status, vynx_core::MergeStatus::Merged);
+    assert!(env.project.join("gemini.txt").exists());
+    assert!(git_is_clean(&env.project));
+    assert!(vynx_branches(&env.project).is_empty());
+    unsafe { std::env::remove_var("FAKE_WRITE_FILE_GEMINI") };
+}
+
+#[test]
+fn worktrees_prune_removes_orphaned_directories() {
+    let env = TestEnv::new("wt-prune");
+    init_git_repo(&env.project);
+    env.set_project_config(&fake_config(json!({})));
+
+    let orphan = env
+        .home
+        .join("worktrees")
+        .join("orphan-run-000001")
+        .join("01-builder-orphan");
+    fs::create_dir_all(&orphan).unwrap();
+    fs::write(orphan.join("stale.txt"), "осиротевший worktree\n").unwrap();
+
+    let out = env.run(&["worktrees", "prune", "--json"]);
+    assert_eq!(out.status.code(), Some(0), "{}", describe(&out));
+    let value = stdout_json(&out);
+    let removed = value["removed"].as_array().unwrap();
+    assert!(
+        removed
+            .iter()
+            .any(|p| p.as_str().unwrap().contains("orphan-run-000001")),
+        "осиротевший worktree должен быть удалён: {value}"
+    );
+    assert!(!orphan.exists());
 }

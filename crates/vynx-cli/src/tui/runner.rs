@@ -117,12 +117,29 @@ async fn execute_run(
 
     let project_cfg = vynx_core::config::load_project_config(&spec.project).unwrap_or_default();
     let git_before = git::snapshot(&spec.project);
+    let isolated = spec.isolated || spec.parallel;
+    let base_commit = if isolated {
+        match vynx_core::worktree::ensure_clean_for_worktree(&spec.project) {
+            Ok(base) => Some(base),
+            Err(err) => {
+                let msg =
+                    format!("Изолированный запуск не начат (запись в истории не создана):\n{err}");
+                return finish_early(msg, &mut record);
+            }
+        }
+    } else {
+        None
+    };
     record.project.name = project_name(&spec.project, &project_cfg);
     record.git_branch = git_before.branch.clone();
+    record.isolated = isolated;
+    record.parallel = spec.parallel;
+    record.base_commit = base_commit.clone();
     record.steps = if spec.team.is_empty() {
         let mut step =
             StepRecord::new_pending(1, "task", spec.provider, spec.access, spec.model.clone());
         step.log_dir = Some("steps/01-task".to_string());
+        step.base_commit = base_commit.clone();
         vec![step]
     } else {
         spec.team
@@ -137,6 +154,7 @@ async fn execute_run(
                     provider_cfg(&spec.configs, step.agent).model,
                 );
                 rec.log_dir = Some(format!("steps/{:02}-{}", index + 1, safe_slug(&rec.role)));
+                rec.base_commit = base_commit.clone();
                 rec
             })
             .collect()
@@ -178,7 +196,12 @@ async fn execute_run(
         timeout: None,
         plain_text: false,
         cancel: spec.cancel.clone(),
+        cancel_step: Some(spec.cancel_step.clone()),
         events: Some(events_tx),
+        isolated: spec.isolated,
+        parallel: spec.parallel,
+        jobs: spec.jobs,
+        merge: spec.merge,
     };
     let start_tx = tx.clone();
     let start_id = spec.id.clone();
@@ -205,6 +228,10 @@ async fn execute_run(
         .await;
     let _ = forwarder.await;
 
+    if isolated {
+        crate::commands::prune_worktrees_quietly(store);
+    }
+
     let exec_error = result.err().map(|e: VynxError| e.to_string());
     (record, exec_error)
 }
@@ -217,7 +244,7 @@ mod tests {
     use std::sync::OnceLock;
     use std::time::Duration;
     use tokio::sync::watch;
-    use vynx_core::{AccessMode, RunStatus};
+    use vynx_core::{AccessMode, MergeStrategy, RunStatus};
 
     fn fake_agent_bin() -> &'static Path {
         static BIN: OnceLock<PathBuf> = OnceLock::new();
@@ -272,6 +299,7 @@ mod tests {
     async fn runner_streams_step_lifecycle_and_saves_run() {
         let (project, configs, store) = setup("ok");
         let (_cancel_tx, cancel_rx) = watch::channel(false);
+        let (_step_tx, step_rx) = watch::channel(None);
         let spec = RunSpec {
             id: vynx_core::new_run_id(),
             purpose: RunPurpose::Chat,
@@ -282,7 +310,12 @@ mod tests {
             provider: ProviderId::Codex,
             model: None,
             access: AccessMode::ReadOnly,
+            isolated: false,
+            parallel: false,
+            jobs: 1,
+            merge: MergeStrategy::Auto,
             cancel: cancel_rx,
+            cancel_step: step_rx,
         };
         let (tx, mut rx) = mpsc::unbounded_channel::<TuiMsg>();
         let (record, err) = execute_run(&spec, &store, &tx).await;
@@ -316,6 +349,7 @@ mod tests {
         let (project, mut configs, store) = setup("cancel");
         configs.get_mut(&ProviderId::Codex).unwrap().extra_args = vec!["--vynx-fake-sleep".into()];
         let (cancel_tx, cancel_rx) = watch::channel(false);
+        let (_step_tx, step_rx) = watch::channel(None);
         let spec = RunSpec {
             id: vynx_core::new_run_id(),
             purpose: RunPurpose::Chat,
@@ -326,7 +360,12 @@ mod tests {
             provider: ProviderId::Codex,
             model: None,
             access: AccessMode::ReadOnly,
+            isolated: false,
+            parallel: false,
+            jobs: 1,
+            merge: MergeStrategy::Auto,
             cancel: cancel_rx,
+            cancel_step: step_rx,
         };
         let (tx, _rx) = mpsc::unbounded_channel::<TuiMsg>();
         let handle = tokio::spawn(async move { execute_run(&spec, &store, &tx).await });
@@ -346,6 +385,7 @@ mod tests {
         configs.get_mut(&ProviderId::Codex).unwrap().binary =
             Some("definitely-missing-vynx-binary-999".into());
         let (_tx, cancel_rx) = watch::channel(false);
+        let (_step_tx, step_rx) = watch::channel(None);
         let spec = RunSpec {
             id: vynx_core::new_run_id(),
             purpose: RunPurpose::Chat,
@@ -356,7 +396,12 @@ mod tests {
             provider: ProviderId::Codex,
             model: None,
             access: AccessMode::ReadOnly,
+            isolated: false,
+            parallel: false,
+            jobs: 1,
+            merge: MergeStrategy::Auto,
             cancel: cancel_rx,
+            cancel_step: step_rx,
         };
         let (tx, _rx) = mpsc::unbounded_channel::<TuiMsg>();
         let (record, err) = execute_run(&spec, &store, &tx).await;
