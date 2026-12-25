@@ -1,0 +1,241 @@
+//! Фейковый CLI-агент для интеграционных тестов VYNX.
+//!
+//! Собирается тестами через `rustc` без внешних зависимостей. Определяет, кого
+//! изображает, по аргументам, которые передаёт адаптер VYNX:
+//!   * codex    — первый аргумент `exec`;
+//!   * gemini   — есть аргумент `--prompt=...`;
+//!   * opencode — первый аргумент `run`.
+//!
+//! Управление поведением через переменные окружения:
+//!   FAKE_LOG            — файл, куда дописывается JSON-строка о каждом вызове;
+//!   FAKE_MODE           — ok | quota | auth | exit1 | empty | sleep (по умолчанию ok);
+//!   FAKE_FAIL_PROVIDER  — если задан, режим из FAKE_FAIL_MODE применяется только к нему;
+//!   FAKE_FAIL_MODE      — режим сбоя для FAKE_FAIL_PROVIDER;
+//!   FAKE_WRITE_FILE     — файл в папке проекта, который «меняет» Codex в режиме
+//!                         workspace-write / danger-full-access;
+//!   FAKE_WRITE_CONTENT  — содержимое этого файла.
+//!
+//! Специальный аргумент `--vynx-fake-sleep` заставляет агента спать 30 секунд
+//! (используется в тесте отмены).
+
+use std::env;
+use std::fs::{self, OpenOptions};
+use std::io::{Read, Write};
+use std::path::PathBuf;
+use std::process::ExitCode;
+use std::thread;
+use std::time::Duration;
+
+fn main() -> ExitCode {
+    let args: Vec<String> = env::args().skip(1).collect();
+
+    // Проверка доступности из VYNX: `fake-agent --version`.
+    if args.iter().any(|arg| arg == "--version") {
+        println!("fake-agent 1.0.0");
+        return ExitCode::SUCCESS;
+    }
+
+    let mut stdin_text = String::new();
+    let _ = std::io::stdin().read_to_string(&mut stdin_text);
+
+    let provider = detect_provider(&args);
+    let cwd = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+
+    if let Ok(path) = env::var("FAKE_LOG") {
+        append_log(&path, &provider, &args, &cwd, &stdin_text);
+    }
+
+    // Режим работы: общий FAKE_MODE или отдельный FAKE_FAIL_MODE для одного провайдера.
+    let global_mode = env::var("FAKE_MODE").unwrap_or_else(|_| "ok".to_string());
+    let mode = match env::var("FAKE_FAIL_PROVIDER") {
+        Ok(fail_provider) if fail_provider == provider => {
+            env::var("FAKE_FAIL_MODE").unwrap_or(global_mode)
+        }
+        Ok(_) => "ok".to_string(),
+        Err(_) => global_mode,
+    };
+
+    // Специальный флаг из extra_args для теста отмены.
+    if args.iter().any(|arg| arg == "--vynx-fake-sleep") || mode == "sleep" {
+        thread::sleep(Duration::from_secs(30));
+    }
+
+    match mode.as_str() {
+        "quota" => {
+            eprintln!("Error: 429 Too Many Requests — usage limit reached, resets at 5pm");
+            return ExitCode::from(1);
+        }
+        "auth" => {
+            eprintln!("Not logged in. Please log in and try again.");
+            return ExitCode::from(1);
+        }
+        "exit1" => {
+            eprintln!("boom: fake failure without classification");
+            return ExitCode::from(1);
+        }
+        "empty" => {
+            return ExitCode::SUCCESS;
+        }
+        _ => {}
+    }
+
+    // «Изменение файла» агентом: только Codex с правом записи в проект.
+    let codex_writable = provider == "codex"
+        && args.windows(2).any(|pair| {
+            pair[0] == "--sandbox"
+                && (pair[1] == "workspace-write" || pair[1] == "danger-full-access")
+        });
+    let mut written_file: Option<String> = None;
+    if codex_writable
+        && let Ok(relative) = env::var("FAKE_WRITE_FILE")
+        && !relative.is_empty()
+    {
+        let path = cwd.join(&relative);
+        if let Some(parent) = path.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        let content = env::var("FAKE_WRITE_CONTENT")
+            .unwrap_or_else(|_| "изменено фейковым агентом\n".to_string());
+        if fs::write(&path, content).is_ok() {
+            written_file = Some(relative);
+        }
+    }
+
+    eprintln!("fake progress: {provider}: начинаю работу");
+
+    match provider.as_str() {
+        "codex" => emit_codex(&args, &stdin_text, written_file.as_deref()),
+        "gemini" => emit_gemini(&args, written_file.as_deref()),
+        "opencode" => emit_opencode(&args, written_file.as_deref()),
+        other => {
+            eprintln!("fake agent: неизвестный провайдер {other}");
+            return ExitCode::from(2);
+        }
+    }
+    ExitCode::SUCCESS
+}
+
+fn detect_provider(args: &[String]) -> String {
+    if args.first().map(String::as_str) == Some("exec") {
+        "codex".to_string()
+    } else if args.iter().any(|arg| arg.starts_with("--prompt=")) {
+        "gemini".to_string()
+    } else if args.first().map(String::as_str) == Some("run") {
+        "opencode".to_string()
+    } else {
+        "unknown".to_string()
+    }
+}
+
+fn prompt_from_args<'a>(args: &'a [String], prefix: &str) -> &'a str {
+    args.iter()
+        .find_map(|arg| arg.strip_prefix(prefix))
+        .unwrap_or("")
+}
+
+fn opencode_prompt(args: &[String]) -> String {
+    match args.iter().position(|arg| arg == "--") {
+        Some(index) => args[index + 1..].join(" "),
+        None => String::new(),
+    }
+}
+
+fn emit_codex(args: &[String], stdin_text: &str, written_file: Option<&str>) {
+    let answer = format!(
+        "FAKE codex ответ. Задача (stdin): {}",
+        stdin_text.trim()
+    );
+    let args_json: Vec<String> = args.iter().map(|arg| json_string(arg)).collect();
+
+    println!("{{\"type\":\"thread.started\",\"thread_id\":\"fake-thread\"}}");
+    println!("{{\"type\":\"turn.started\"}}");
+    println!(
+        "{{\"type\":\"item.started\",\"item\":{{\"id\":\"i1\",\"type\":\"command_execution\",\"command\":\"cargo test\",\"status\":\"in_progress\"}}}}"
+    );
+    println!(
+        "{{\"type\":\"item.completed\",\"item\":{{\"id\":\"i1\",\"type\":\"command_execution\",\"command\":\"cargo test\",\"exit_code\":0,\"status\":\"completed\"}}}}"
+    );
+    if let Some(path) = written_file {
+        println!(
+            "{{\"type\":\"item.completed\",\"item\":{{\"id\":\"i2\",\"type\":\"file_change\",\"changes\":[{{\"path\":{},\"kind\":\"add\"}}],\"status\":\"completed\"}}}}",
+            json_string(path)
+        );
+    }
+    println!(
+        "{{\"type\":\"item.completed\",\"item\":{{\"id\":\"i3\",\"type\":\"agent_message\",\"text\":{}}}}}",
+        json_string(&answer)
+    );
+    println!(
+        "{{\"type\":\"turn.completed\",\"usage\":{{\"input_tokens\":100,\"cached_input_tokens\":10,\"output_tokens\":20}}}}"
+    );
+    eprintln!("fake progress: codex: аргументы {}", args_json.join(" "));
+}
+
+fn emit_gemini(args: &[String], written_file: Option<&str>) {
+    let prompt = prompt_from_args(args, "--prompt=");
+    let answer = format!("FAKE gemini ответ. Задача: {prompt}");
+    if let Some(path) = written_file {
+        eprintln!("fake note: gemini не должен менять файлы (запрошено {path})");
+    }
+    println!(
+        "{{\"session_id\":\"fake-gemini\",\"response\":{},\"stats\":{{\"models\":{{\"gemini-fake\":{{\"tokens\":{{\"input\":50,\"candidates\":10,\"total\":60,\"cached\":5}}}}}}}}}}",
+        json_string(&answer)
+    );
+}
+
+fn emit_opencode(args: &[String], written_file: Option<&str>) {
+    let prompt = opencode_prompt(args);
+    let answer = format!("FAKE opencode ответ. Задача: {prompt}");
+    if let Some(path) = written_file {
+        eprintln!("fake note: opencode не должен менять файлы (запрошено {path})");
+    }
+    println!("{{\"type\":\"step_start\",\"part\":{{\"type\":\"step-start\"}}}}");
+    println!(
+        "{{\"type\":\"tool_use\",\"part\":{{\"type\":\"tool\",\"tool\":\"read\",\"state\":{{\"status\":\"running\"}}}}}}"
+    );
+    println!(
+        "{{\"type\":\"tool_use\",\"part\":{{\"type\":\"tool\",\"tool\":\"read\",\"state\":{{\"status\":\"completed\"}}}}}}"
+    );
+    println!(
+        "{{\"type\":\"text\",\"part\":{{\"type\":\"text\",\"text\":{}}}}}",
+        json_string(&answer)
+    );
+    println!(
+        "{{\"type\":\"step_finish\",\"part\":{{\"type\":\"step-finish\",\"reason\":\"stop\",\"cost\":0.001,\"tokens\":{{\"input\":30,\"output\":10,\"cache\":{{\"read\":2,\"write\":0}}}}}}}}"
+    );
+}
+
+fn append_log(path: &str, provider: &str, args: &[String], cwd: &PathBuf, stdin_text: &str) {
+    let args_json: Vec<String> = args.iter().map(|arg| json_string(arg)).collect();
+    let line = format!(
+        "{{\"provider\":{},\"args\":[{}],\"cwd\":{},\"stdin\":{}}}",
+        json_string(provider),
+        args_json.join(","),
+        json_string(&cwd.to_string_lossy()),
+        json_string(stdin_text)
+    );
+    if let Some(parent) = PathBuf::from(path).parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(path) {
+        let _ = writeln!(file, "{line}");
+    }
+}
+
+fn json_string(value: &str) -> String {
+    let mut out = String::with_capacity(value.len() + 2);
+    out.push('"');
+    for ch in value.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            ch if (ch as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", ch as u32)),
+            ch => out.push(ch),
+        }
+    }
+    out.push('"');
+    out
+}

@@ -1,0 +1,212 @@
+use std::path::PathBuf;
+
+use clap::{Args, Parser, Subcommand, ValueEnum};
+use vynx_core::{AccessMode, ProviderId};
+
+#[derive(Debug, Parser)]
+#[command(
+    name = "vynx",
+    version,
+    about = "VYNX — один терминал для Codex, Gemini и OpenCode",
+    long_about = "VYNX запускает установленные официальные CLI агентов (Codex, Gemini, OpenCode) \
+                  из одного места: проверяет доступность, запускает задачи и цепочки ролей, \
+                  сохраняет историю и список изменённых файлов. VYNX не хранит логины и токены \
+                  и не работает с API провайдеров напрямую.",
+    propagate_version = true,
+    arg_required_else_help = true,
+    subcommand_required = true
+)]
+pub struct Cli {
+    #[command(subcommand)]
+    pub command: Command,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum Command {
+    /// Проверить, установлены ли Codex, Gemini и OpenCode и запускаются ли они
+    Doctor(DoctorArgs),
+    /// Показать найденных агентов и статус запуска
+    Providers(ProvidersArgs),
+    /// Создать настройки VYNX для выбранного проекта
+    Init(InitArgs),
+    /// Запустить одного агента с задачей
+    Run(RunArgs),
+    /// Цепочка агентов по ролям (planner → builder → reviewer → ...)
+    Team(TeamArgs),
+    /// Показать историю запусков или подробности одного запуска
+    History(HistoryArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct DoctorArgs {
+    /// Учесть настройки проекта из <PATH>/.vynx/config.json
+    #[arg(long, value_name = "PATH")]
+    pub project: Option<PathBuf>,
+    /// Вывести статусы агентов в JSON
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct ProvidersArgs {
+    /// Учесть настройки проекта из <PATH>/.vynx/config.json
+    #[arg(long, value_name = "PATH")]
+    pub project: Option<PathBuf>,
+    /// Вывести статусы агентов в JSON
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct InitArgs {
+    /// Папка проекта
+    #[arg(long, value_name = "PATH", default_value = ".")]
+    pub project: PathBuf,
+    /// Перезаписать существующие настройки проекта
+    #[arg(long)]
+    pub force: bool,
+}
+
+/// Текст задачи: позиционный аргумент, --prompt, --task-file или stdin.
+#[derive(Debug, Args)]
+pub struct TaskInput {
+    /// Текст задачи (альтернатива: --prompt, --task-file или stdin)
+    #[arg(value_name = "TASK", conflicts_with_all = ["prompt", "task_file"])]
+    pub task: Option<String>,
+    /// Текст задачи одним аргументом
+    #[arg(long, value_name = "TEXT", conflicts_with = "task_file")]
+    pub prompt: Option<String>,
+    /// Файл с текстом задачи в UTF-8 (альтернатива длинному аргументу)
+    #[arg(long, value_name = "FILE", conflicts_with = "prompt")]
+    pub task_file: Option<PathBuf>,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum AgentArg {
+    Codex,
+    Gemini,
+    Opencode,
+}
+
+impl From<AgentArg> for ProviderId {
+    fn from(value: AgentArg) -> Self {
+        match value {
+            AgentArg::Codex => ProviderId::Codex,
+            AgentArg::Gemini => ProviderId::Gemini,
+            AgentArg::Opencode => ProviderId::Opencode,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum AccessArg {
+    /// Только чтение: агент изучает проект и не меняет файлы
+    ReadOnly,
+    /// Изменения в проекте по правилам самого CLI
+    WorkspaceWrite,
+    /// Полный доступ: команды и правки без подтверждений (осознанно!)
+    FullAccess,
+}
+
+impl From<AccessArg> for AccessMode {
+    fn from(value: AccessArg) -> Self {
+        match value {
+            AccessArg::ReadOnly => AccessMode::ReadOnly,
+            AccessArg::WorkspaceWrite => AccessMode::WorkspaceWrite,
+            AccessArg::FullAccess => AccessMode::FullAccess,
+        }
+    }
+}
+
+#[derive(Debug, Args)]
+pub struct RunArgs {
+    /// Какой агент запустить
+    #[arg(long, value_enum)]
+    pub agent: AgentArg,
+    /// Папка проекта
+    #[arg(long, value_name = "PATH", default_value = ".")]
+    pub project: PathBuf,
+    #[command(flatten)]
+    pub input: TaskInput,
+    /// Режим доступа (по умолчанию из конфига проекта или read-only)
+    #[arg(long, value_enum)]
+    pub access: Option<AccessArg>,
+    /// Модель для агента (перекрывает model из конфига)
+    #[arg(long, value_name = "MODEL")]
+    pub model: Option<String>,
+    /// Вывести итоговую запись запуска в JSON (ход работы не печатается)
+    #[arg(long)]
+    pub json: bool,
+    /// Не показывать ход работы, оставить только итог
+    #[arg(long, short)]
+    pub quiet: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct TeamArgs {
+    #[command(subcommand)]
+    pub command: TeamCommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum TeamCommand {
+    /// Запустить цепочку агентов по ролям из .vynx/config.json
+    Run(TeamRunArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct TeamRunArgs {
+    /// Папка проекта
+    #[arg(long, value_name = "PATH", default_value = ".")]
+    pub project: PathBuf,
+    #[command(flatten)]
+    pub input: TaskInput,
+    /// Показать план команды и доступность агентов, не запуская их
+    #[arg(long)]
+    pub plan: bool,
+    /// Вывести итоговую запись запуска в JSON (ход работы не печатается)
+    #[arg(long)]
+    pub json: bool,
+    /// Не показывать ход работы, оставить только итог
+    #[arg(long, short)]
+    pub quiet: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct HistoryArgs {
+    #[command(subcommand)]
+    pub command: Option<HistoryCommand>,
+    #[command(flatten)]
+    pub list: HistoryListArgs,
+}
+
+#[derive(Debug, Args)]
+pub struct HistoryListArgs {
+    /// Показать только запуски этого проекта
+    #[arg(long, value_name = "PATH")]
+    pub project: Option<PathBuf>,
+    /// Сколько последних запусков показать
+    #[arg(long, value_name = "N", default_value_t = 20)]
+    pub limit: usize,
+    /// Вывести список в JSON
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum HistoryCommand {
+    /// Показать один запуск подробно: шаги, ответы, файлы, логи
+    Show(HistoryShowArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct HistoryShowArgs {
+    /// Идентификатор запуска (например, 20261225-143012-a1b2c3)
+    pub id: String,
+    /// Вывести запись запуска в JSON
+    #[arg(long)]
+    pub json: bool,
+    /// Вывести только итоговый текст последнего ответа (удобно для конвейеров)
+    #[arg(long = "final", conflicts_with = "json")]
+    pub final_only: bool,
+}

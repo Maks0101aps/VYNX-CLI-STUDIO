@@ -1,0 +1,254 @@
+use std::env;
+use std::path::{Path, PathBuf};
+
+use chrono::Utc;
+use uuid::Uuid;
+
+use crate::config::write_json_atomic;
+use crate::error::VynxError;
+use crate::run::RunRecord;
+
+/// Домашняя папка пользователя без внешних зависимостей.
+pub fn home_dir() -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        env::var_os("USERPROFILE")
+            .or_else(|| env::var_os("HOME"))
+            .map(PathBuf::from)
+    }
+    #[cfg(not(windows))]
+    {
+        env::var_os("HOME").map(PathBuf::from)
+    }
+}
+
+/// Корень состояния VYNX: `$VYNX_HOME` или `~/.vynx`.
+///
+/// Здесь живут глобальный конфиг и история запусков. `VYNX_HOME` удобно
+/// использовать для тестов и переносимых установок.
+pub fn state_home() -> PathBuf {
+    if let Some(value) = env::var_os("VYNX_HOME")
+        && !value.is_empty()
+    {
+        return PathBuf::from(value);
+    }
+    home_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join(".vynx")
+}
+
+/// Папка истории запусков: `<state_home>/history`.
+pub fn history_dir() -> PathBuf {
+    state_home().join("history")
+}
+
+/// Новый идентификатор запуска: `ГГГГММДД-ЧЧММСС-xxxxxx` в UTC.
+pub fn new_run_id() -> String {
+    let suffix = Uuid::new_v4().simple().to_string();
+    format!("{}-{}", Utc::now().format("%Y%m%d-%H%M%S"), &suffix[..6])
+}
+
+/// Проверка идентификатора запуска, чтобы он не мог вывести за пределы истории.
+pub fn validate_run_id(id: &str) -> Result<(), VynxError> {
+    let valid = !id.is_empty()
+        && id.len() <= 80
+        && id
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_');
+    if valid {
+        Ok(())
+    } else {
+        Err(VynxError::InvalidRunId { id: id.to_string() })
+    }
+}
+
+/// Хранилище запусков: одна папка на запуск с файлом `run.json` и логами.
+#[derive(Debug, Clone)]
+pub struct RunStore {
+    root: PathBuf,
+}
+
+impl RunStore {
+    pub fn new(root: impl Into<PathBuf>) -> Self {
+        Self { root: root.into() }
+    }
+
+    /// Хранилище в `~/.vynx/history` (с учётом `VYNX_HOME`).
+    pub fn from_env() -> Self {
+        Self::new(history_dir())
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    pub fn run_dir(&self, id: &str) -> PathBuf {
+        self.root.join(id)
+    }
+
+    /// Создать папку запуска и сохранить начальную запись.
+    pub fn create(&self, record: &RunRecord) -> Result<(), VynxError> {
+        validate_run_id(&record.id)?;
+        std::fs::create_dir_all(self.run_dir(&record.id))?;
+        self.save(record)
+    }
+
+    /// Атомарно перезаписать `run.json`.
+    pub fn save(&self, record: &RunRecord) -> Result<(), VynxError> {
+        validate_run_id(&record.id)?;
+        let dir = self.run_dir(&record.id);
+        std::fs::create_dir_all(&dir)?;
+        write_json_atomic(&dir.join("run.json"), record)
+    }
+
+    pub fn load(&self, id: &str) -> Result<RunRecord, VynxError> {
+        validate_run_id(id)?;
+        let path = self.run_dir(id).join("run.json");
+        match std::fs::read_to_string(&path) {
+            Ok(text) => serde_json::from_str(&text).map_err(|err| VynxError::Config {
+                path,
+                message: format!("повреждённая запись запуска: {err}"),
+            }),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                Err(VynxError::RunNotFound { id: id.to_string() })
+            }
+            Err(err) => Err(VynxError::Config {
+                path,
+                message: format!("не удалось прочитать запись запуска: {err}"),
+            }),
+        }
+    }
+
+    /// Все запуски, сначала новые. Повреждённые папки пропускаются, чтобы
+    /// одна битая запись не ломала всю историю.
+    pub fn list(&self) -> Result<Vec<RunRecord>, VynxError> {
+        let entries = match std::fs::read_dir(&self.root) {
+            Ok(entries) => entries,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(err) => return Err(err.into()),
+        };
+        let mut records = Vec::new();
+        for entry in entries.flatten() {
+            if !entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+                continue;
+            }
+            let Some(id) = entry.file_name().to_str().map(str::to_string) else {
+                continue;
+            };
+            if let Ok(record) = self.load(&id) {
+                records.push(record);
+            }
+        }
+        records.sort_by(|a, b| {
+            b.started_at
+                .cmp(&a.started_at)
+                .then_with(|| b.id.cmp(&a.id))
+        });
+        Ok(records)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{ProviderId, RunKind, RunStatus};
+    use crate::run::{ProjectRef, StepRecord};
+
+    fn temp_store(tag: &str) -> RunStore {
+        let dir =
+            std::env::temp_dir().join(format!("vynx-store-test-{tag}-{}", Uuid::new_v4().simple()));
+        RunStore::new(dir)
+    }
+
+    fn sample_record(id: &str, started_at: &str) -> RunRecord {
+        let mut record = RunRecord::new_pending(
+            id.to_string(),
+            RunKind::Single,
+            "задача".into(),
+            ProjectRef {
+                name: "demo".into(),
+                path: "/tmp/demo".into(),
+            },
+            Some("main".into()),
+            vec![],
+        );
+        record.started_at = started_at.to_string();
+        record.status = RunStatus::Succeeded;
+        record.finished_at = Some(started_at.to_string());
+        record
+    }
+
+    #[test]
+    fn create_load_list_and_sort() {
+        let store = temp_store("crud");
+        let older = sample_record("20260101-000000-aaaaaa", "2026-01-01T00:00:00.000Z");
+        let newer = sample_record("20260102-000000-bbbbbb", "2026-01-02T00:00:00.000Z");
+        store.create(&older).unwrap();
+        store.save(&newer).unwrap();
+
+        // Мусорная папка без run.json не ломает список.
+        std::fs::create_dir_all(store.root().join("broken")).unwrap();
+
+        let loaded = store.load(&older.id).unwrap();
+        assert_eq!(loaded.task, "задача");
+        assert_eq!(loaded.status, RunStatus::Succeeded);
+
+        let list = store.list().unwrap();
+        let ids: Vec<&str> = list.iter().map(|r| r.id.as_str()).collect();
+        assert_eq!(ids, [newer.id.as_str(), older.id.as_str()]);
+
+        std::fs::remove_dir_all(store.root()).unwrap();
+    }
+
+    #[test]
+    fn missing_run_and_traversal_ids_are_errors() {
+        let store = temp_store("errors");
+        assert!(matches!(
+            store.load("20260101-000000-aaaaaa"),
+            Err(VynxError::RunNotFound { .. })
+        ));
+        assert!(matches!(
+            store.load("../escape"),
+            Err(VynxError::InvalidRunId { .. })
+        ));
+        assert!(matches!(
+            store.load("a/b"),
+            Err(VynxError::InvalidRunId { .. })
+        ));
+        assert!(matches!(
+            store.load(""),
+            Err(VynxError::InvalidRunId { .. })
+        ));
+        assert!(store.list().unwrap().is_empty());
+    }
+
+    #[test]
+    fn missing_save_keeps_step_fields_serializable() {
+        let store = temp_store("fields");
+        let mut record = sample_record("run-1", "2026-01-01T00:00:00.000Z");
+        let step = StepRecord::new_pending(
+            1,
+            "planner",
+            ProviderId::Gemini,
+            crate::model::AccessMode::ReadOnly,
+            None,
+        );
+        record.steps.push(step);
+        store.save(&record).unwrap();
+        let value: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(store.run_dir("run-1").join("run.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(value["steps"][0]["status"], "pending");
+        assert_eq!(value["steps"][0]["role"], "planner");
+        assert!(value["steps"][0].get("final_response").is_none());
+        std::fs::remove_dir_all(store.root()).unwrap();
+    }
+
+    #[test]
+    fn run_id_is_url_safe() {
+        let id = new_run_id();
+        validate_run_id(&id).unwrap();
+        assert_eq!(id.len(), 15 + 1 + 6);
+    }
+}
