@@ -1,3 +1,4 @@
+mod menu;
 use std::collections::BTreeMap;
 use std::io::{IsTerminal, Read};
 use std::path::{Path, PathBuf};
@@ -5,24 +6,24 @@ use std::path::{Path, PathBuf};
 use crate::cli::*;
 use crate::render::*;
 use tokio::sync::{mpsc, watch};
-use vynx_agents::{
-    AgentRunRequest, DEFAULT_STEP_TIMEOUT_SECS, ProviderStatus, RunEvent, StepOutcome, probe,
-    run_agent,
-};
+use vynx_agents::{ProviderStatus, RunEvent, probe};
+use vynx_engine::step_timeout;
 use vynx_core::config::{
     ProjectConfig, ProviderConfig, global_config_path, load_global_config, load_project_config,
     project_config_path, resolved_providers, save_project_config,
 };
 use vynx_core::git;
-use vynx_core::roles::{PreviousOutput, build_step_prompt};
 use vynx_core::trust;
 use vynx_core::{
     AccessMode, ProjectRef, ProviderId, RunKind, RunRecord, RunStatus, RunStore, StepRecord,
-    VynxError, format_duration, new_run_id, now_rfc3339,
+    VynxError, format_duration, new_run_id,
 };
 
 pub async fn dispatch(cli: Cli) -> Result<i32, VynxError> {
     match cli.command {
+        Command::Menu => menu::menu().await,
+        Command::Setup { project } => menu::setup(&project).await,
+        Command::Usage { project } => menu::usage(&project),
         Command::Doctor(args) => cmd_doctor(args).await,
         Command::Providers(args) => cmd_providers(args).await,
         Command::Init(args) => cmd_init(args),
@@ -80,13 +81,6 @@ fn provider_cfg(
     configs.get(&provider).cloned().unwrap_or_default()
 }
 
-/// Лимит времени шага: `--timeout` важнее конфига, иначе значение по умолчанию.
-fn step_timeout(cli_timeout: Option<u64>, config: &ProviderConfig) -> u64 {
-    cli_timeout
-        .or(config.timeout_secs)
-        .unwrap_or(DEFAULT_STEP_TIMEOUT_SECS)
-        .max(1)
-}
 
 fn load_configs(
     project: &Path,
@@ -188,17 +182,6 @@ fn spawn_ctrl_c_watcher() -> (watch::Receiver<bool>, tokio::task::JoinHandle<()>
     (receiver, handle)
 }
 
-fn apply_outcome(step: &mut StepRecord, outcome: StepOutcome) {
-    step.status = outcome.status;
-    step.finished_at = Some(now_rfc3339());
-    step.duration_ms = Some(outcome.duration_ms);
-    step.exit_code = outcome.exit_code;
-    step.final_response = outcome.final_response;
-    step.error = outcome.error;
-    step.failure_kind = outcome.failure_kind;
-    step.hint = outcome.hint;
-    step.usage = outcome.usage;
-}
 
 fn exit_code_for(status: RunStatus) -> i32 {
     match status {
@@ -232,6 +215,7 @@ async fn cmd_doctor(args: DoctorArgs) -> Result<i32, VynxError> {
     }
 
     println!("VYNX doctor — проверка агентов");
+    println!("Проверяется версия CLI. Для проверки доступа выберите пункт 8 в меню vynx.");
     if let Some(project) = &project {
         println!("Проект: {}", display_path(project));
     }
@@ -368,7 +352,6 @@ async fn cmd_run(args: RunArgs) -> Result<i32, VynxError> {
         .unwrap_or(AccessMode::ReadOnly);
     let config = provider_cfg(&configs, provider);
     let timeout_secs = step_timeout(args.timeout, &config);
-    let plain_text = args.plain_text || config.plain_text;
 
     let model_override = match args.model.as_deref() {
         Some(value) => match value.trim() {
@@ -443,52 +426,28 @@ async fn cmd_run(args: RunArgs) -> Result<i32, VynxError> {
         print_access_warning(access, "запуск агента");
     }
 
-    record.steps[0].status = RunStatus::Running;
-    record.steps[0].started_at = Some(now_rfc3339());
-    store.save(&record)?;
-
-    let (cancel_rx, ctrl_c_task) = spawn_ctrl_c_watcher();
-    let (events_tx, printer) = if show_progress {
-        let (sender, handle) = spawn_event_printer();
-        (Some(sender), Some(handle))
+    let (cancel, watcher) = spawn_ctrl_c_watcher();
+    let (events, printer) = if show_progress {
+        let (tx, handle) = spawn_event_printer();
+        (Some(tx), Some(handle))
     } else {
         (None, None)
     };
-
-    let outcome = run_agent(AgentRunRequest {
-        provider,
-        project: project.clone(),
-        prompt: task,
-        access,
-        config,
-        model_override,
-        plain_text,
-        timeout_secs,
-        log_dir: run_dir.join(&log_rel),
-        cancel: cancel_rx,
-        events: events_tx,
-    })
-    .await;
-
+    let execution = vynx_engine::Execution {
+        project: &project,
+        configs: &configs,
+        team: None,
+        timeout: args.timeout,
+        plain_text: args.plain_text,
+        cancel,
+        events,
+    };
+    let result = execution.execute(&mut record, &store, &git_before, |_| {}).await;
+    watcher.abort();
     if let Some(handle) = printer {
         let _ = handle.await;
     }
-    ctrl_c_task.abort();
-
-    let step_status = outcome.status;
-    apply_outcome(&mut record.steps[0], outcome);
-    let step_error = record.steps[0].error.clone();
-    let git_after = git::snapshot(&project);
-    record.changes = git::changed_files(&git_before, &git_after);
-    record.finish(
-        step_status,
-        if step_status == RunStatus::Failed {
-            step_error
-        } else {
-            None
-        },
-    );
-    store.save(&record)?;
+    result?;
 
     if args.json {
         println!("{}", serde_json::to_string_pretty(&record)?);
@@ -700,138 +659,36 @@ async fn cmd_team_run(args: TeamRunArgs) -> Result<i32, VynxError> {
         eprintln!("Задача: {}", short_text(&task, 140));
     }
 
-    let (cancel_rx, ctrl_c_task) = spawn_ctrl_c_watcher();
-    let mut final_status = RunStatus::Succeeded;
-    let mut run_error: Option<String> = None;
-
-    for (index, step_cfg) in team.iter().enumerate() {
-        if *cancel_rx.borrow() {
-            final_status = RunStatus::Cancelled;
-            run_error = Some("запуск остановлен пользователем".to_string());
-            break;
-        }
-
-        // Задание шага: инструкция роли + задача + итоги предыдущих шагов.
-        let prompt = {
-            let previous: Vec<PreviousOutput<'_>> = record.steps[..index]
-                .iter()
-                .map(|step| PreviousOutput {
-                    index: step.index,
-                    role: step.role.as_str(),
-                    agent: step.agent,
-                    response: step.final_response.as_deref(),
-                })
-                .collect();
-            build_step_prompt(step_cfg, &task, &previous)
-        };
-
-        let role = record.steps[index].role.clone();
-        let provider = record.steps[index].agent;
-        let access = record.steps[index].access;
-        let cfg = provider_cfg(&configs, provider);
-        let timeout_secs = step_timeout(args.timeout, &cfg);
-        let plain_text = args.plain_text || cfg.plain_text;
-        let log_rel = record.steps[index]
-            .log_dir
-            .clone()
-            .unwrap_or_else(|| format!("steps/{:02}-step", index + 1));
-
-        record.steps[index].prompt = prompt.clone();
-        record.steps[index].status = RunStatus::Running;
-        record.steps[index].started_at = Some(now_rfc3339());
-        if let Err(err) = store.save(&record) {
-            final_status = RunStatus::Failed;
-            run_error = Some(format!("не удалось сохранить состояние запуска: {err}"));
-            break;
-        }
-
+    let (cancel, watcher) = spawn_ctrl_c_watcher();
+    let (events, printer) = if show_progress {
+        let (tx, handle) = spawn_event_printer();
+        (Some(tx), Some(handle))
+    } else {
+        (None, None)
+    };
+    let execution = vynx_engine::Execution {
+        project: &project,
+        configs: &configs,
+        team: Some(&team),
+        timeout: args.timeout,
+        plain_text: args.plain_text,
+        cancel,
+        events,
+    };
+    let result = execution.execute(&mut record, &store, &git_before, |step| {
         if show_progress {
-            if index > 0 {
-                eprintln!();
-            }
-            eprintln!(
-                "Шаг {}/{} · {} · {} · {}",
-                index + 1,
-                total,
-                role,
-                provider.title(),
-                access
-            );
+            eprintln!("Шаг {}/{} · {} · {} · {}", step.index, total, step.role,
+                step.agent.title(), step.access);
         }
         if !args.json {
-            print_access_warning(access, &format!("шаг {}/{} ({})", index + 1, total, role));
+            print_access_warning(step.access, &format!("шаг {}/{} ({})", step.index, total, step.role));
         }
-
-        let (events_tx, printer) = if show_progress {
-            let (sender, handle) = spawn_event_printer();
-            (Some(sender), Some(handle))
-        } else {
-            (None, None)
-        };
-
-        let outcome = run_agent(AgentRunRequest {
-            provider,
-            project: project.clone(),
-            prompt,
-            access,
-            config: cfg,
-            model_override: None,
-            plain_text,
-            timeout_secs,
-            log_dir: run_dir.join(&log_rel),
-            cancel: cancel_rx.clone(),
-            events: events_tx,
-        })
-        .await;
-
-        if let Some(handle) = printer {
-            let _ = handle.await;
-        }
-
-        let step_status = outcome.status;
-        apply_outcome(&mut record.steps[index], outcome);
-
-        if step_status != RunStatus::Succeeded {
-            final_status = step_status;
-            run_error = Some(match step_status {
-                RunStatus::Cancelled => {
-                    format!("остановлено на шаге {} ({role})", index + 1)
-                }
-                _ => format!(
-                    "шаг {} ({role}) — {}",
-                    index + 1,
-                    record.steps[index]
-                        .error
-                        .clone()
-                        .unwrap_or_else(|| "неизвестная ошибка".to_string())
-                ),
-            });
-            if let Err(err) = store.save(&record) {
-                eprintln!("Не удалось сохранить состояние запуска: {err}");
-            }
-            break;
-        }
-
-        if let Err(err) = store.save(&record) {
-            final_status = RunStatus::Failed;
-            run_error = Some(format!("не удалось сохранить состояние запуска: {err}"));
-            break;
-        }
+    }).await;
+    watcher.abort();
+    if let Some(handle) = printer {
+        let _ = handle.await;
     }
-
-    ctrl_c_task.abort();
-
-    let git_after = git::snapshot(&project);
-    record.changes = git::changed_files(&git_before, &git_after);
-    record.finish(
-        final_status,
-        if final_status == RunStatus::Succeeded {
-            None
-        } else {
-            run_error
-        },
-    );
-    store.save(&record)?;
+    result?;
 
     if args.json {
         println!("{}", serde_json::to_string_pretty(&record)?);

@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use crate::config::TeamStepConfig;
 use crate::model::{AccessMode, ProviderId};
 
-/// Максимум символов одного итогового ответа, который передаётся
+/// Общий бюджет символов ответов, передаваемых
 /// следующим шагам команды. Полные ответы всегда сохраняются в истории.
 pub const CONTEXT_LIMIT_CHARS: usize = 8000;
 
@@ -123,8 +123,9 @@ pub fn truncate_for_context(text: &str, limit: usize) -> String {
     if total <= limit {
         return text.to_string();
     }
-    let head: String = text.chars().take(limit).collect();
-    format!("{head}\n…[сокращено: показано {limit} из {total} символов]")
+    let head: String = text.chars().take(limit - limit / 4).collect();
+    let tail = &text[text.char_indices().nth(total - limit / 4).map_or(text.len(), |(i, _)| i)..];
+    format!("{head}\n…[сокращено: показано {limit} из {total} символов]{tail}")
 }
 
 /// Собрать задание для шага команды: инструкция роли, задача пользователя и
@@ -144,7 +145,10 @@ pub fn build_step_prompt(
     prompt.push_str(task.trim());
     if !previous.is_empty() {
         prompt.push_str("\n\n## Результаты предыдущих этапов\n");
-        for item in previous {
+        // Reserve room for recent steps. Never truncate the user's task.
+        let recent = &previous[previous.len().saturating_sub(8)..];
+        let limit = CONTEXT_LIMIT_CHARS / recent.len();
+        for item in recent {
             prompt.push_str(&format!(
                 "\n### Шаг {} · {} · {}\n\n",
                 item.index,
@@ -153,7 +157,7 @@ pub fn build_step_prompt(
             ));
             match item.response.map(str::trim).filter(|text| !text.is_empty()) {
                 Some(response) => {
-                    prompt.push_str(&truncate_for_context(response, CONTEXT_LIMIT_CHARS));
+                    prompt.push_str(&truncate_for_context(response, limit));
                 }
                 None => prompt.push_str("(текстового ответа нет)"),
             }

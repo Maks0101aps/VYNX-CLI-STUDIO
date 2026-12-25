@@ -9,12 +9,34 @@ use crate::run::FileChange;
 pub struct GitSnapshot {
     /// Удалось ли успешно выполнить `git status` в папке проекта.
     pub is_repo: bool,
+    pub fingerprints: BTreeMap<String, [u8; 32]>,
     /// Текущая ветка; для detached HEAD — короткий хеш.
     pub branch: Option<String>,
     /// path → код из `git status --porcelain` (например, `M`, `??`, `R`).
     pub entries: BTreeMap<String, String>,
     /// Диагностика, если git недоступен или папка не является репозиторием.
     pub error: Option<String>,
+}
+
+fn fingerprint_dirty(project: &Path, snapshot: &mut GitSnapshot) {
+    use sha2::{Digest, Sha256};
+    let Ok(root) = Command::new("git").arg("-C").arg(project)
+        .args(["rev-parse", "--show-toplevel"]).output() else { return };
+    if !root.status.success() { return; }
+    let Ok(root) = std::str::from_utf8(&root.stdout) else { return };
+    let root = Path::new(root.trim_end_matches(['\r', '\n']));
+    let mut budget = 128_u64 * 1024 * 1024;
+    for path in snapshot.entries.keys() {
+        let file = root.join(path);
+        let Ok(meta) = file.symlink_metadata() else { continue };
+        if !meta.is_file() || meta.len() > budget { continue; }
+        budget -= meta.len();
+        let Ok(mut input) = std::fs::File::open(file) else { continue };
+        let mut hash = Sha256::new();
+        if std::io::copy(&mut input, &mut hash).is_ok() {
+            snapshot.fingerprints.insert(path.clone(), hash.finalize().into());
+        }
+    }
 }
 
 /// Снять состояние рабочей копии проекта.
@@ -36,6 +58,9 @@ pub fn snapshot(project: &Path) -> GitSnapshot {
         Ok(output) if output.status.success() => {
             snapshot.is_repo = true;
             snapshot.entries = parse_porcelain_z(&output.stdout);
+            if !snapshot.entries.is_empty() {
+                fingerprint_dirty(project, &mut snapshot);
+            }
         }
         Ok(output) => {
             let stderr = String::from_utf8_lossy(&output.stderr);
@@ -134,12 +159,26 @@ pub fn changed_files(before: &GitSnapshot, after: &GitSnapshot) -> Option<Vec<Fi
     let changes = after
         .entries
         .iter()
+        .filter(|(path, status)| {
+            before.entries.get(*path) != Some(*status)
+                || before.fingerprints.get(*path).is_none_or(|old| {
+                    after.fingerprints.get(*path) != Some(old)
+                })
+        })
         .map(|(path, status)| FileChange {
             path: path.clone(),
             status: status.clone(),
-            preexisting: before.entries.get(path) == Some(status),
+            preexisting: before.entries.contains_key(path),
         })
         .collect();
+    let mut changes: Vec<FileChange> = changes;
+    for path in before.entries.keys() {
+        if !after.entries.contains_key(path) {
+            changes.push(FileChange {
+                path: path.clone(), status: "clean-or-removed".into(), preexisting: true,
+            });
+        }
+    }
     Some(changes)
 }
 
