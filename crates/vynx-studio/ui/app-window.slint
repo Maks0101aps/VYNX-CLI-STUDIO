@@ -138,6 +138,7 @@ export component MainWindow inherits Window {
     in-out property <string> model-codex: "";
     in-out property <string> model-antigravity: "";
     in-out property <string> model-opencode: "";
+    in-out property <string> model-claude: "";
     in-out property <int> default-access-index: 0;
 
     callback select-tab(int);
@@ -443,7 +444,7 @@ export component MainWindow inherits Window {
                             text <=> root.prompt-text;
                             isolated: root.isolated;
                             agent: root.agents[root.selected-agent].title;
-                            names: [root.agents[0].title, root.agents[1].title, root.agents[2].title];
+                            names: [root.agents[0].title, root.agents[1].title, root.agents[2].title, root.agents[3].title];
                             select(i) => { root.select-agent(i); }
                             toggle => { root.toggle-isolated(); }
                             submit => { root.send-prompt(); }
@@ -571,6 +572,11 @@ export component MainWindow inherits Window {
                                     spacing: 10px;
                                     Text { text: "OpenCode"; width: 90px; color: Theme.text; font-size: 13px; vertical-alignment: center; }
                                     Field { horizontal-stretch: 1; text <=> root.model-opencode; placeholder: "default (auto)"; }
+                                }
+                                HorizontalLayout {
+                                    spacing: 10px;
+                                    Text { text: "Claude Code"; width: 90px; color: Theme.text; font-size: 13px; vertical-alignment: center; }
+                                    Field { horizontal-stretch: 1; text <=> root.model-claude; placeholder: "default (auto)"; }
                                 }
                                 HorizontalLayout {
                                     spacing: 10px;

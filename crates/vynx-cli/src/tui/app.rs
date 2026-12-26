@@ -206,6 +206,7 @@ impl ModelPicker {
                 ProviderId::Opencode => {
                     "provider/model format (e.g. anthropic/claude-sonnet-5-5)".into()
                 }
+                ProviderId::Claude => "exact model ID or alias from `claude` (e.g. sonnet)".into(),
             },
             value: None,
             manual: true,
@@ -237,6 +238,9 @@ impl ModelPicker {
             ProviderId::Opencode => {
                 "Format: provider/model. Connected providers and models: /models in OpenCode."
             }
+            ProviderId::Claude => {
+                "Aliases (sonnet, opus, haiku) or full model IDs supported by Claude Code CLI."
+            }
         }
     }
 }
@@ -265,6 +269,11 @@ fn presets_for(provider: ProviderId) -> &'static [(&'static str, &'static str)] 
         ProviderId::Opencode => &[
             ("anthropic/claude-sonnet-5-5", "example from OpenCode docs"),
             ("openai/gpt-6.1-sol", "example from OpenCode docs"),
+        ],
+        ProviderId::Claude => &[
+            ("sonnet", "Claude Sonnet · balanced default"),
+            ("opus", "Claude Opus · complex reasoning"),
+            ("haiku", "Claude Haiku · fast lightweight tasks"),
         ],
     }
 }
@@ -2450,8 +2459,8 @@ mod tests {
         let (root, mut app) = test_app("settings");
         app.switch_menu(3);
         app.focus = Focus::Content;
-        // Rows: 0..2 models, 3 planner agent, 4 planner access.
-        app.settings_index = 4;
+        // Rows: 0..3 models, 4 planner agent, 5 planner access.
+        app.settings_index = 5;
         let before = app.project_cfg.effective_team()[0].effective_access();
         app.handle_key(key(KeyCode::Right));
         assert_ne!(

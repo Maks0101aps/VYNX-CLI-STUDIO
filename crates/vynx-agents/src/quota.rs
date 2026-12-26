@@ -133,6 +133,9 @@ pub async fn fetch_quota(
         ProviderId::Opencode => {
             Err("OpenCode does not expose account quota through its CLI".to_string())
         }
+        ProviderId::Claude => {
+            Err("Claude Code does not expose account quota through its CLI".to_string())
+        }
     }
 }
 

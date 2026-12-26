@@ -244,6 +244,7 @@ fn fake_providers() -> Value {
         "codex": { "binary": fake },
         "antigravity": { "binary": fake },
         "opencode": { "binary": fake },
+        "claude": { "binary": fake },
     })
 }
 
@@ -276,6 +277,7 @@ fn missing_binary_config(root: &Path) -> Value {
             "codex": { "binary": missing },
             "antigravity": { "binary": missing },
             "opencode": { "binary": missing },
+            "claude": { "binary": missing },
         },
     })
 }
@@ -389,12 +391,12 @@ fn doctor_and_providers_report_available_agents() {
     let list = statuses
         .as_array()
         .expect("doctor --json should return an array");
-    assert_eq!(list.len(), 3);
+    assert_eq!(list.len(), 4);
     let providers: Vec<&str> = list
         .iter()
         .map(|s| s["provider"].as_str().unwrap())
         .collect();
-    assert_eq!(providers, ["codex", "antigravity", "opencode"]);
+    assert_eq!(providers, ["codex", "antigravity", "opencode", "claude"]);
     for status in list {
         assert_eq!(status["available"], json!(true), "{status}");
         let version = status["version"].as_str().unwrap();
@@ -416,13 +418,14 @@ fn doctor_and_providers_report_available_agents() {
     assert!(hint_by_provider[0].1.contains("codex login"));
     assert!(hint_by_provider[1].1.contains("agy login"));
     assert!(hint_by_provider[2].1.contains("opencode auth login"));
+    assert!(hint_by_provider[3].1.contains("claude login"));
 
     // --- doctor (text) ---
     let out = env.run(&["doctor", "--project", &project]);
     assert_eq!(out.status.code(), Some(0), "{}", describe(&out));
     let body = stdout(&out);
     assert!(body.contains("VYNX doctor"), "{body}");
-    assert_eq!(body.matches("[ok]").count(), 3, "{body}");
+    assert_eq!(body.matches("[ok]").count(), 4, "{body}");
     assert!(body.contains("Codex"), "{body}");
     assert!(body.contains("Ready to work"), "{body}");
     assert!(body.contains("codex login"), "{body}");
@@ -431,7 +434,7 @@ fn doctor_and_providers_report_available_agents() {
     let out = env.run(&["providers", "--project", &project, "--json"]);
     assert_eq!(out.status.code(), Some(0), "{}", describe(&out));
     let statuses = stdout_json(&out);
-    assert_eq!(statuses.as_array().unwrap().len(), 3);
+    assert_eq!(statuses.as_array().unwrap().len(), 4);
 
     let out = env.run(&["providers", "--project", &project]);
     assert_eq!(out.status.code(), Some(0), "{}", describe(&out));
@@ -439,6 +442,7 @@ fn doctor_and_providers_report_available_agents() {
     assert!(body.contains("[ok] codex"), "{body}");
     assert!(body.contains("[ok] antigravity"), "{body}");
     assert!(body.contains("[ok] opencode"), "{body}");
+    assert!(body.contains("[ok] claude"), "{body}");
     assert!(
         env.calls().is_empty(),
         "doctor/providers should not launch agents"
@@ -466,7 +470,7 @@ fn doctor_without_available_agents_returns_one() {
     assert_eq!(out.status.code(), Some(1), "{}", describe(&out));
     let body = stdout(&out);
     assert!(body.contains("No agents available"), "{body}");
-    assert_eq!(body.matches("[--]").count(), 3, "{body}");
+    assert_eq!(body.matches("[--]").count(), 4, "{body}");
 
     let out = env.run(&["providers", "--project", &project]);
     assert_eq!(out.status.code(), Some(1), "{}", describe(&out));
@@ -2168,10 +2172,10 @@ fn incompatible_cli_version_is_reported_before_launch() {
     for status in statuses.as_array().unwrap() {
         assert_eq!(status["available"], json!(false), "{status}");
         assert_eq!(status["version"], json!("fake-agent 0.0.1"), "{status}");
-        let expected_min = if status["provider"] == json!("antigravity") {
-            "1.1.11"
-        } else {
-            "0.1.0"
+        let expected_min = match status["provider"].as_str() {
+            Some("antigravity") => "1.1.11",
+            Some("claude") => "0.2.0",
+            _ => "0.1.0",
         };
         let error = status["error"].as_str().unwrap();
         assert!(
@@ -2214,10 +2218,10 @@ fn incompatible_cli_version_is_reported_before_launch() {
             warning.contains("could not recognize CLI version"),
             "{warning}"
         );
-        let expected_min = if status["provider"] == json!("antigravity") {
-            "1.1.11"
-        } else {
-            "0.1.0"
+        let expected_min = match status["provider"].as_str() {
+            Some("antigravity") => "1.1.11",
+            Some("claude") => "0.2.0",
+            _ => "0.1.0",
         };
         assert!(warning.contains(expected_min), "{warning}");
     }
@@ -4264,4 +4268,35 @@ fn run_continue_includes_previous_run_context() {
         "{}",
         second.task
     );
+}
+
+#[test]
+fn run_single_claude_works_end_to_end() {
+    let env = TestEnv::new("run-claude");
+    env.set_project_config(&fake_config(json!({})));
+    let project = env.project_arg();
+
+    let out = env.run(&[
+        "run",
+        "--agent",
+        "claude",
+        "--project",
+        &project,
+        "--json",
+        "Audit error handling",
+    ]);
+    assert_eq!(out.status.code(), Some(0), "{}", describe(&out));
+    let record = stdout_record(&out);
+    assert_eq!(record.steps[0].agent, ProviderId::Claude);
+    assert!(
+        record.steps[0]
+            .final_response
+            .as_deref()
+            .unwrap()
+            .contains("FAKE claude response")
+    );
+    let usage = record.steps[0].usage.as_ref().unwrap();
+    assert_eq!(usage.input_tokens, Some(40));
+    assert_eq!(usage.output_tokens, Some(15));
+    assert_eq!(usage.cost_usd, Some(0.002));
 }

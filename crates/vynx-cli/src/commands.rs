@@ -95,12 +95,14 @@ async fn probe_all(configs: &BTreeMap<ProviderId, ProviderConfig>) -> Vec<Provid
     let codex_cfg = provider_cfg(configs, ProviderId::Codex);
     let antigravity_cfg = provider_cfg(configs, ProviderId::Antigravity);
     let opencode_cfg = provider_cfg(configs, ProviderId::Opencode);
-    let (codex, antigravity, opencode) = tokio::join!(
+    let claude_cfg = provider_cfg(configs, ProviderId::Claude);
+    let (codex, antigravity, opencode, claude) = tokio::join!(
         probe(ProviderId::Codex, &codex_cfg),
         probe(ProviderId::Antigravity, &antigravity_cfg),
         probe(ProviderId::Opencode, &opencode_cfg),
+        probe(ProviderId::Claude, &claude_cfg),
     );
-    vec![codex, antigravity, opencode]
+    vec![codex, antigravity, opencode, claude]
 }
 
 async fn probe_providers(

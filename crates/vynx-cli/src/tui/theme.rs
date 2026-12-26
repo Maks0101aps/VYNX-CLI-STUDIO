@@ -50,6 +50,7 @@ pub fn provider_color(provider: ProviderId) -> Color {
         ProviderId::Codex => CYAN,
         ProviderId::Antigravity => VIOLET,
         ProviderId::Opencode => AMBER,
+        ProviderId::Claude => GREEN,
     }
 }
 

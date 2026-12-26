@@ -7,6 +7,7 @@
 pub mod adapter;
 pub mod antigravity;
 pub mod classify;
+pub mod claude;
 pub mod codex;
 pub mod install;
 pub mod opencode;
@@ -22,6 +23,7 @@ pub use adapter::{
 };
 pub use antigravity::AntigravityAdapter;
 pub use classify::classify_failure;
+pub use claude::ClaudeAdapter;
 pub use codex::CodexAdapter;
 pub use opencode::OpenCodeAdapter;
 pub use parser::{AgentEvent, OutputParser, ParseOutcome, strip_ansi};
@@ -34,6 +36,7 @@ pub use quota::{QuotaReport, QuotaWindow, fetch_quota};
 static CODEX: CodexAdapter = CodexAdapter;
 static ANTIGRAVITY: AntigravityAdapter = AntigravityAdapter;
 static OPENCODE: OpenCodeAdapter = OpenCodeAdapter;
+static CLAUDE: ClaudeAdapter = ClaudeAdapter;
 
 /// Adapter for the selected provider.
 pub fn adapter_for(provider: ProviderId) -> &'static dyn AgentAdapter {
@@ -41,5 +44,6 @@ pub fn adapter_for(provider: ProviderId) -> &'static dyn AgentAdapter {
         ProviderId::Codex => &CODEX,
         ProviderId::Antigravity => &ANTIGRAVITY,
         ProviderId::Opencode => &OPENCODE,
+        ProviderId::Claude => &CLAUDE,
     }
 }

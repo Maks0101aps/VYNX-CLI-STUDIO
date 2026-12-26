@@ -258,6 +258,7 @@ fn sync_editors(window: &MainWindow, state: &StudioViewState) {
     window.set_model_codex(SharedString::from(models[0].model.clone()));
     window.set_model_antigravity(SharedString::from(models[1].model.clone()));
     window.set_model_opencode(SharedString::from(models[2].model.clone()));
+    window.set_model_claude(SharedString::from(models[3].model.clone()));
 }
 
 fn sync_from_storage(window: &MainWindow) {
@@ -649,6 +650,7 @@ pub fn run(project_arg: Option<PathBuf>) -> Result<(), slint::PlatformError> {
                 window.get_model_codex().to_string(),
                 window.get_model_antigravity().to_string(),
                 window.get_model_opencode().to_string(),
+                window.get_model_claude().to_string(),
             ];
             let cmd = with_ui_state(|st| {
                 let access = st.selected_default_access();

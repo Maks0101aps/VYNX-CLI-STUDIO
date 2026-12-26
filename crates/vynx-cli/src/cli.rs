@@ -178,6 +178,9 @@ pub enum AgentArg {
     #[value(alias = "gemini", alias = "agy")]
     Antigravity,
     Opencode,
+    /// Anthropic Claude Code CLI (`claude`).
+    #[value(alias = "claude-code")]
+    Claude,
 }
 
 impl From<AgentArg> for ProviderId {
@@ -186,6 +189,7 @@ impl From<AgentArg> for ProviderId {
             AgentArg::Codex => ProviderId::Codex,
             AgentArg::Antigravity => ProviderId::Antigravity,
             AgentArg::Opencode => ProviderId::Opencode,
+            AgentArg::Claude => ProviderId::Claude,
         }
     }
 }

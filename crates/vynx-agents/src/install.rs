@@ -27,6 +27,7 @@ pub fn package(provider: ProviderId) -> &'static str {
         ProviderId::Codex => "@openai/codex",
         ProviderId::Antigravity => "antigravity.google/cli",
         ProviderId::Opencode => "@opencode/cli",
+        ProviderId::Claude => "@anthropic-ai/claude-code",
     }
 }
 
@@ -111,6 +112,7 @@ fn login_command_in(base: &Path, provider: ProviderId) -> Option<String> {
     let args = match provider {
         ProviderId::Codex => " login",
         ProviderId::Opencode => " auth login",
+        ProviderId::Claude => " login",
         ProviderId::Antigravity => unreachable!("antigravity handled above"),
     };
     Some(shell_command(&launcher, args))

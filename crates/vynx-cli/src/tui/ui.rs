@@ -799,6 +799,7 @@ fn login_hint_for(p: ProviderId) -> &'static str {
         ProviderId::Codex => "run `codex login` in your terminal",
         ProviderId::Antigravity => "run `agy login` and sign in with your Google account",
         ProviderId::Opencode => "run `opencode auth login`",
+        ProviderId::Claude => "run `claude login` and sign in with your Anthropic account",
     }
 }
 

@@ -16,13 +16,17 @@ pub enum ProviderId {
     #[serde(alias = "gemini", alias = "agy")]
     Antigravity,
     Opencode,
+    /// Anthropic Claude Code CLI (`claude`).
+    #[serde(alias = "claude-code")]
+    Claude,
 }
 
 impl ProviderId {
-    pub const ALL: [ProviderId; 3] = [
+    pub const ALL: [ProviderId; 4] = [
         ProviderId::Codex,
         ProviderId::Antigravity,
         ProviderId::Opencode,
+        ProviderId::Claude,
     ];
 
     /// Default command name and string representation in configs.
@@ -31,6 +35,7 @@ impl ProviderId {
             ProviderId::Codex => "codex",
             ProviderId::Antigravity => "antigravity",
             ProviderId::Opencode => "opencode",
+            ProviderId::Claude => "claude",
         }
     }
 
@@ -40,6 +45,7 @@ impl ProviderId {
             ProviderId::Codex => "codex",
             ProviderId::Antigravity => "agy",
             ProviderId::Opencode => "opencode",
+            ProviderId::Claude => "claude",
         }
     }
 
@@ -49,6 +55,7 @@ impl ProviderId {
             ProviderId::Codex => "Codex",
             ProviderId::Antigravity => "Antigravity",
             ProviderId::Opencode => "OpenCode",
+            ProviderId::Claude => "Claude Code",
         }
     }
 }
@@ -67,8 +74,9 @@ impl FromStr for ProviderId {
             "codex" => Ok(ProviderId::Codex),
             "antigravity" | "agy" | "gemini" => Ok(ProviderId::Antigravity),
             "opencode" | "open-code" => Ok(ProviderId::Opencode),
+            "claude" | "claude-code" => Ok(ProviderId::Claude),
             other => Err(format!(
-                "unknown agent '{other}' (expected codex, antigravity, or opencode)"
+                "unknown agent '{other}' (expected codex, antigravity, opencode, or claude)"
             )),
         }
     }

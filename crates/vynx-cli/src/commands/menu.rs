@@ -13,13 +13,14 @@ fn ask(label: &str) -> Result<String, VynxError> {
 }
 
 fn choose() -> Result<Option<AgentArg>, VynxError> {
-    println!("  1  Codex      2  Antigravity      3  OpenCode");
+    println!("  1  Codex      2  Antigravity      3  OpenCode      4  Claude Code");
     Ok(match ask("Agent (Enter to go back)")?.as_str() {
         "1" => Some(AgentArg::Codex),
         "2" => Some(AgentArg::Antigravity),
         "3" => Some(AgentArg::Opencode),
+        "4" => Some(AgentArg::Claude),
         "" => None,
-        _ => return Err(VynxError::message("Choose a number from 1 to 3")),
+        _ => return Err(VynxError::message("Choose a number from 1 to 4")),
     })
 }
 

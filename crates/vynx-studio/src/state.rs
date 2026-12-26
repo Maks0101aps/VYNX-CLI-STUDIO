@@ -767,7 +767,11 @@ impl StudioViewState {
     }
 
     /// Build a save-settings command from current editor fields.
-    pub fn save_settings(&mut self, models: [String; 3], default_access: AccessMode) -> Command {
+    pub fn save_settings(
+        &mut self,
+        models: impl IntoIterator<Item = String>,
+        default_access: AccessMode,
+    ) -> Command {
         for (provider, model) in ProviderId::ALL.into_iter().zip(models) {
             let trimmed = model.trim().to_string();
             let target = self.project_config.providers.entry(provider).or_default();
@@ -1427,7 +1431,11 @@ mod tests {
         assert!(state.begin_install(20).is_empty());
         assert_eq!(
             state.begin_install(-1),
-            [ProviderId::Antigravity, ProviderId::Opencode]
+            [
+                ProviderId::Antigravity,
+                ProviderId::Opencode,
+                ProviderId::Claude
+            ]
         );
         assert!(state.begin_install(1).is_empty());
         assert!(state.begin_prompt("test").is_err());
@@ -1435,6 +1443,7 @@ mod tests {
         assert!(state.installing());
         assert_eq!(state.agents[1].install_error, "network error");
         state.finish_install(ProviderId::Opencode, Ok("2.0.0".into()));
+        state.finish_install(ProviderId::Claude, Ok("1.0.0".into()));
         assert!(!state.installing());
         assert_eq!(state.begin_install(0), [ProviderId::Codex]);
         state.finish_install(ProviderId::Codex, Err("update interrupted".into()));
@@ -1491,7 +1500,7 @@ mod tests {
         std::fs::write(&file_path, b"file").unwrap();
         let state = StudioViewState::load_or_fallback(&file_path, root.join("trust.json"));
         assert!(state.status_text.contains("Failed to read project config"));
-        assert_eq!(state.agents.len(), 3);
+        assert_eq!(state.agents.len(), 4);
         assert_eq!(state.team_steps.len(), 3);
         std::fs::remove_dir_all(&root).unwrap();
     }
@@ -1754,7 +1763,7 @@ mod tests {
         assert!(state.dirty_config);
         assert_eq!(state.cycle_default_access(), AccessMode::FullAccess);
         assert_eq!(state.cycle_default_access(), AccessMode::ReadOnly);
-        assert_eq!(state.model_rows().len(), 3);
+        assert_eq!(state.model_rows().len(), 4);
 
         assert!(!state.isolated);
         state.toggle_isolated();

@@ -169,6 +169,11 @@ fn main() -> ExitCode {
                 .any(|pair| pair[0] == "--mode" && pair[1] == "accept-edits")
                 || args.iter().any(|arg| arg == "--dangerously-skip-permissions")
         }
+        "claude" => {
+            args.windows(2)
+                .any(|pair| pair[0] == "--permission-mode" && pair[1] == "acceptEdits")
+                || args.iter().any(|arg| arg == "--dangerously-skip-permissions")
+        }
         "opencode" => !args.windows(2).any(|pair| pair == ["--agent", "plan"]),
         _ => false,
     };
@@ -207,6 +212,7 @@ fn main() -> ExitCode {
         "codex" => emit_codex(&args, &stdin_text, written_file.as_deref()),
         "antigravity" => emit_antigravity(&args, written_file.as_deref()),
         "opencode" => emit_opencode(&args, written_file.as_deref()),
+        "claude" => emit_claude(&args, written_file.as_deref()),
         other => {
             eprintln!("fake agent: unknown provider {other}");
             return ExitCode::from(2);
@@ -226,6 +232,7 @@ fn emit_missing_answer(provider: &str) {
         "antigravity" => println!(
             "{{\"conversation_id\":\"fake-antigravity\",\"status\":\"SUCCESS\",\"response\":\"\",\"usage\":{{}}}}"
         ),
+        "claude" => println!("{{\"type\":\"result\",\"is_error\":false,\"result\":\"\"}}"),
         "opencode" => {
             println!("{{\"type\":\"step_start\",\"part\":{{\"type\":\"step-start\"}}}}");
             println!(
@@ -239,6 +246,11 @@ fn emit_missing_answer(provider: &str) {
 fn detect_provider(args: &[String]) -> String {
     if args.first().map(String::as_str) == Some("exec") {
         "codex".to_string()
+    } else if args
+        .iter()
+        .any(|arg| arg == "--permission-mode" || arg.starts_with("--permission-mode="))
+    {
+        "claude".to_string()
     } else if args.iter().any(|arg| {
         arg == "-p"
             || arg == "--print"
@@ -316,6 +328,18 @@ fn emit_antigravity(args: &[String], written_file: Option<&str>) {
     }
     println!(
         "{{\"conversation_id\":\"fake-antigravity\",\"status\":\"SUCCESS\",\"response\":{},\"usage\":{{\"input_tokens\":50,\"output_tokens\":10,\"thinking_tokens\":5,\"cache_read_tokens\":5,\"total_tokens\":60}}}}",
+        json_string(&answer)
+    );
+}
+
+fn emit_claude(args: &[String], written_file: Option<&str>) {
+    let prompt = antigravity_prompt(args);
+    let answer = format!("FAKE claude response. Task: {prompt}");
+    if let Some(path) = written_file {
+        eprintln!("fake note: claude modified file {path}");
+    }
+    println!(
+        "{{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":{},\"total_cost_usd\":0.002,\"usage\":{{\"input_tokens\":40,\"output_tokens\":15,\"cache_read_input_tokens\":4}}}}",
         json_string(&answer)
     );
 }
