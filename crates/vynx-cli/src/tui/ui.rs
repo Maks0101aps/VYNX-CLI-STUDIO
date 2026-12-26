@@ -1470,7 +1470,7 @@ fn draw_modal(frame: &mut Frame, _app: &App, modal: &Modal, area: Rect) {
         Modal::Help => {
             let rect = centered_rect(78, 84, area);
             frame.render_widget(Clear, rect);
-            let block = rounded_block("Горячие клавиши и возможности VYNX 0.3.3".into(), true);
+            let block = rounded_block("Горячие клавиши и возможности VYNX 0.4.0".into(), true);
             let inner = block.inner(rect);
             frame.render_widget(block, rect);
             let lines = vec![

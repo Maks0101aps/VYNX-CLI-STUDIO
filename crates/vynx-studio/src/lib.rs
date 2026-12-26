@@ -1,18 +1,20 @@
-//! VYNX Studio — графическая оболочка VYNX на Slint.
+//! VYNX Studio — графическая оболочка VYNX на Slint (релиз 0.4.0).
 //!
-//! На шаге 2 из релиза 0.4.0 здесь уже есть тёмная тема VYNX, карточки провайдеров
-//! с живым probe, блок доверия проекту, одиночный чат-запуск и отмена через общий
-//! [`vynx_app::Controller`]. Полноценный набор экранов (команда, история/diff,
-//! настройки, статистика токенов, переключение проекта) — шаг 3.
+//! Девять экранов (чат, команда, диагностика, модели и роли, история, доверие,
+//! статистика токенов, проверка доступа, смена проекта) работают через общий
+//! [`vynx_app::Controller`].Вся доменная логика вынесена в [`state`] и проверяется
+//! без окна; этот модуль лишь связывает Slint-свойства и колбэки с моделью и
+//! фоновым мостом [`bridge`].
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use slint::{ComponentHandle, SharedString};
-use vynx_app::{Command, ControllerContext};
+use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+use vynx_app::{AppEvent, Command, ControllerContext};
+use vynx_core::{AccessMode, ProviderId};
 
 use crate::bridge::{BridgeSender, StudioBridge};
-use crate::state::StudioViewState;
+use crate::state::{ChatLine, MENU_LABELS, StudioViewState};
 
 slint::include_modules!();
 
@@ -23,6 +25,12 @@ thread_local! {
     /// Состояние живёт строго в UI-потоке Slint; фоновый поток получает к нему
     /// доступ только через замыкания, поставленные в очередь главного потока.
     static UI_STATE: RefCell<Option<Rc<RefCell<StudioViewState>>>> = const { RefCell::new(None) };
+    /// Клонируемая точка отправки команд для замыканий, поставленных в UI-поток.
+    static BRIDGE_SENDER: RefCell<Option<BridgeSender>> = const { RefCell::new(None) };
+}
+
+fn send_from_ui(command: Command) -> bool {
+    BRIDGE_SENDER.with(|slot| slot.borrow().as_ref().is_some_and(|s| s.send(command)))
 }
 
 fn set_ui_state(state: StudioViewState) -> Rc<RefCell<StudioViewState>> {
@@ -39,35 +47,194 @@ fn with_ui_state<R>(f: impl FnOnce(&mut StudioViewState) -> R) -> Option<R> {
     })
 }
 
+fn color(rgb: (u8, u8, u8)) -> slint::Color {
+    slint::Color::from_rgb_u8(rgb.0, rgb.1, rgb.2)
+}
+
+fn send_command(sender: &Option<BridgeSender>, command: Command) -> bool {
+    sender.as_ref().is_some_and(|s| s.send(command))
+}
+
+fn set_status(message: String) {
+    let _ = with_ui_state(|st| st.status_text = message);
+}
+
+fn messages(lines: &[ChatLine]) -> ModelRc<Message> {
+    ModelRc::new(VecModel::from(
+        lines
+            .iter()
+            .map(|line| Message {
+                title: line.title.as_str().into(),
+                body: line.body.as_str().into(),
+                meta: line.meta.as_str().into(),
+                from_user: line.from_user,
+            })
+            .collect::<Vec<_>>(),
+    ))
+}
+
+fn sync_search(window: &MainWindow, state: &StudioViewState) {
+    let query = window.get_search_text().trim().to_lowercase();
+    let mut results = Vec::new();
+    if !query.is_empty() {
+        let mut add = |title: &str, tab: usize, index: Option<usize>| {
+            if title.to_lowercase().contains(&query) {
+                results.push(SearchResult {
+                    title: title.into(),
+                    tab: tab as i32,
+                    index: index.map_or(-1, |i| i as i32),
+                });
+            }
+        };
+        for (i, title) in MENU_LABELS.iter().enumerate() {
+            add(title, i, None);
+        }
+        for (i, agent) in state.agents.iter().enumerate() {
+            add(&agent.title, state::TAB_CHAT, Some(i));
+        }
+        for (i, run) in state.history.iter().enumerate() {
+            add(&run.task, state::TAB_HISTORY, Some(i));
+        }
+    }
+    window.set_results(ModelRc::new(VecModel::from(results)));
+}
+
+/// Синхронизировать только читаемые (`in`) свойства Slint из модели.
+///
+/// Редакторские `in-out` поля (`prompt-text`, `team-task`, `model-*`) не
+/// перезаписываются при каждом событии, чтобы не стирать ввод пользователя
+/// во время фоновых probe/прогресса. Они обновляются в [`sync_editors`] и в
+/// отдельных колбэках после успешной отправки.
 fn sync_window(window: &MainWindow, state: &StudioViewState) {
+    let badge = state.trust_badge();
     window.set_project_path(SharedString::from(state.project.display().to_string()));
     window.set_project_name(SharedString::from(state.project_name.clone()));
-    let badge = state.trust_badge();
     window.set_trust_label(SharedString::from(badge.label));
-    window.set_trust_color(slint::Color::from_rgb_u8(
-        badge.rgb.0,
-        badge.rgb.1,
-        badge.rgb.2,
-    ));
+    window.set_trust_color(color(badge.rgb));
+    window.set_trust_detail(SharedString::from(badge.detail));
     window.set_trust_can_grant(badge.can_grant);
+    window.set_trust_can_revoke(badge.can_revoke);
     window.set_status_text(SharedString::from(state.status_text.clone()));
-    window.set_answer_text(SharedString::from(state.answer_text.clone()));
-    window.set_busy(state.busy);
     window.set_active_run_label(SharedString::from(state.active_run_label.clone()));
-    window.set_prompt_text(SharedString::from(state.prompt_text.clone()));
+    window.set_busy(state.busy);
+    window.set_messages(messages(&state.chat_lines));
+    window.set_team_messages(messages(&state.team_lines));
+    window.set_team_running(state.active_purpose == Some(vynx_app::RunPurpose::Team));
+    window.set_activity(ModelRc::new(VecModel::from(
+        state
+            .activity
+            .iter()
+            .rev()
+            .map(|s| SharedString::from(s.as_str()))
+            .collect::<Vec<_>>(),
+    )));
+    sync_search(window, state);
+    window.set_history_detail(SharedString::from(state.history_detail_text()));
+    window.set_access_result(SharedString::from(state.access_result.clone()));
+    window.set_merge_label(SharedString::from(state.merge.label_ru()));
+    window.set_default_access_label(SharedString::from(
+        state.selected_default_access().label_ru(),
+    ));
+    window.set_default_access_index(
+        AccessMode::ALL
+            .iter()
+            .position(|m| *m == state.selected_default_access())
+            .unwrap_or(0) as i32,
+    );
+    window.set_jobs_label(SharedString::from(state.jobs.to_string()));
+    window.set_dirty_config(state.dirty_config);
+    window.set_parallel(state.parallel);
+    window.set_isolated(state.isolated);
+    window.set_history_all(state.history_all_projects);
+    window.set_selected_agent(
+        state
+            .selected_agent
+            .min(state.agents.len().saturating_sub(1)) as i32,
+    );
+    window.set_selected_step(state.selected_step as i32);
+    window.set_selected_run(state.history_selected as i32);
 
-    let cards: Vec<AgentCard> = state
+    let nav: Vec<NavItem> = MENU_LABELS
+        .iter()
+        .enumerate()
+        .map(|(i, label)| NavItem {
+            index: i as i32,
+            label: SharedString::from(*label),
+            active: i == state.tab,
+        })
+        .collect();
+    window.set_nav(ModelRc::new(VecModel::from(nav)));
+
+    let agents: Vec<AgentCard> = state
         .agents
         .iter()
         .map(|a| AgentCard {
-            key: a.key.clone().into(),
-            title: a.title.clone().into(),
-            detail: a.detail.clone().into(),
+            key: SharedString::from(a.key.clone()),
+            title: SharedString::from(a.title.clone()),
+            state_label: SharedString::from(a.state_label.clone()),
+            state_color: color(a.state_rgb),
+            detail: SharedString::from(a.detail.clone()),
+            login_hint: SharedString::from(a.login_hint.clone()),
             available: a.available,
             checking: a.checking,
         })
         .collect();
-    window.set_agents(slint::ModelRc::new(slint::VecModel::from(cards)));
+    window.set_agents(ModelRc::new(VecModel::from(agents)));
+
+    let steps: Vec<StepCard> = state
+        .team_steps
+        .iter()
+        .map(|s| StepCard {
+            index: s.index as i32,
+            name: SharedString::from(s.name.clone()),
+            agent: SharedString::from(s.agent.clone()),
+            access: SharedString::from(s.access.clone()),
+            status: SharedString::from(s.status.clone()),
+            status_color: color(s.status_rgb),
+            answer: SharedString::from(s.answer.clone()),
+        })
+        .collect();
+    window.set_team_steps(ModelRc::new(VecModel::from(steps)));
+
+    let runs: Vec<RunCard> = state
+        .run_rows()
+        .into_iter()
+        .map(|r| RunCard {
+            id: SharedString::from(r.id),
+            task: SharedString::from(r.task),
+            status: SharedString::from(r.status),
+            status_color: color(r.status_rgb),
+            mode: SharedString::from(r.mode),
+            duration: SharedString::from(r.duration),
+        })
+        .collect();
+    window.set_runs(ModelRc::new(VecModel::from(runs)));
+
+    let usage: Vec<UsageCard> = state
+        .usage_rows
+        .iter()
+        .map(|u| UsageCard {
+            provider: SharedString::from(u.provider.clone()),
+            calls: SharedString::from(u.calls.clone()),
+            input: SharedString::from(u.input.clone()),
+            output: SharedString::from(u.output.clone()),
+            cost: SharedString::from(u.cost.clone()),
+        })
+        .collect();
+    window.set_usage_rows(ModelRc::new(VecModel::from(usage)));
+}
+
+/// Первичное заполнение редакторских полей из модели (старт и смена проекта).
+fn sync_editors(window: &MainWindow, state: &StudioViewState) {
+    window.set_search_text(SharedString::default());
+    window.set_tab(state.tab as i32);
+    window.set_prompt_text(SharedString::from(state.prompt_text.clone()));
+    window.set_team_task(SharedString::from(state.team_task.clone()));
+    window.set_project_input(SharedString::from(state.project_input.clone()));
+    let models = state.model_rows();
+    window.set_model_codex(SharedString::from(models[0].model.clone()));
+    window.set_model_gemini(SharedString::from(models[1].model.clone()));
+    window.set_model_opencode(SharedString::from(models[2].model.clone()));
 }
 
 fn sync_from_storage(window: &MainWindow) {
@@ -95,6 +262,7 @@ pub fn run(project_arg: Option<PathBuf>) -> Result<(), slint::PlatformError> {
 
     let window = MainWindow::new()?;
     sync_from_storage(&window);
+    with_ui_state(|st| sync_editors(&window, st));
 
     let weak = window.as_weak();
     let owner = StudioBridge::spawn(ctx, move |event| {
@@ -102,9 +270,17 @@ pub fn run(project_arg: Option<PathBuf>) -> Result<(), slint::PlatformError> {
         // События приходят из фоновых потоков контроллера — перекладываем их
         // обработку на главный поток Slint.
         let _ = slint::invoke_from_event_loop(move || {
+            let reload_history = matches!(event, AppEvent::RunCompleted { .. });
             with_ui_state(|st| st.apply_event(&event));
             if let Some(window) = weak_for_ui.upgrade() {
                 sync_from_storage(&window);
+            }
+            // История и статистика токенов — источник правды для экранов 4 и 6.
+            if reload_history {
+                let command = with_ui_state(|st| st.history_request());
+                if let Some(command) = command {
+                    send_from_ui(command);
+                }
             }
         });
     })
@@ -112,6 +288,7 @@ pub fn run(project_arg: Option<PathBuf>) -> Result<(), slint::PlatformError> {
 
     if let Some(b) = owner.as_ref() {
         b.send(Command::RefreshProbes { configs });
+        with_ui_state(|st| b.send(st.history_request()));
     } else {
         with_ui_state(|st| {
             st.status_text =
@@ -119,23 +296,71 @@ pub fn run(project_arg: Option<PathBuf>) -> Result<(), slint::PlatformError> {
         });
     }
     let sender: Option<BridgeSender> = owner.as_ref().map(|b| b.sender());
+    BRIDGE_SENDER.with(|slot| *slot.borrow_mut() = sender.clone());
+
+    let weak_search = window.as_weak();
+    window.on_search(move || {
+        if let Some(window) = weak_search.upgrade() {
+            with_ui_state(|st| sync_search(&window, st));
+        }
+    });
+
+    let weak_chat = window.as_weak();
+    window.on_new_chat(move || {
+        if let Some(window) = weak_chat.upgrade() {
+            with_ui_state(|st| {
+                if !st.busy {
+                    st.chat_lines.clear();
+                    st.answer_text.clear();
+                    st.active_run_label.clear();
+                    st.status_text = "Новый чат".into();
+                    window.set_prompt_text(SharedString::default());
+                }
+            });
+            window.invoke_select_tab(state::TAB_CHAT as i32);
+        }
+    });
+
+    // Навигация по 9 разделам.
+    {
+        let weak_for_tab = window.as_weak();
+        window.on_select_tab(move |index| {
+            let clamped = index.max(0) as usize;
+            with_ui_state(|st| st.tab = clamped.min(MENU_LABELS.len() - 1));
+            if let Some(window) = weak_for_tab.upgrade() {
+                window.set_tab(clamped.min(MENU_LABELS.len() - 1) as i32);
+                sync_from_storage(&window);
+            }
+        });
+    }
 
     // Перепроверка CLI по кнопке.
     {
         let weak_for_probe = window.as_weak();
         let sender = sender.clone();
         window.on_refresh_probes(move || {
-            with_ui_state(|st| {
-                st.mark_probing();
-                if let Some(sender) = &sender {
-                    sender.send(Command::RefreshProbes {
-                        configs: st.configs.clone(),
-                    });
-                } else {
-                    st.status_text = "Контроллер недоступен — проверка не запущена".to_string();
-                }
-            });
+            let cmd = with_ui_state(|st| st.mark_probing());
+            if let Some(cmd) = cmd
+                && !send_command(&sender, cmd)
+            {
+                set_status("Контроллер недоступен — проверка не запущена".to_string());
+            }
             if let Some(window) = weak_for_probe.upgrade() {
+                sync_from_storage(&window);
+            }
+        });
+    }
+
+    // Выбор агента для чата и проверки доступа.
+    {
+        let weak_for_agent = window.as_weak();
+        window.on_select_agent(move |index| {
+            let clamped = index.max(0) as usize;
+            with_ui_state(|st| {
+                st.selected_agent = clamped.min(st.agents.len().saturating_sub(1));
+            });
+            if let Some(window) = weak_for_agent.upgrade() {
+                window.set_selected_agent(clamped as i32);
                 sync_from_storage(&window);
             }
         });
@@ -150,18 +375,11 @@ pub fn run(project_arg: Option<PathBuf>) -> Result<(), slint::PlatformError> {
                 return;
             };
             let prompt = window.get_prompt_text().to_string();
-            let selected = window.get_selected_agent().max(0) as usize;
-            let spec = with_ui_state(|st| {
-                st.selected_agent = selected.min(st.agents.len().saturating_sub(1));
-                st.prompt_text = prompt;
-                st.begin_prompt(&st.prompt_text.clone())
-            });
-            match spec {
-                Some(Ok(spec)) => {
-                    let sent = sender
-                        .as_ref()
-                        .is_some_and(|s| s.send(Command::StartRun(spec)));
-                    if !sent {
+            match with_ui_state(|st| st.begin_prompt(&prompt)) {
+                Some(Ok(cmd)) => {
+                    if send_command(&sender, cmd) {
+                        window.set_prompt_text(SharedString::default());
+                    } else {
                         with_ui_state(|st| {
                             st.busy = false;
                             st.active_run_id = None;
@@ -170,9 +388,7 @@ pub fn run(project_arg: Option<PathBuf>) -> Result<(), slint::PlatformError> {
                         });
                     }
                 }
-                Some(Err(msg)) => {
-                    with_ui_state(|st| st.status_text = msg);
-                }
+                Some(Err(msg)) => set_status(msg),
                 None => {}
             }
             sync_from_storage(&window);
@@ -184,45 +400,263 @@ pub fn run(project_arg: Option<PathBuf>) -> Result<(), slint::PlatformError> {
         let weak_for_cancel = window.as_weak();
         let sender = sender.clone();
         window.on_cancel_run(move || {
-            with_ui_state(|st| {
-                if let Some(run_id) = st.active_run_id.clone() {
-                    let sent = sender.as_ref().is_some_and(|s| {
-                        s.send(Command::CancelRun {
-                            run_id: run_id.clone(),
-                        })
-                    });
-                    let short = &run_id[..run_id.len().min(8)];
-                    st.status_text = if sent {
-                        format!("Останавливаю запуск {short} и дерево его процессов…")
-                    } else {
-                        "Не удалось отправить команду отмены".to_string()
-                    };
-                }
-            });
+            let cmd = with_ui_state(|st| st.cancel_run()).flatten();
+            if let Some(cmd) = cmd {
+                send_command(&sender, cmd);
+            }
             if let Some(window) = weak_for_cancel.upgrade() {
                 sync_from_storage(&window);
             }
         });
     }
 
-    // Подтверждение доверия к текущим разрешениям проекта.
+    // Изолированный worktree для одиночного запуска.
+    {
+        let weak_for_isolated = window.as_weak();
+        window.on_toggle_isolated(move || {
+            with_ui_state(|st| st.toggle_isolated());
+            if let Some(window) = weak_for_isolated.upgrade() {
+                sync_from_storage(&window);
+            }
+        });
+    }
+
+    // Запуск команды ролей.
+    {
+        let weak_for_team = window.as_weak();
+        let sender = sender.clone();
+        window.on_start_team(move || {
+            let Some(window) = weak_for_team.upgrade() else {
+                return;
+            };
+            let task = window.get_team_task().to_string();
+            match with_ui_state(|st| st.begin_team(&task)) {
+                Some(Ok(cmd)) => {
+                    if send_command(&sender, cmd) {
+                        window.set_team_task(SharedString::default());
+                    } else {
+                        with_ui_state(|st| {
+                            st.busy = false;
+                            st.active_run_id = None;
+                            st.status_text =
+                                "Контроллер недоступен — запуск не выполнен".to_string();
+                        });
+                    }
+                }
+                Some(Err(msg)) => set_status(msg),
+                None => {}
+            }
+            sync_from_storage(&window);
+        });
+    }
+
+    // Отмена одного шага команды.
+    {
+        let weak_for_cancel_step = window.as_weak();
+        let sender = sender.clone();
+        window.on_cancel_step(move |step| {
+            let cmd = with_ui_state(|st| st.cancel_step(step.max(1) as usize)).flatten();
+            if let Some(cmd) = cmd {
+                send_command(&sender, cmd);
+            }
+            if let Some(window) = weak_for_cancel_step.upgrade() {
+                sync_from_storage(&window);
+            }
+        });
+    }
+
+    // Выбор шага команды.
+    {
+        let weak_for_step = window.as_weak();
+        window.on_select_step(move |index| {
+            with_ui_state(|st| st.selected_step = index.max(0) as usize);
+            if let Some(window) = weak_for_step.upgrade() {
+                window.set_selected_step(index);
+                sync_from_storage(&window);
+            }
+        });
+    }
+
+    // Режимы команды: параллельность и сведение.
+    {
+        let weak_for_parallel = window.as_weak();
+        window.on_toggle_parallel(move || {
+            with_ui_state(|st| st.toggle_parallel());
+            if let Some(window) = weak_for_parallel.upgrade() {
+                sync_from_storage(&window);
+            }
+        });
+    }
+    {
+        let weak_for_merge = window.as_weak();
+        window.on_cycle_merge(move || {
+            with_ui_state(|st| st.cycle_merge());
+            if let Some(window) = weak_for_merge.upgrade() {
+                sync_from_storage(&window);
+            }
+        });
+    }
+
+    // Редактор настроек: цикл доступа и сохранение с проверкой конфликта.
+    {
+        let weak_for_access = window.as_weak();
+        window.on_cycle_access(move || {
+            with_ui_state(|st| st.cycle_default_access());
+            if let Some(window) = weak_for_access.upgrade() {
+                sync_from_storage(&window);
+            }
+        });
+    }
+    {
+        let weak_for_settings = window.as_weak();
+        let sender = sender.clone();
+        window.on_save_settings(move || {
+            let Some(window) = weak_for_settings.upgrade() else {
+                return;
+            };
+            let models = [
+                window.get_model_codex().to_string(),
+                window.get_model_gemini().to_string(),
+                window.get_model_opencode().to_string(),
+            ];
+            let cmd = with_ui_state(|st| {
+                let access = st.selected_default_access();
+                st.save_settings(models, access)
+            });
+            if let Some(cmd) = cmd {
+                send_command(&sender, cmd);
+            }
+            sync_from_storage(&window);
+        });
+    }
+
+    // Доверие проекту.
     {
         let weak_for_grant = window.as_weak();
         let sender = sender.clone();
         window.on_grant_trust(move || {
-            with_ui_state(|st| {
-                let sent = sender.as_ref().is_some_and(|s| {
-                    s.send(Command::GrantTrust {
-                        project: st.project.clone(),
-                        config: st.project_config.clone(),
-                    })
-                });
-                if sent {
-                    st.status_text = "Сохраняю подтверждение доверия…".to_string();
-                }
-            });
+            let cmd = with_ui_state(|st| st.grant_trust());
+            if let Some(cmd) = cmd {
+                send_command(&sender, cmd);
+            }
             if let Some(window) = weak_for_grant.upgrade() {
                 sync_from_storage(&window);
+            }
+        });
+    }
+    {
+        let weak_for_revoke = window.as_weak();
+        let sender = sender.clone();
+        window.on_revoke_trust(move || {
+            let cmd = with_ui_state(|st| st.revoke_trust());
+            if let Some(cmd) = cmd {
+                send_command(&sender, cmd);
+            }
+            if let Some(window) = weak_for_revoke.upgrade() {
+                sync_from_storage(&window);
+            }
+        });
+    }
+
+    // История: обновление, область, выбор записи.
+    {
+        let weak_for_history = window.as_weak();
+        let sender = sender.clone();
+        window.on_load_history(move || {
+            let cmd = with_ui_state(|st| st.load_history());
+            if let Some(cmd) = cmd {
+                send_command(&sender, cmd);
+            }
+            if let Some(window) = weak_for_history.upgrade() {
+                sync_from_storage(&window);
+            }
+        });
+    }
+    {
+        let weak_for_scope = window.as_weak();
+        let sender = sender.clone();
+        window.on_toggle_history_scope(move || {
+            let cmd = with_ui_state(|st| st.toggle_history_scope());
+            if let Some(cmd) = cmd {
+                send_command(&sender, cmd);
+            }
+            if let Some(window) = weak_for_scope.upgrade() {
+                sync_from_storage(&window);
+            }
+        });
+    }
+    {
+        let weak_for_run = window.as_weak();
+        window.on_select_run(move |index| {
+            with_ui_state(|st| st.history_selected = index.max(0) as usize);
+            if let Some(window) = weak_for_run.upgrade() {
+                window.set_selected_run(index);
+                sync_from_storage(&window);
+            }
+        });
+    }
+
+    // Очистка осиротевших worktree.
+    {
+        let sender = sender.clone();
+        window.on_prune_worktrees(move || {
+            let cmd = with_ui_state(|st| st.prune_worktrees());
+            if let Some(cmd) = cmd {
+                send_command(&sender, cmd);
+            }
+        });
+    }
+
+    // Проверка реального доступа к выбранному агенту (read-only, расход квоты).
+    {
+        let weak_for_access = window.as_weak();
+        let sender = sender.clone();
+        window.on_run_access_check(move || {
+            let provider = with_ui_state(|st| st.selected_provider()).unwrap_or(ProviderId::Codex);
+            match with_ui_state(|st| st.begin_access_check(provider)) {
+                Some(Ok(cmd)) => {
+                    send_command(&sender, cmd);
+                }
+                Some(Err(msg)) => set_status(msg),
+                None => {}
+            }
+            if let Some(window) = weak_for_access.upgrade() {
+                sync_from_storage(&window);
+            }
+        });
+    }
+
+    // Смена проекта только в простое запусков.
+    {
+        let weak_for_switch = window.as_weak();
+        let sender = sender.clone();
+        window.on_switch_project(move || {
+            let Some(window) = weak_for_switch.upgrade() else {
+                return;
+            };
+            let input = window.get_project_input().to_string();
+            let trimmed = input.trim();
+            if trimmed.is_empty() {
+                with_ui_state(|st| st.status_text = "Укажите каталог проекта".to_string());
+                sync_from_storage(&window);
+                return;
+            }
+            let busy = with_ui_state(|st| st.busy).unwrap_or(true);
+            if busy {
+                with_ui_state(|st| {
+                    st.status_text = "Смена проекта доступна только в простое запусков".to_string();
+                });
+                sync_from_storage(&window);
+                return;
+            }
+            let next = with_ui_state(|st| st.reload_project(PathBuf::from(trimmed).as_path()));
+            if let Some(next) = next {
+                let configs = next.configs.clone();
+                send_command(&sender, next.history_request());
+                set_ui_state(next);
+                sync_from_storage(&window);
+                with_ui_state(|st| sync_editors(&window, st));
+                send_command(&sender, Command::RefreshProbes { configs });
             }
         });
     }
@@ -232,6 +666,7 @@ pub fn run(project_arg: Option<PathBuf>) -> Result<(), slint::PlatformError> {
     if let Some(mut b) = owner {
         b.stop();
     }
+    BRIDGE_SENDER.with(|slot| slot.borrow_mut().take());
     UI_STATE.with(|slot| slot.borrow_mut().take());
     Ok(())
 }

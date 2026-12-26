@@ -1,317 +1,896 @@
-import { LineEdit, Palette, ScrollView } from "std-widgets.slint";
+import { Palette, ScrollView } from "std-widgets.slint";
+import { ActionButton, Panel, Field, Tag, Theme, Label, Note, Hit, Divider, TabButton, Tool } from "theme.slint";
+
+import { Icon, Icons, AgentIcon, Mark } from "icons.slint";
+import { Conversation, Composer, Message } from "conversation.slint";
+export { Message }
+
+export struct SearchResult {
+    title: string,
+    tab: int,
+    index: int,
+}
 
 export struct AgentCard {
     key: string,
     title: string,
+    state-label: string,
+    state-color: color,
     detail: string,
+    login-hint: string,
     available: bool,
     checking: bool,
 }
 
-component ActionButton inherits Rectangle {
-    in property <string> label;
-    in property <bool> primary: false;
-    in property <bool> enabled: true;
-    callback clicked();
-
-    height: 38px;
-    min-width: 104px;
-    border-radius: 8px;
-    border-width: 1px;
-    border-color: !root.enabled ? #2b344a : root.primary ? #8b5cf6 : (touch.has-hover ? #8b5cf6 : #2b344a);
-    background: !root.enabled ? #171c29 : root.primary ? (touch.pressed ? #6d28d9 : touch.has-hover ? #7c3aed : #8b5cf6) : (touch.pressed ? #171c29 : touch.has-hover ? #232b40 : #1b2130);
-    animate background, border-color { duration: 120ms; }
-
-    Text {
-        text: root.label;
-        color: root.enabled ? #e5e7eb : #8b93a7;
-        font-size: 14px;
-        font-weight: root.primary ? 600 : 400;
-        horizontal-alignment: center;
-        vertical-alignment: center;
-    }
-
-    touch := TouchArea {
-        enabled: root.enabled;
-        clicked => { root.clicked(); }
-    }
+export struct StepCard {
+    index: int,
+    name: string,
+    agent: string,
+    access: string,
+    status: string,
+    status-color: color,
+    answer: string,
 }
 
-component Panel inherits Rectangle {
-    background: #11151f;
-    border-color: #2b344a;
-    border-width: 1px;
-    border-radius: 10px;
+export struct RunCard {
+    id: string,
+    task: string,
+    status: string,
+    status-color: color,
+    mode: string,
+    duration: string,
+}
+
+export struct UsageCard {
+    provider: string,
+    calls: string,
+    input: string,
+    output: string,
+    cost: string,
+}
+
+export struct NavItem {
+    index: int,
+    label: string,
+    active: bool,
 }
 
 export component MainWindow inherits Window {
     title: "VYNX Studio";
-    preferred-width: 1160px;
-    preferred-height: 760px;
-    min-width: 880px;
-    min-height: 600px;
-    background: #0b0e14;
+    preferred-width: 1290px;
+    preferred-height: 790px;
+    min-width: 940px;
+    min-height: 620px;
+    background: Theme.canvas;
+    default-font-family: "Segoe UI";
+    default-font-size: 13px;
+    // Track the actual viewport independently of the layout's preferred size.
+    private property <length> view-width: 1290px;
+    private property <length> view-height: 790px;
+    changed width => { view-width = self.width; }
+    changed height => { view-height = self.height; }
+    changed tab => { Theme.hint = ""; if (tab != 1) { step-detail = false; } }
+    private property <bool> step-detail;
+    private property <bool> show-step: step-detail && tab == 1 && selected-step < team-steps.length;
+    private property <bool> collapsed;
+    private property <bool> hide-details;
+    private property <bool> workspace: tab == 0 || tab == 1;
+    private property <bool> show-details: workspace && !hide-details;
+    private property <bool> sidebar: !collapsed && (!show-details || root.view-width >= 1080px);
+    in-out property <string> search-text;
+    in property <[SearchResult]> results;
+    in property <[string]> activity;
+    in property <bool> team-running;
+    callback search();
+    callback new-chat();
 
     in property <string> project-path: "";
     in property <string> project-name: "";
     in property <string> trust-label: "";
     in property <color> trust-color: #fbbf24;
+    in property <string> trust-detail: "";
     in property <bool> trust-can-grant: false;
+    in property <bool> trust-can-revoke: false;
     in property <string> status-text: "Загрузка…";
-    in property <string> answer-text: "Выберите задачу и отправьте её агенту.\nПеред записью в проект VYNX проверяет доверие к конфигурации.";
-    in property <bool> busy: false;
     in property <string> active-run-label: "";
+    in property <bool> busy: false;
+    in property <[NavItem]> nav: [];
+    in property <[AgentCard]> agents: [];
+    in property <[StepCard]> team-steps: [];
+    in property <[RunCard]> runs: [];
+    in property <[UsageCard]> usage-rows: [];
+    in property <[Message]> messages;
+    in property <[Message]> team-messages;
+    in property <string> history-detail: "";
+    in property <string> access-result: "";
+    in property <string> merge-label: "автоматически";
+    in property <string> default-access-label: "только чтение";
+    in property <string> jobs-label: "2";
+    in property <bool> dirty-config: false;
+    in property <bool> parallel: false;
+    in property <bool> isolated: false;
+    in property <bool> history-all: false;
+    in property <int> selected-agent: 0;
+    in property <int> selected-step: 0;
+    in property <int> selected-run: 0;
+    in-out property <int> tab: 0;
     in-out property <string> prompt-text: "";
-    in-out property <[AgentCard]> agents: [];
-    in-out property <int> selected-agent: 0;
+    in-out property <string> team-task: "";
+    in-out property <string> project-input: "";
+    in-out property <string> model-codex: "";
+    in-out property <string> model-gemini: "";
+    in-out property <string> model-opencode: "";
+    in-out property <int> default-access-index: 0;
 
+    callback select-tab(int);
     callback refresh-probes();
+    callback select-agent(int);
     callback send-prompt();
     callback cancel-run();
+    callback toggle-isolated();
+    callback start-team();
+    callback cancel-step(int);
+    callback select-step(int);
+    callback toggle-parallel();
+    callback cycle-merge();
+    callback cycle-access();
+    callback save-settings();
     callback grant-trust();
+    callback revoke-trust();
+    callback load-history();
+    callback toggle-history-scope();
+    callback select-run(int);
+    callback prune-worktrees();
+    callback run-access-check();
+    callback switch-project();
 
     init => {
         Palette.color-scheme = ColorScheme.dark;
     }
 
-    HorizontalLayout {
-        padding: 0;
-        spacing: 0;
-
-        // Левая панель: бренд, проект, доверие и статусы провайдеров.
-        Rectangle {
-            width: 300px;
-            background: #11151f;
-
-            VerticalLayout {
-                padding: 20px;
-                spacing: 14px;
-
+    VerticalLayout {
+        HorizontalLayout {
+            vertical-stretch: 1;
+            Rectangle {
+                width: 48px;
+                background: Theme.sidebar;
                 VerticalLayout {
-                    spacing: 2px;
-                    Text {
-                        text: "VYNX";
-                        color: #a78bfa;
-                        font-size: 28px;
-                        font-weight: 800;
-                        letter-spacing: 3px;
+                    padding-left: 7px; padding-right: 7px;
+                    padding-top: 10px; padding-bottom: 8px; spacing: 7px;
+                    HorizontalLayout { alignment: center; Mark {} }
+                    Rectangle { height: 6px; }
+                    Tool {
+                        glyph: Icons.left; icon-size: 18px; size: 34px;
+                        hint: root.sidebar ? "Скрыть боковую панель" : "Показать боковую панель";
+                        clicked => {
+                            if (root.sidebar) { root.collapsed = true; }
+                            else {
+                                root.collapsed = false;
+                                if (root.view-width < 1080px) { root.hide-details = true; }
+                            }
+                        }
                     }
-                    Text {
-                        text: "STUDIO · 0.4.0 (шаг 2)";
-                        color: #8b93a7;
-                        font-size: 12px;
-                        letter-spacing: 1px;
+                    for i in [0, 1, 4, 6] : Tool {
+                        glyph: Icons.nav(i); size: 34px; icon-size: 18px;
+                        hint: root.nav[i].label; active: root.tab == i;
+                        clicked => { root.select-tab(i); }
+                    }
+                    HorizontalLayout { alignment: center; Divider { width: 22px; background: #404040; } }
+                    for i in [2, 7, 8] : Tool {
+                        glyph: Icons.nav(i); size: 34px; icon-size: 18px;
+                        hint: root.nav[i].label; active: root.tab == i;
+                        clicked => { root.select-tab(i); }
+                    }
+                    Rectangle { vertical-stretch: 1; }
+                    Tool {
+                        glyph: Icons.shield; size: 34px; icon-size: 18px;
+                        tint: root.trust-can-grant ? root.trust-color : Theme.muted;
+                        hint: root.nav[5].label; active: root.tab == 5;
+                        clicked => { root.select-tab(5); }
+                    }
+                    Tool {
+                        glyph: Icons.gear; size: 34px; icon-size: 18px;
+                        hint: root.nav[3].label; active: root.tab == 3;
+                        clicked => { root.select-tab(3); }
                     }
                 }
-
-                Panel {
-                    background: #171c29;
-                    VerticalLayout {
-                        padding: 12px;
+            }
+            Rectangle { width: 1px; background: #383838; }
+            if root.sidebar : Rectangle {
+                width: root.view-width < 1200px ? 226px : 251px;
+                background: Theme.sidebar;
+                VerticalLayout {
+                    padding-left: 10px; padding-right: 10px;
+                    spacing: 6px;
+                    HorizontalLayout {
+                        height: 40px; padding-top: 5px; padding-bottom: 5px; padding-left: 7px; spacing: 5px;
+                        Label { text: "VYNX Studio"; font-size: 14px; font-weight: 700; horizontal-stretch: 1; }
+                        Tool { glyph: Icons.plus; hint: "Новый чат"; enabled: !root.busy; clicked => { root.new-chat(); } }
+                    }
+                    Field {
+                        search: true; text <=> root.search-text; placeholder: "Поиск задач и разделов";
+                        edited => { root.search(); }
+                    }
+                    if root.search-text != "" : ScrollView {
+                        viewport-width: self.visible-width;
+                        VerticalLayout {
+                            alignment: start; spacing: 3px;
+                            if root.results.length == 0 : Note { text: "Ничего не найдено"; height: 40px; horizontal-alignment: center; }
+                            for result in root.results : Rectangle {
+                                height: 36px; border-radius: 7px;
+                                background: result-hit.has-hover ? #393939 : transparent;
+                                HorizontalLayout {
+                                    padding-left: 7px; spacing: 8px;
+                                    Icon { glyph: Icons.nav(result.tab); }
+                                    Label { text: result.title; horizontal-stretch: 1; }
+                                }
+                                result-hit := Hit {
+                                    hint: result.title;
+                                    clicked => {
+                                        if (result.index >= 0) {
+                                            if (result.tab == 4) { root.select-run(result.index); }
+                                            else if (!root.busy) { root.select-agent(result.index); }
+                                        }
+                                        root.select-tab(result.tab);
+                                        root.search-text = "";
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if root.search-text == "" : VerticalLayout {
                         spacing: 5px;
-                        Text {
-                            text: "ПРОЕКТ";
-                            color: #8b93a7;
-                            font-size: 11px;
-                            font-weight: 600;
+                        HorizontalLayout {
+                            height: 33px; padding-left: 7px;
+                            Note { text: "Проект"; font-weight: 600; horizontal-stretch: 1; }
+                            Tool { glyph: Icons.folder; size: 26px; hint: "Сменить проект"; clicked => { root.select-tab(8); } }
                         }
-                        Text {
-                            text: root.project-name == "" ? "—" : root.project-name;
-                            color: #e5e7eb;
-                            font-size: 15px;
-                            font-weight: 600;
-                            overflow: elide;
+                        Rectangle {
+                            height: 35px; border-radius: 8px;
+                            background: project-hit.has-hover ? #393939 : #323232;
+                            border-color: #404040; border-width: 1px;
+                            HorizontalLayout {
+                                padding-left: 9px; padding-right: 8px; spacing: 8px;
+                                Icon { glyph: Icons.folder; tint: Theme.accent; }
+                                Label { text: root.project-name; font-weight: 600; horizontal-stretch: 1; }
+                                Icon { glyph: Icons.next; size: 13px; }
+                            }
+                            project-hit := Hit { hint: root.project-path; clicked => { root.select-tab(8); } }
                         }
+                        for i in [0,1] : Rectangle {
+                            height: 35px; border-radius: 7px;
+                            background: root.tab == i ? #404040 : nav-hit.has-hover ? #333 : transparent;
+                            HorizontalLayout {
+                                padding-left: 12px; spacing: 9px;
+                                Icon { glyph: Icons.nav(i); size: 16px; tint: root.tab == i ? #fff : Theme.muted; }
+                                Label { text: i == 0 ? "Чат с агентом" : root.nav[i].label; font-weight: root.tab == i ? 600 : 400; horizontal-stretch: 1; }
+                            }
+                            nav-hit := Hit { hint: root.nav[i].label; clicked => { root.select-tab(i); } }
+                        }
+                        Rectangle { height: 6px; }
+                        Divider { background: #3b3b3b; }
+                        HorizontalLayout {
+                            height: 32px; padding-left: 7px;
+                            Note { text: root.history-all ? "Все проекты" : "Недавние задачи"; font-weight: 600; horizontal-stretch: 1; }
+                            Tool { glyph: Icons.history; size: 26px; hint: "Открыть историю"; clicked => { root.select-tab(4); } }
+                        }
+                        ScrollView {
+                            vertical-stretch: 1;
+                            viewport-width: self.visible-width;
+                            VerticalLayout {
+                                alignment: start; spacing: 3px;
+                                if root.runs.length == 0 : Note { text: "Здесь появятся ваши задачи"; height: 30px; horizontal-alignment: center; }
+                                for i in min(root.runs.length, 10) : Rectangle {
+                                    height: 51px; border-radius: 8px;
+                                    background: root.tab == 4 && root.selected-run == i ? #404040 : recent.has-hover ? #353535 : transparent;
+                                    VerticalLayout {
+                                        padding: 8px; spacing: 3px;
+                                        Label { text: root.runs[i].task; }
+                                        HorizontalLayout {
+                                            spacing: 6px;
+                                            Rectangle { width: 6px; Rectangle { width: 6px; height: 6px; border-radius: 3px; background: root.runs[i].status-color; } }
+                                            Note { text: root.runs[i].status; font-size: 11px; horizontal-stretch: 1; }
+                                            Note { text: root.runs[i].duration; font-size: 11px; }
+                                        }
+                                    }
+                                    recent := Hit {
+                                        hint: root.runs[i].task;
+                                        clicked => { root.select-run(i); root.select-tab(4); }
+                                    }
+                                }
+                            }
+                        }
+                        Divider { background: #3b3b3b; }
+                        HorizontalLayout {
+                            height: 30px; padding-left: 7px;
+                            Note { text: "Агенты"; font-weight: 600; horizontal-stretch: 1; }
+                            Tool { glyph: Icons.refresh; size: 26px; hint: "Обновить статусы CLI"; clicked => { root.refresh-probes(); } }
+                        }
+                        for agent[i] in root.agents : Rectangle {
+                            height: 39px; border-radius: 8px;
+                            background: root.tab == 0 && root.selected-agent == i ? #3b3b3b : agent-hit.has-hover ? #333 : transparent;
+                            HorizontalLayout {
+                                padding-left: 9px; padding-right: 10px; spacing: 9px;
+                                AgentIcon { agent: agent.title; size: 19px; }
+                                Label { text: agent.title; font-weight: 600; horizontal-stretch: 1; }
+                                Note { text: agent.checking ? "Проверка" : agent.available ? "Готов" : "Недоступен"; font-size: 11px; }
+                                Rectangle { width: 7px; Rectangle { width: 7px; height: 7px; border-radius: 4px; background: agent.state-color; } }
+                            }
+                            agent-hit := Hit {
+                                enabled: !root.busy; hint: agent.state-label;
+                                clicked => { root.select-agent(i); root.select-tab(0); }
+                            }
+                        }
+                        Rectangle { height: 4px; }
+                    }
+                }
+            }
+            Rectangle { width: 1px; background: #343434; }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                HorizontalLayout {
+                    height: 40px; padding-top: 6px; padding-left: 8px; padding-right: 9px; spacing: 5px;
+                    TabButton {
+                        label: "Чат"; glyph: Icons.chat; active: root.tab == 0;
+                        clicked => { root.select-tab(0); }
+                    }
+                    TabButton {
+                        label: "Команда"; glyph: Icons.team; active: root.tab == 1;
+                        clicked => { root.select-tab(1); }
+                    }
+                    if !root.workspace : TabButton {
+                        label: root.nav[root.tab].label; glyph: Icons.nav(root.tab);
+                        active: true;
+                    }
+                    Tool { glyph: Icons.plus; hint: "Новый чат"; enabled: !root.busy; clicked => { root.new-chat(); } }
+                    Rectangle { horizontal-stretch: 1; }
+                    if root.busy : ActionButton {
+                        label: "Остановить"; button-width: 100px; button-height: 28px;
+                        clicked => { root.cancel-run(); }
+                    }
+                    if root.workspace : Tool {
+                        glyph: Icons.right; icon-size: 17px;
+                        hint: root.show-details ? "Скрыть сведения" : "Показать сведения";
+                        clicked => { root.hide-details = !root.hide-details; }
+                    }
+                }
+                Divider {}
+                if root.workspace : VerticalLayout {
+                    vertical-stretch: 1;
+                    padding-left: 16px;
+                    padding-right: 16px;
+                    Conversation {
+                        vertical-stretch: 1;
+                        messages: root.tab == 0 ? root.messages : root.team-messages;
+                        team: root.tab == 1; busy: root.busy;
+                        suggest(prompt) => {
+                            if (root.tab == 0) { root.prompt-text = prompt; }
+                            else { root.team-task = prompt; }
+                            if (root.tab == 0) { chat-input.focus(); } else { team-input.focus(); }
+                        }
+                    }
+                    if root.busy : HorizontalLayout {
+                        height: 39px; spacing: 7px;
+                        Icon { glyph: Icons.pulse; tint: Theme.accent; }
+                        Note { text: root.active-run-label; horizontal-stretch: 1; }
+                    }
+                    if root.tab == 1 : HorizontalLayout {
+                        height: 45px; padding-top: 8px; padding-bottom: 8px; spacing: 6px;
+                        if root.parallel : ActionButton {
+                            label: "Сведение: " + root.merge-label;
+                            button-width: 192px; button-height: 29px;
+                            enabled: !root.busy; clicked => { root.cycle-merge(); }
+                        }
+                        if root.parallel && root.view-width > 1200px : Note { text: "Задач: " + root.jobs-label; }
+                        Rectangle { horizontal-stretch: 1; }
+                        ActionButton {
+                            label: "Очистить worktree"; button-width: 144px; button-height: 29px;
+                            enabled: !root.busy; clicked => { root.prune-worktrees(); }
+                        }
+                    }
+                    Rectangle {
+                        height: 110px;
+                        chat-input := Composer {
+                            visible: root.tab == 0;
+                            busy: root.busy;
+                            text <=> root.prompt-text;
+                            isolated: root.isolated;
+                            agent: root.agents[root.selected-agent].title;
+                            names: [root.agents[0].title, root.agents[1].title, root.agents[2].title];
+                            select(i) => { root.select-agent(i); }
+                            toggle => { root.toggle-isolated(); }
+                            submit => { root.send-prompt(); }
+                            stop => { root.cancel-run(); }
+                        }
+                        team-input := Composer {
+                            visible: root.tab == 1;
+                            team: true; busy: root.busy;
+                            text <=> root.team-task;
+                            parallel: root.parallel;
+                            toggle => { root.toggle-parallel(); }
+                            submit => { root.start-team(); }
+                            stop => { root.cancel-run(); }
+                        }
+                    }
+                    HorizontalLayout {
+                        height: 41px; padding-left: 8px; padding-right: 8px; spacing: 6px;
+                        Icon { glyph: Icons.folder; size: 14px; }
+                        Note { text: root.project-name; horizontal-stretch: 1; font-size: 11px; }
+                        Rectangle {
+                            width: 172px;
+                            HorizontalLayout {
+                                alignment: end; spacing: 6px;
+                                Icon { glyph: Icons.shield; size: 14px; tint: root.trust-can-grant ? root.trust-color : Theme.muted; }
+                                Text {
+                                    text: root.trust-can-grant ? "Проверить разрешения" : root.tab == 1 ? "Доступ по ролям" : root.default-access-label;
+                                    font-size: 12px; color: permissions.has-hover ? Theme.text : Theme.muted;
+                                    vertical-alignment: center;
+                                }
+                            }
+                            permissions := Hit { hint: root.trust-label; clicked => { root.select-tab(5); } }
+                        }
+                    }
+                }
+                if !root.workspace : VerticalLayout {
+                    vertical-stretch: 1;
+                    padding: 18px;
+                    spacing: 16px;
+                    Label { text: root.nav[root.tab].label; font-weight: 600; font-size: 20px; height: 32px; }
+                    // ── 2. Диагностика CLI ──
+                    if root.tab == 2 : VerticalLayout {
+                        vertical-stretch: 1;
+                        spacing: 12px;
+                        HorizontalLayout {
+                            Text { text: "Установленные CLI и результат проверки версии"; vertical-alignment: center; color: Theme.muted; font-size: 12px; }
+                            Rectangle { horizontal-stretch: 1; }
+                            ActionButton { label: "Перепроверить"; button-width: 150px; clicked => { root.refresh-probes(); } }
+                        }
+                        VerticalLayout {
+                            spacing: 10px;
+                            for card[idx] in root.agents : Panel {
+                                bg: #1e1e1e;
+                                VerticalLayout {
+                                    padding: 14px;
+                                    spacing: 6px;
+                                    HorizontalLayout {
+                                        spacing: 10px;
+                                        AgentIcon { agent: card.title; }
+                                        Text { text: card.title; color: Theme.text; font-size: 14px; font-weight: 600; }
+                                        Tag { text: card.state-label; tint: card.state-color; }
+                                        Rectangle { horizontal-stretch: 1; }
+                                    }
+                                    Text { text: card.detail; color: Theme.muted; font-size: 12px; wrap: word-wrap; }
+                                    if card.login-hint != "" : Text {
+                                        text: "Вход: " + card.login-hint;
+                                        color: Theme.accent;
+                                        font-size: 12px;
+                                        wrap: word-wrap;
+                                    }
+                                }
+                            }
+                        }
+                        Rectangle { vertical-stretch: 1; }
+                    }
+
+                    // ── 3. Модели и роли ──
+                    if root.tab == 3 : VerticalLayout {
+                        vertical-stretch: 1;
+                        spacing: 10px;
+                        Panel {
+                            vertical-stretch: 1;
+                            VerticalLayout {
+                                padding: 16px;
+                                spacing: 12px;
+                                Text { text: "МОДЕЛИ ПО ПРОВАЙДЕРАМ"; color: Theme.muted; font-size: 11px; font-weight: 600; }
+                                HorizontalLayout {
+                                    spacing: 10px;
+                                    Text { text: "Codex"; width: 90px; color: Theme.text; font-size: 13px; vertical-alignment: center; }
+                                    Field { horizontal-stretch: 1; text <=> root.model-codex; placeholder: "по умолчанию (auto)"; }
+                                }
+                                HorizontalLayout {
+                                    spacing: 10px;
+                                    Text { text: "Gemini"; width: 90px; color: Theme.text; font-size: 13px; vertical-alignment: center; }
+                                    Field { horizontal-stretch: 1; text <=> root.model-gemini; placeholder: "по умолчанию (auto)"; }
+                                }
+                                HorizontalLayout {
+                                    spacing: 10px;
+                                    Text { text: "OpenCode"; width: 90px; color: Theme.text; font-size: 13px; vertical-alignment: center; }
+                                    Field { horizontal-stretch: 1; text <=> root.model-opencode; placeholder: "по умолчанию (auto)"; }
+                                }
+                                HorizontalLayout {
+                                    spacing: 10px;
+                                    Text { text: "Доступ по умолчанию"; width: 170px; color: Theme.muted; font-size: 12px; vertical-alignment: center; }
+                                    ActionButton {
+                                        label: root.default-access-label;
+                                        button-width: 210px;
+                                        clicked => { root.cycle-access(); }
+                                    }
+                                    Rectangle { horizontal-stretch: 1; }
+                                }
+                                Rectangle { vertical-stretch: 1; }
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    if root.dirty-config : Tag { text: "есть несохранённые правки"; tint: #fbbf24; }
+                                    Rectangle { horizontal-stretch: 1; }
+                                    ActionButton {
+                                        label: "Сохранить (.vynx/config.json)";
+                                        primary: true;
+                                        button-width: 250px;
+                                        clicked => { root.save-settings(); }
+                                    }
+                                }
+                                Text {
+                                    text: "Сохранение проверяет, не менялся ли файл конфига снаружи. Новые разрешения потребуют подтверждения доверия.";
+                                    color: Theme.muted;
+                                    font-size: 11px;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+                    }
+
+                    // ── 4. История задач ──
+                    if root.tab == 4 : HorizontalLayout {
+                        vertical-stretch: 1;
+                        spacing: 10px;
+                        Panel {
+                            width: 276px;
+                            VerticalLayout {
+                                padding: 10px;
+                                spacing: 6px;
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    ActionButton { label: root.history-all ? "Все проекты" : "Этот проект"; button-width: 128px; button-height: 30px; clicked => { root.toggle-history-scope(); } }
+                                    ActionButton { label: "Обновить"; button-width: 90px; button-height: 30px; clicked => { root.load-history(); } }
+                                }
+                                ScrollView {
+                                    VerticalLayout {
+                                        spacing: 6px;
+                                        for run[i] in root.runs : Rectangle {
+                                            border-radius: 7px;
+                                            border-width: 1px;
+                                            border-color: root.selected-run == i ? #525252 : #353535;
+                                            background: root.selected-run == i ? #383838 : #252525;
+                                            min-height: 58px;
+                                            VerticalLayout {
+                                                padding: 8px;
+                                                spacing: 2px;
+                                                HorizontalLayout {
+                                                    Text { text: run.id; color: Theme.accent; font-size: 11px; font-weight: 600; }
+                                                    Rectangle { horizontal-stretch: 1; }
+                                                    Text { text: run.status; color: run.status-color; font-size: 11px; }
+                                                }
+                                                Text { text: run.task; color: Theme.text; font-size: 12px; wrap: word-wrap; overflow: elide; }
+                                                Text { text: run.mode + " · " + run.duration; color: Theme.muted; font-size: 10px; }
+                                            }
+                                            run-touch := TouchArea { clicked => { root.select-run(i); } }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        Panel {
+                            horizontal-stretch: 1;
+                            VerticalLayout {
+                                padding: 14px;
+                                ScrollView {
+                                    VerticalLayout {
+                                        Text { text: root.history-detail; color: Theme.text; font-size: 12px; wrap: word-wrap; }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // ── 5. Доверие проекту ──
+                    if root.tab == 5 : VerticalLayout {
+                        vertical-stretch: 1;
+                        spacing: 12px;
+                        Panel {
+                            VerticalLayout {
+                                padding: 22px;
+                                spacing: 10px;
+                                HorizontalLayout {
+                                    spacing: 9px;
+                                    Icon { glyph: Icons.shield; size: 20px; tint: root.trust-color; }
+                                    Text { text: root.trust-label; wrap: word-wrap; horizontal-stretch: 1; color: Theme.text; font-size: 16px; font-weight: 700; }
+                                }
+                                Text { text: root.trust-detail; color: Theme.muted; font-size: 13px; wrap: word-wrap; }
+                                if root.trust-can-grant || root.trust-can-revoke : HorizontalLayout {
+                                    spacing: 10px;
+                                    if root.trust-can-grant : ActionButton { label: "Подтвердить текущие разрешения"; primary: true; button-width: 250px; clicked => { root.grant-trust(); } }
+                                    if root.trust-can-revoke : ActionButton { label: "Отозвать доверие"; button-width: 180px; clicked => { root.revoke-trust(); } }
+                                    Rectangle { horizontal-stretch: 1; }
+                                }
+                            }
+                        }
+                        Rectangle { vertical-stretch: 1; }
                         Text {
-                            text: root.project-path;
-                            color: #8b93a7;
+                            text: "Доверие выдаётся до запуска, хранится локально и не даёт VYNX доступа к токенам или квотам провайдеров.";
+                            color: Theme.muted;
                             font-size: 11px;
                             wrap: word-wrap;
-                            overflow: elide;
                         }
                     }
-                }
 
-                Panel {
-                    background: #171c29;
-                    border-color: root.trust-color;
-                    VerticalLayout {
-                        padding: 12px;
-                        spacing: 8px;
-                        HorizontalLayout {
-                            spacing: 8px;
-                            Rectangle {
-                                width: 10px;
-                                height: 10px;
-                                y: 5px;
-                                border-radius: 5px;
-                                background: root.trust-color;
-                            }
-                            Text {
-                                text: root.trust-label;
-                                color: #e5e7eb;
-                                font-size: 13px;
-                                font-weight: 600;
-                                vertical-alignment: center;
-                                wrap: word-wrap;
-                            }
+                    // ── 6. Статистика токенов ──
+                    if root.tab == 6 : VerticalLayout {
+                        vertical-stretch: 1;
+                        spacing: 12px;
+                        Text {
+                            text: "Данные берутся только из локальной истории и только там, где CLI сообщил счётчики. Пропуски означают отсутствие данных.";
+                            color: Theme.muted;
+                            font-size: 12px;
+                            wrap: word-wrap;
                         }
-                        if root.trust-can-grant : ActionButton {
-                            label: "Подтвердить доступ";
-                            primary: true;
-                            clicked => { root.grant-trust(); }
-                        }
-                    }
-                }
-
-                HorizontalLayout {
-                    spacing: 8px;
-                    Text {
-                        text: "АГЕНТЫ";
-                        color: #8b93a7;
-                        font-size: 11px;
-                        font-weight: 600;
-                        vertical-alignment: center;
-                    }
-                    Rectangle { horizontal-stretch: 1; }
-                    ActionButton {
-                        label: "Проверить";
-                        min-width: 96px;
-                        height: 30px;
-                        clicked => { root.refresh-probes(); }
-                    }
-                }
-
-                VerticalLayout {
-                    spacing: 8px;
-                    for card[idx] in root.agents : Rectangle {
-                        border-radius: 8px;
-                        border-width: 1px;
-                        border-color: root.selected-agent == idx ? #8b5cf6 : #2b344a;
-                        background: root.selected-agent == idx ? #312659 : #171c29;
-                        min-height: 64px;
-
-                        TouchArea {
-                            clicked => { root.selected-agent = idx; }
-                        }
-
-                        VerticalLayout {
-                            padding: 10px;
-                            spacing: 4px;
-                            HorizontalLayout {
+                        Panel {
+                            VerticalLayout {
+                                padding: 14px;
                                 spacing: 8px;
-                                Text {
-                                    text: card.title;
-                                    color: #e5e7eb;
-                                    font-size: 14px;
-                                    font-weight: 600;
+                                HorizontalLayout {
+                                    spacing: 10px;
+                                    Text { text: "Агент"; width: 120px; color: Theme.muted; font-size: 12px; font-weight: 600; }
+                                    Text { text: "Запусков"; width: 90px; color: Theme.muted; font-size: 12px; font-weight: 600; }
+                                    Text { text: "Вход"; width: 110px; color: Theme.muted; font-size: 12px; font-weight: 600; }
+                                    Text { text: "Выход"; width: 110px; color: Theme.muted; font-size: 12px; font-weight: 600; }
+                                    Text { text: "Стоимость"; color: Theme.muted; font-size: 12px; font-weight: 600; }
                                 }
-                                Rectangle { horizontal-stretch: 1; }
-                                Text {
-                                    text: card.checking ? "проверка…" : card.available ? "доступен" : "нет CLI";
-                                    color: card.checking ? #22d3ee : card.available ? #34d399 : #f87171;
+                                for u in root.usage-rows : HorizontalLayout {
+                                    spacing: 10px;
+                                    Text { text: u.provider; width: 120px; color: Theme.text; font-size: 13px; }
+                                    Text { text: u.calls; width: 90px; color: Theme.text; font-size: 13px; }
+                                    Text { text: u.input; width: 110px; color: Theme.text; font-size: 13px; }
+                                    Text { text: u.output; width: 110px; color: Theme.text; font-size: 13px; }
+                                    Text { text: u.cost; color: #34d399; font-size: 13px; }
+                                }
+                                if root.usage-rows.length == 0 : Text {
+                                    text: "Пока нет данных о токенах — загрузите историю или выполните задачу.";
+                                    color: Theme.muted;
                                     font-size: 12px;
                                 }
                             }
-                            Text {
-                                text: card.detail;
-                                color: #8b93a7;
-                                font-size: 11px;
-                                wrap: word-wrap;
-                                overflow: elide;
+                        }
+                        HorizontalLayout {
+                            ActionButton { label: "Загрузить историю и счётчики"; button-width: 260px; clicked => { root.load-history(); } }
+                            Rectangle { horizontal-stretch: 1; }
+                        }
+                        Rectangle { vertical-stretch: 1; }
+                    }
+
+                    // ── 7. Проверка доступа ──
+                    if root.tab == 7 : VerticalLayout {
+                        vertical-stretch: 1;
+                        spacing: 12px;
+                        Panel {
+                            VerticalLayout {
+                                padding: 22px;
+                                spacing: 10px;
+                                Text {
+                                    text: "Проверка отправит один запрос в режиме «только чтение» и израсходует часть квоты агента.";
+                                    color: Theme.text;
+                                    font-size: 13px;
+                                    wrap: word-wrap;
+                                }
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    for agent[idx] in root.agents : ActionButton {
+                                        label: agent.title;
+                                        primary: root.selected-agent == idx;
+                                        button-width: 130px;
+                                        enabled: !root.busy;
+                                        clicked => { root.select-agent(idx); }
+                                    }
+                                    Rectangle { horizontal-stretch: 1; }
+                                }
+                                HorizontalLayout {
+                                    ActionButton {
+                                        label: "Проверить доступ выбранного агента";
+                                        primary: true;
+                                        button-width: 300px;
+                                        enabled: !root.busy && root.agents[root.selected-agent].available;
+                                        clicked => { root.run-access-check(); }
+                                    }
+                                    Rectangle { horizontal-stretch: 1; }
+                                }
+                            }
+                        }
+                        Panel {
+                            vertical-stretch: 1;
+                            VerticalLayout {
+                                padding: 14px;
+                                ScrollView {
+                                    VerticalLayout {
+                                        Text { text: root.access-result == "" ? "Результат проверки появится здесь." : root.access-result; color: Theme.text; font-size: 13px; wrap: word-wrap; }
+                                    }
+                                }
                             }
                         }
                     }
-                }
 
-                Rectangle { vertical-stretch: 1; }
-
-                Text {
-                    text: "Вкладки «Команда», «История», «Настройки» и статистика появятся на шаге 3.";
-                    color: #8b93a7;
-                    font-size: 11px;
-                    wrap: word-wrap;
+                    // ── 8. Смена проекта ──
+                    if root.tab == 8 : VerticalLayout {
+                        vertical-stretch: 1;
+                        spacing: 12px;
+                        Panel {
+                            VerticalLayout {
+                                padding: 22px;
+                                spacing: 10px;
+                                Text { text: "Текущий проект"; color: Theme.muted; font-size: 11px; font-weight: 600; }
+                                Text { text: root.project-path; color: Theme.text; font-size: 14px; wrap: word-wrap; }
+                                Text { text: "Новый каталог проекта"; color: Theme.muted; font-size: 11px; font-weight: 600; }
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    Field { horizontal-stretch: 1; text <=> root.project-input; placeholder: "C:\\путь\\к\\проекту"; }
+                                    ActionButton {
+                                        label: "Переключить";
+                                        primary: true;
+                                        button-width: 140px;
+                                        enabled: !root.busy && root.project-input != "";
+                                        clicked => { root.switch-project(); }
+                                    }
+                                }
+                                Text {
+                                    text: "Смена проекта доступна только в простое запусков и не выдаёт доверие автоматически.";
+                                    color: Theme.muted;
+                                    font-size: 11px;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+                        Rectangle { vertical-stretch: 1; }
+                    }
                 }
             }
-        }
-
-        Rectangle {
-            width: 1px;
-            background: #2b344a;
-        }
-
-        // Основная рабочая область.
-        VerticalLayout {
-            padding: 22px;
-            spacing: 14px;
-
-            HorizontalLayout {
-                spacing: 12px;
+            if root.show-details : Rectangle { width: 1px; background: Theme.line; }
+            if root.show-details : VerticalLayout {
+                width: clamp(root.view-width * 0.305, 315px, 510px);
+                HorizontalLayout {
+                    height: 40px; padding-top: 6px; padding-left: 8px; padding-right: 8px;
+                    TabButton { glyph: Icons.layers; label: "Этапы команды"; active: true; clicked => { root.select-tab(1); } }
+                    Rectangle { horizontal-stretch: 1; }
+                    Tool { glyph: Icons.sliders; hint: "Модели и роли"; clicked => { root.select-tab(3); } }
+                }
+                Divider {}
                 VerticalLayout {
-                    spacing: 2px;
-                    Text {
-                        text: "Чат с агентом";
-                        color: #e5e7eb;
-                        font-size: 22px;
-                        font-weight: 700;
+                    height: clamp(root.view-height * 0.43, 304px, 446px);
+                    padding: 14px;
+                    spacing: 10px;
+                    HorizontalLayout {
+                        height: 24px; spacing: 8px;
+                        Note { text: root.parallel ? "Параллельно" : "Цепочка ролей"; font-weight: 600; horizontal-stretch: 1; }
+                        Note { text: "Шагов: " + root.team-steps.length; }
                     }
-                    Text {
-                        text: root.active-run-label;
-                        color: #22d3ee;
-                        font-size: 12px;
+                    ScrollView {
+                        viewport-width: self.visible-width;
+                        vertical-stretch: 1;
+                        VerticalLayout {
+                            alignment: start;
+                            spacing: 5px;
+                            for step[i] in root.team-steps : Rectangle {
+                                height: 60px; border-radius: 9px;
+                                background: step-area.has-hover ? #292929 : root.tab == 1 && root.selected-step == i ? #242424 : #1d1d1d;
+                                HorizontalLayout {
+                                    spacing: 10px; padding-left: 10px; padding-right: 10px; padding-top: 14px; padding-bottom: 14px;
+                                    Rectangle {
+                                        width: 32px; height: 32px; background: #303030; border-radius: 8px;
+                                        AgentIcon { agent: step.agent; size: 19px; }
+                                    }
+                                    VerticalLayout {
+                                        alignment: center; spacing: 3px;
+                                        horizontal-stretch: 1;
+                                        HorizontalLayout {
+                                            spacing: 6px;
+                                            Label { text: step.name; font-weight: 600; horizontal-stretch: 1; }
+                                            Note { text: step.status; color: step.status-color; font-size: 11px; }
+                                        }
+                                        Note { text: step.agent + "  ·  " + step.access; }
+                                    }
+                                }
+                                step-area := Hit {
+                                    hint: "Шаг " + step.index + " · " + step.name;
+                                    clicked => { root.select-step(i); root.select-tab(1); root.step-detail = true; }
+                                }
+                            }
+                        }
+                    }
+                    if root.team-running : ActionButton {
+                        label: "Остановить шаг " + (root.selected-step + 1); button-width: 176px; button-height: 30px;
+                        clicked => { root.cancel-step(root.selected-step + 1); }
+                    }
+                    if root.tab == 0 : Rectangle {
+                        height: 31px; border-radius: 7px;
+                        background: team-hit.has-hover ? #343434 : #242424;
+                        HorizontalLayout {
+                            alignment: center; spacing: 7px;
+                            Text { text: "Открыть команду"; font-size: 12px; font-weight: 600; color: Theme.text; vertical-alignment: center; }
+                            Icon { glyph: Icons.arrow; size: 14px; }
+                        }
+                        team-hit := Hit { hint: "Открыть команду"; clicked => { root.select-tab(1); } }
                     }
                 }
-                Rectangle { horizontal-stretch: 1; }
-                ActionButton {
-                    label: "Остановить (Esc)";
-                    enabled: root.busy;
-                    clicked => { root.cancel-run(); }
+                Divider {}
+                HorizontalLayout {
+                    height: 40px; padding-top: 6px; padding-left: 8px; padding-right: 8px;
+                    TabButton { glyph: Icons.pulse; label: "Активность"; active: !root.show-step; clicked => { root.step-detail = false; } }
+                    if root.tab == 1 : TabButton {
+                        glyph: Icons.file; label: "Шаг " + (root.selected-step + 1); active: root.show-step;
+                        clicked => { root.step-detail = true; }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    Tool { glyph: Icons.history; hint: "История задач"; clicked => { root.select-tab(4); } }
                 }
-            }
-
-            Panel {
-                vertical-stretch: 1;
-                ScrollView {
+                Divider {}
+                if root.show-step : ScrollView {
+                    vertical-stretch: 1;
+                    viewport-width: self.visible-width;
                     VerticalLayout {
-                        padding: 18px;
-                        Text {
-                            text: root.answer-text;
-                            color: #e5e7eb;
-                            font-size: 14px;
-                            wrap: word-wrap;
+                        alignment: start; padding: 18px; spacing: 12px;
+                        HorizontalLayout {
+                            spacing: 8px;
+                            AgentIcon { agent: root.team-steps[root.selected-step].agent; }
+                            Label { text: root.team-steps[root.selected-step].name; font-weight: 600; horizontal-stretch: 1; }
+                            Note { text: root.team-steps[root.selected-step].status; color: root.team-steps[root.selected-step].status-color; }
+                        }
+                        Note { text: root.team-steps[root.selected-step].agent + "  ·  " + root.team-steps[root.selected-step].access; }
+                        TextInput {
+                            read-only: true; single-line: false; min-width: 0px;
+                            color: Theme.text; wrap: word-wrap; font-size: 13px;
+                            text: root.team-steps[root.selected-step].answer == "" ? "Здесь появится результат шага." : root.team-steps[root.selected-step].answer;
+                        }
+                    }
+                }
+                if !root.show-step : ScrollView {
+                    vertical-stretch: 1;
+                    viewport-width: self.visible-width;
+                    VerticalLayout {
+                        alignment: start; padding: 18px; spacing: 17px;
+                        HorizontalLayout {
+                            spacing: 9px;
+                            Icon { glyph: Icons.terminal; size: 16px; tint: Theme.accent; }
+                            Label { text: root.busy ? root.active-run-label : "VYNX Studio"; font-weight: 600; horizontal-stretch: 1; }
+                        }
+                        for entry in root.activity : HorizontalLayout {
+                            spacing: 10px;
+                            Icon { glyph: Icons.list; size: 15px; }
+                            Text { text: entry; font-size: 13px; color: #bfbfbf; wrap: word-wrap; min-width: 0px; horizontal-stretch: 1; }
+                        }
+                        HorizontalLayout {
+                            spacing: 9px;
+                            Icon { glyph: Icons.folder; size: 16px; }
+                            Note { text: "Проект открыт  ·  " + root.project-name; horizontal-stretch: 1; }
                         }
                     }
                 }
             }
-
-            Panel {
-                background: #171c29;
-                border-color: root.busy ? #2b344a : #8b5cf6;
-                HorizontalLayout {
-                    padding: 10px;
-                    spacing: 10px;
-                    input := LineEdit {
-                        horizontal-stretch: 1;
-                        placeholder-text: "Опишите задачу для выбранного агента…";
-                        text <=> root.prompt-text;
-                        enabled: !root.busy;
-                        accepted => { root.send-prompt(); }
-                    }
-                    ActionButton {
-                        label: root.busy ? "Выполняется…" : "Отправить";
-                        primary: true;
-                        enabled: !root.busy && root.prompt-text != "";
-                        clicked => { root.send-prompt(); }
-                    }
+        }
+        Divider { background: #363636; }
+        Rectangle {
+            background: Theme.sidebar; height: 28px;
+            HorizontalLayout {
+                padding-left: 16px; padding-right: 14px; spacing: 9px;
+                Icon { glyph: Icons.terminal; size: 15px; }
+                Note {
+                    text: Theme.hint == "" ? root.status-text : Theme.hint;
+                    color: Theme.hint == "" ? #bfbfbf : Theme.text;
+                    horizontal-stretch: 1;
                 }
+                Icon { glyph: Icons.shield; size: 14px; tint: root.trust-color; }
+                Note { text: root.trust-can-grant ? "Нужно подтверждение" : root.trust-can-revoke ? "Проект подтверждён" : "Безопасные права"; }
+                Rectangle { width: 1px; Rectangle { height: 14px; background: #454545; } }
+                Note { text: "VYNX  0.4.0"; }
             }
-
-            Text {
-                text: root.status-text;
-                color: #8b93a7;
-                font-size: 12px;
-                wrap: word-wrap;
-            }
+        }
+    }
+    if Theme.rail-hint-y > 0px && Theme.hint != "" : Rectangle {
+        x: 51px;
+        y: Theme.rail-hint-y + 3px;
+        height: 28px;
+        width: caption.preferred-width + 20px;
+        border-width: 1px; border-color: #505050;
+        background: #343434; border-radius: 6px;
+        caption := Text {
+            text: Theme.hint; color: Theme.text; font-size: 12px;
+            horizontal-alignment: center; vertical-alignment: center;
         }
     }
 }

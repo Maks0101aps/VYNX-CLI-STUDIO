@@ -1,0 +1,232 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme, Label, Note, Hit, Tool, Panel, TabButton } from "theme.slint";
+import { Icon, Icons, Mark, AgentIcon } from "icons.slint";
+
+export struct Message {
+    title: string,
+    body: string,
+    meta: string,
+    from-user: bool,
+}
+
+export component Conversation inherits Rectangle {
+    in property <[Message]> messages;
+    in property <bool> team;
+    in property <bool> busy;
+    callback suggest(string);
+    clip: true;
+    if root.messages.length == 0 : VerticalLayout {
+        alignment: center;
+        padding-left: max(18px, (root.width - 354px) / 2);
+        padding-right: max(18px, (root.width - 354px) / 2);
+        spacing: 4px;
+        HorizontalLayout {
+            alignment: center;
+            Mark { size: 46px; }
+        }
+        Label {
+            height: 48px;
+            text: root.team ? "Задача для команды" : "С чего начнём?";
+            font-size: 24px;
+            font-weight: 600;
+            horizontal-alignment: center;
+        }
+        Rectangle { height: 12px; }
+        for item in [
+            { glyph: Icons.layers, title: "Разобрать структуру проекта", prompt: "Изучи структуру проекта и объясни, как связаны его основные части." },
+            { glyph: Icons.code, title: "Проверить изменения в коде", prompt: "Проверь текущий git diff. Найди возможные ошибки и предложи исправления." },
+            { glyph: Icons.list, title: "Составить план реализации", prompt: "Составь пошаговый план реализации следующей задачи: " }
+        ] : Rectangle {
+            height: 42px; border-radius: 9px;
+            background: over.has-hover ? #2a2a2a : #1e1e1e;
+            animate background { duration: 100ms; }
+            HorizontalLayout {
+                padding-left: 14px; padding-right: 14px; spacing: 12px;
+                Icon { glyph: item.glyph; tint: #bcbcbc; }
+                Label { text: item.title; horizontal-stretch: 1; color: over.has-hover ? #fff : #d3d3d3; }
+                Icon { glyph: Icons.arrow; size: 15px; tint: over.has-hover ? Theme.accent : #888; }
+            }
+            over := Hit { hint: "Вставить в поле ввода"; enabled: !root.busy; clicked => { root.suggest(item.prompt); } }
+        }
+    }
+    if root.messages.length > 0 : ScrollView {
+        viewport-width: self.visible-width;
+        viewport-y: min(0px, self.visible-height - self.viewport-height);
+        VerticalLayout {
+            padding: 20px;
+            spacing: 22px;
+            alignment: start;
+            for msg in root.messages : VerticalLayout {
+                spacing: 6px;
+                HorizontalLayout {
+                    spacing: 6px;
+                    if msg.from-user : Rectangle { horizontal-stretch: 1; }
+                    if !msg.from-user && !root.team : AgentIcon { agent: msg.title; size: 16px; }
+                    Label { text: msg.title; font-weight: 600; }
+                    Note { text: msg.meta; font-size: 11px; }
+                    if !msg.from-user : Rectangle { horizontal-stretch: 1; }
+                }
+                HorizontalLayout {
+                    if msg.from-user : Rectangle { width: root.width * 0.15; }
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        background: msg.from-user ? #252525 : transparent;
+                        border-width: msg.from-user ? 1px : 0px;
+                        border-color: #333;
+                        border-radius: 13px;
+                        VerticalLayout {
+                            padding: msg.from-user ? 13px : 0px;
+                            TextInput {
+                                read-only: true; single-line: false;
+                                text: msg.body; color: #dfdfdf;
+                                font-size: 14px; wrap: word-wrap;
+                                min-width: 0px;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component Composer inherits Panel {
+    in-out property <string> text;
+    in property <bool> team;
+    in property <bool> busy;
+    in property <bool> isolated;
+    in property <bool> parallel;
+    in property <string> agent;
+    in property <[string]> names;
+    callback select(int);
+    callback toggle();
+    callback submit();
+    callback stop();
+    forward-focus: input;
+    height: 110px;
+    bg: #1f1f1f;
+    border: input.has-focus ? #656565 : #383838;
+    border-radius: 15px;
+    animate border-color { duration: 100ms; }
+    VerticalLayout {
+        padding: 10px;
+        padding-top: 12px;
+        spacing: 6px;
+        Rectangle {
+            vertical-stretch: 1;
+            if root.text == "" : Label {
+                x: 5px; y: 0px; width: parent.width - 10px;
+                vertical-alignment: top;
+                color: #979797; font-size: 14px;
+                text: root.team ? "Опишите задачу для команды…" : "Спросите о проекте или опишите задачу…";
+            }
+            scroll := ScrollView {
+                x: 5px; width: parent.width - 5px;
+                viewport-width: self.visible-width;
+                viewport-height: max(self.visible-height, input.preferred-height);
+                input := TextInput {
+                    text <=> root.text;
+                    accessible-label: "Задача";
+                    color: Theme.text; font-size: 14px;
+                    single-line: false; wrap: word-wrap;
+                    vertical-alignment: top;
+                    page-height: scroll.visible-height;
+                    cursor-position-changed(pos) => {
+                        if (pos.y + scroll.viewport-y < 0px) { scroll.viewport-y = -pos.y; }
+                        if (pos.y + scroll.viewport-y + 20px > scroll.visible-height) {
+                            scroll.viewport-y = min(0px, max(scroll.visible-height - self.height, scroll.visible-height - pos.y - 20px));
+                        }
+                    }
+                    key-pressed(e) => {
+                        if (e.text == Key.Return && !e.modifiers.shift && !root.busy) {
+                            if (root.text != "") { root.submit(); }
+                            return accept;
+                        }
+                        return reject;
+                    }
+                }
+            }
+        }
+        HorizontalLayout {
+            height: 34px;
+            spacing: 6px;
+            Rectangle {
+                width: root.team ? 148px : 108px;
+                border-radius: 7px;
+                background: mode.has-hover ? #303030 : transparent;
+                HorizontalLayout {
+                    padding-left: 6px; spacing: 7px;
+                    Icon { glyph: Icons.branch; size: 16px; tint: (root.team ? root.parallel : root.isolated) ? Theme.accent : Theme.muted; }
+                    Note {
+                        horizontal-stretch: 1;
+                        text: root.team ? (root.parallel ? "Параллельно" : "Цепочка ролей") : "Worktree";
+                        color: (root.team ? root.parallel : root.isolated) ? Theme.accent : Theme.muted;
+                    }
+                    if !root.team : Rectangle {
+                        width: 22px;
+                        Rectangle {
+                            width: 22px; height: 13px; border-radius: 7px;
+                            background: root.isolated ? Theme.accent : #484848;
+                            Rectangle {
+                                width: 9px; height: 9px; x: root.isolated ? 11px : 2px;
+                                border-radius: 5px; background: root.isolated ? #171717 : #cecece;
+                                animate x { duration: 100ms; }
+                            }
+                        }
+                    }
+                    if root.team : Icon { glyph: Icons.refresh; size: 14px; }
+                }
+                mode := Hit {
+                    enabled: !root.busy;
+                    hint: root.team ? "Сменить режим команды" : "Изолированная рабочая копия Git";
+                    clicked => { root.toggle(); }
+                }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            if !root.team : Rectangle {
+                width: 123px; border-radius: 7px;
+                background: provider.has-hover ? #323232 : transparent;
+                HorizontalLayout {
+                    alignment: center; spacing: 7px;
+                    AgentIcon { agent: root.agent; size: 16px; }
+                    Text { text: root.agent; font-size: 13px; font-weight: 600; color: Theme.text; vertical-alignment: center; }
+                    Icon { glyph: Icons.down; size: 12px; }
+                }
+                provider := Hit { hint: "Выбрать агента"; enabled: !root.busy; clicked => { menu.show(); } }
+                menu := PopupWindow {
+                    x: 0px; y: -122px;
+                    width: 154px; height: 118px;
+                    Panel {
+                        bg: #292929; border: #444;
+                        VerticalLayout {
+                            padding: 5px;
+                            for name[i] in root.names : Rectangle {
+                                border-radius: 6px;
+                                background: pick.has-hover ? #434343 : transparent;
+                                HorizontalLayout {
+                                    padding-left: 9px; padding-right: 9px; spacing: 7px;
+                                    AgentIcon { agent: name; size: 16px; }
+                                    Label { text: name; horizontal-stretch: 1; }
+                                    if name == root.agent : Icon { glyph: Icons.check; size: 14px; }
+                                }
+                                pick := Hit { hint: name; clicked => { menu.close(); root.select(i); } }
+                            }
+                        }
+                    }
+                }
+            }
+            if root.team : Note { text: "Команда"; font-weight: 600; }
+            Rectangle {
+                width: 34px; height: 34px; border-radius: 17px;
+                background: !send.enabled ? #3b3b3b : send.has-hover ? #fff : #e7e7e7;
+                if !root.busy : Icon { glyph: Icons.send; size: 19px; tint: send.enabled ? #171717 : #acacac; }
+                if root.busy : Rectangle { width: 11px; height: 11px; border-radius: 2px; background: #171717; }
+                send := Hit {
+                    hint: root.busy ? "Остановить запуск" : "Enter — отправить, Shift+Enter — новая строка";
+                    enabled: root.busy || root.text != "";
+                    clicked => { if (root.busy) { root.stop(); } else { root.submit(); } }
+                }
+            }
+        }
+    }
+}

@@ -8,12 +8,12 @@ use std::time::Duration;
 use vynx_app::{AppEvent, ControllerContext};
 use vynx_core::config::ProviderConfig;
 use vynx_core::trust::TrustState;
-use vynx_core::{ProviderId, RunStatus, RunStore};
+use vynx_core::{AccessMode, ProviderId, RunStatus, RunStore};
 use vynx_studio::bridge::StudioBridge;
 use vynx_studio::state::StudioViewState;
 
-fn fake_agent_bin() -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("vynx-studio-fake-{}", std::process::id()));
+fn fake_agent_bin(tag: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("vynx-studio-fake-{}-{tag}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let exe = dir.join(if cfg!(windows) {
         "fake_agent.exe"
@@ -55,7 +55,7 @@ fn studio_bridge_runs_prompt_and_updates_view_state() {
     configs.insert(
         ProviderId::Codex,
         ProviderConfig {
-            binary: Some(fake_agent_bin().to_string_lossy().into_owned()),
+            binary: Some(fake_agent_bin("prompt").to_string_lossy().into_owned()),
             ..Default::default()
         },
     );
@@ -89,12 +89,12 @@ fn studio_bridge_runs_prompt_and_updates_view_state() {
     )
     .expect("запуск StudioBridge");
 
-    let spec = shared
+    let command = shared
         .lock()
         .unwrap()
         .begin_prompt("Сквозная проверка Studio")
         .expect("подготовка запуска");
-    assert!(bridge.send(vynx_app::Command::StartRun(spec)));
+    assert!(bridge.send(command));
 
     done_rx
         .recv_timeout(Duration::from_secs(30))
@@ -126,6 +126,137 @@ fn studio_bridge_runs_prompt_and_updates_view_state() {
     .expect("чтение истории");
     assert_eq!(history.len(), 1);
     assert_eq!(history[0].status, RunStatus::Succeeded);
+
+    bridge.stop();
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn studio_bridge_runs_team_and_domain_ops() {
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let root = std::env::temp_dir().join(format!("vynx-studio-ops-{}-{stamp}", std::process::id()));
+    let project = root.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+
+    let fake = fake_agent_bin("ops").to_string_lossy().into_owned();
+    let mut configs = BTreeMap::new();
+    for provider in [ProviderId::Codex, ProviderId::Gemini, ProviderId::Opencode] {
+        configs.insert(
+            provider,
+            ProviderConfig {
+                binary: Some(fake.clone()),
+                ..Default::default()
+            },
+        );
+    }
+
+    let state = StudioViewState::from_bundle(
+        project.clone(),
+        root.join("trust.json"),
+        None,
+        (
+            vynx_core::config::ProjectConfig::default(),
+            configs.clone(),
+            None,
+            TrustState::NotRequired,
+        ),
+    );
+    let shared = Arc::new(Mutex::new(state));
+
+    let (done_tx, done_rx) = mpsc::channel();
+    let for_cb = Arc::clone(&shared);
+    let mut bridge = StudioBridge::spawn(
+        ControllerContext::new(RunStore::new(root.join("history")), root.join("trust.json")),
+        move |event: AppEvent| {
+            let kind = match &event {
+                AppEvent::RunCompleted { .. } => "run_completed",
+                AppEvent::HistoryLoaded { .. } => "history",
+                AppEvent::ConfigSaved { .. } => "config",
+                AppEvent::TrustUpdated { .. } => "trust",
+                _ => "other",
+            };
+            if let Ok(mut st) = for_cb.lock() {
+                st.apply_event(&event);
+            }
+            let _ = done_tx.send(kind.to_string());
+        },
+    )
+    .expect("запуск StudioBridge");
+
+    // Последовательная цепочка из трёх ролей с тремя разными провайдерами.
+    let cmd = shared
+        .lock()
+        .unwrap()
+        .begin_team("Цепочка для Studio")
+        .expect("подготовка команды");
+    assert!(bridge.send(cmd));
+    let wait_for = |want: &str, timeout: Duration| {
+        let deadline = std::time::Instant::now() + timeout;
+        loop {
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            if left.is_zero() {
+                panic!("не дождались события {want}");
+            }
+            match done_rx.recv_timeout(left) {
+                Ok(kind) if kind == want => break,
+                Ok(_) => continue,
+                Err(_) => panic!("не дождались события {want}"),
+            }
+        }
+    };
+    wait_for("run_completed", Duration::from_secs(40));
+
+    {
+        let st = shared.lock().unwrap();
+        assert!(!st.busy);
+        assert!(st.active_run_id.is_none());
+        assert_eq!(st.team_steps.len(), 3);
+        assert!(
+            st.team_steps.iter().all(|s| s.status == "успешно"),
+            "{:?}",
+            st.team_steps
+        );
+        assert!(st.team_log_text().contains("FAKE codex ответ"));
+        assert!(st.team_log_text().contains("FAKE gemini ответ"));
+        assert!(st.team_log_text().contains("FAKE opencode ответ"));
+    }
+
+    // История и статистика токенов наполняются из реальных RunRecord.
+    let cmd = shared.lock().unwrap().load_history();
+    assert!(bridge.send(cmd));
+    wait_for("history", Duration::from_secs(10));
+    {
+        let st = shared.lock().unwrap();
+        assert_eq!(st.history.len(), 1);
+        assert_eq!(st.history[0].status, RunStatus::Succeeded);
+        assert_eq!(st.history[0].steps.len(), 3);
+        assert_eq!(st.usage_rows.len(), 3);
+    }
+
+    // Сохранение настроек, доверие и отзыв проходят через тот же мост.
+    let cmd = shared.lock().unwrap().save_settings(
+        ["codex-mini".to_string(), String::new(), String::new()],
+        AccessMode::WorkspaceWrite,
+    );
+    assert!(bridge.send(cmd));
+    wait_for("config", Duration::from_secs(10));
+    assert!(!shared.lock().unwrap().dirty_config);
+    // Повышение доступа до workspace-write требует подтверждения доверия до запуска.
+    assert!(shared.lock().unwrap().trust_badge().can_grant);
+
+    let cmd = shared.lock().unwrap().grant_trust();
+    assert!(bridge.send(cmd));
+    wait_for("trust", Duration::from_secs(10));
+    assert!(shared.lock().unwrap().trust_badge().can_revoke);
+    assert!(!shared.lock().unwrap().trust_badge().can_grant);
+
+    let cmd = shared.lock().unwrap().revoke_trust();
+    assert!(bridge.send(cmd));
+    wait_for("trust", Duration::from_secs(10));
+    assert!(shared.lock().unwrap().trust_badge().can_grant);
 
     bridge.stop();
     let _ = std::fs::remove_dir_all(&root);

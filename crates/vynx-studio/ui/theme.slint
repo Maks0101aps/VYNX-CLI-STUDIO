@@ -1,0 +1,181 @@
+import { Icon, Icons } from "icons.slint";
+
+export global Theme {
+    out property <color> canvas: #161616;
+    out property <color> sidebar: #282828;
+    out property <color> line: #303030;
+    out property <color> muted: #a4a4a4;
+    out property <color> text: #e8e8e8;
+    out property <color> accent: #efb652;
+    in-out property <string> hint;
+    in-out property <length> rail-hint-y;
+}
+
+export component Label inherits Text {
+    color: Theme.text;
+    font-size: 13px;
+    vertical-alignment: center;
+    overflow: elide;
+    min-width: 0px;
+}
+
+export component Note inherits Label {
+    color: Theme.muted;
+    font-size: 12px;
+}
+
+export component Divider inherits Rectangle {
+    height: 1px;
+    background: Theme.line;
+}
+
+export component Hit inherits TouchArea {
+    in property <string> hint;
+    accessible-role: button;
+    accessible-label: hint;
+    accessible-enabled: self.enabled;
+    accessible-action-default => { if (self.enabled) { self.clicked(); } }
+    mouse-cursor: pointer;
+    changed has-hover => {
+        if (self.has-hover) {
+            Theme.hint = self.hint;
+            Theme.rail-hint-y = self.absolute-position.x < 48px ? self.absolute-position.y : 0px;
+        }
+        else if (Theme.hint == self.hint) { Theme.hint = ""; }
+    }
+}
+
+export component Tool inherits Rectangle {
+    in property <string> glyph;
+    in property <string> hint;
+    in property <bool> active;
+    in property <bool> enabled: true;
+    in property <color> tint: Theme.muted;
+    in property <length> size: 30px;
+    in property <length> icon-size: 16px;
+    callback clicked();
+    width: size;
+    height: size;
+    border-radius: 7px;
+    background: area.pressed ? #505050 : active ? #414141 : area.has-hover ? #373737 : transparent;
+    animate background { duration: 90ms; }
+    Icon {
+        glyph: root.glyph;
+        size: root.icon-size;
+        tint: !root.enabled ? #626262 : root.active || area.has-hover ? #fff : root.tint;
+    }
+    area := Hit { hint: root.hint; enabled: root.enabled; clicked => { root.clicked(); } }
+}
+
+export component TabButton inherits Rectangle {
+    in property <string> glyph;
+    in property <string> label;
+    in property <bool> active;
+    callback clicked();
+    height: 28px;
+    horizontal-stretch: 0;
+    border-radius: 7px;
+    background: active ? #3b3b3b : area.has-hover ? #292929 : transparent;
+    HorizontalLayout {
+        padding-left: 10px; padding-right: 10px;
+        spacing: 7px;
+        alignment: center;
+        Icon { glyph: root.glyph; size: 15px; tint: root.active ? Theme.text : Theme.muted; }
+        Text {
+            text: root.label;
+            font-size: 12px;
+            font-weight: 600;
+            color: root.active ? Theme.text : Theme.muted;
+            vertical-alignment: center;
+        }
+    }
+    area := Hit { hint: root.label; clicked => { root.clicked(); } }
+}
+
+export component Panel inherits Rectangle {
+    in property <color> bg: #1e1e1e;
+    in property <color> border: #333333;
+    background: root.bg;
+    border-width: 1px;
+    border-color: root.border;
+    border-radius: 10px;
+}
+
+export component ActionButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> primary: false;
+    in property <bool> enabled: true;
+    in property <length> button-width: 112px;
+    in property <length> button-height: 34px;
+    callback clicked();
+    width: button-width;
+    height: button-height;
+    border-radius: 7px;
+    border-width: 1px;
+    border-color: !enabled ? #303030 : primary ? #505050 : touch.has-hover ? #555 : #404040;
+    background: !enabled ? #222 : primary ? (touch.pressed ? #bbb : touch.has-hover ? #fff : #e5e5e5)
+        : (touch.pressed ? #222 : touch.has-hover ? #393939 : #2b2b2b);
+    animate background, border-color { duration: 120ms; }
+    Label {
+        text: root.label;
+        color: !root.enabled ? #858585 : root.primary ? #171717 : Theme.text;
+        font-weight: root.primary ? 600 : 400;
+        horizontal-alignment: center;
+    }
+    touch := Hit { hint: root.label; enabled: root.enabled; clicked => { root.clicked(); } }
+}
+
+export component Field inherits Rectangle {
+    in-out property <string> text;
+    in property <string> placeholder;
+    in property <bool> search;
+    in property <bool> enabled: true;
+    callback edited();
+    height: search ? 33px : 36px;
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: input.has-focus ? #696969 : search ? transparent : #3c3c3c;
+    background: search ? #343434 : #171717;
+    forward-focus: input;
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 8px;
+        spacing: 7px;
+        if root.search : Icon { glyph: Icons.search; size: 16px; }
+        Rectangle {
+            horizontal-stretch: 1;
+            clip: true;
+            if root.text == "" : Label { width: 100%; text: root.placeholder; color: Theme.muted; }
+            input := TextInput {
+                text <=> root.text;
+                enabled: root.enabled;
+                single-line: true;
+                vertical-alignment: center;
+                color: Theme.text;
+                font-size: 13px;
+                accessible-placeholder-text: root.placeholder;
+                edited => { root.edited(); }
+                key-pressed(e) => {
+                    if (root.search && e.text == Key.Escape) { root.text = ""; root.edited(); return accept; }
+                    return reject;
+                }
+            }
+        }
+        if root.search && root.text != "" : Tool {
+            size: 22px; icon-size: 13px; glyph: Icons.close; hint: "Очистить поиск";
+            clicked => { root.text = ""; root.edited(); }
+        }
+    }
+}
+
+export component Tag inherits Rectangle {
+    in property <string> text;
+    in property <color> tint: Theme.muted;
+    height: 24px;
+    border-radius: 6px;
+    background: #303030;
+    HorizontalLayout {
+        padding-left: 9px; padding-right: 9px;
+        Text { text: root.text; color: root.tint; font-size: 12px; font-weight: 600; vertical-alignment: center; }
+    }
+}
