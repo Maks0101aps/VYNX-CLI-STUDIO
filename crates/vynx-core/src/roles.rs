@@ -134,6 +134,39 @@ pub fn truncate_for_context(text: &str, limit: usize) -> String {
     format!("{head}\n…[truncated: showing {limit} of {total} chars]{tail}")
 }
 
+/// A previous conversation turn passed into a follow-up prompt.
+#[derive(Debug, Clone, Copy)]
+pub struct ChatTurn<'a> {
+    pub role: &'a str,
+    pub content: &'a str,
+}
+
+/// Build a follow-up prompt that includes previous conversation turns within
+/// the shared context budget. When `turns` is empty, returns `task.trim()` as-is.
+pub fn build_followup_prompt(turns: &[ChatTurn<'_>], task: &str) -> String {
+    let trimmed = task.trim();
+    if turns.is_empty() {
+        return trimmed.to_string();
+    }
+    let recent = &turns[turns.len().saturating_sub(12)..];
+    let limit = (CONTEXT_LIMIT_CHARS / recent.len()).max(256);
+    let mut prompt = String::from("## Conversation History\n");
+    for turn in recent {
+        let body = turn.content.trim();
+        if body.is_empty() {
+            continue;
+        }
+        prompt.push_str(&format!(
+            "\n### {}\n\n{}\n",
+            turn.role,
+            truncate_for_context(body, limit)
+        ));
+    }
+    prompt.push_str("\n## Current Task\n\n");
+    prompt.push_str(trimmed);
+    prompt
+}
+
 /// Build the prompt for a team step: role instructions, user task, and
 /// previous step outputs (within the context budget).
 pub fn build_step_prompt(
@@ -284,5 +317,27 @@ mod tests {
         assert!(
             build_step_prompt(&step, "Task", &[]).starts_with("Custom instruction\n\n## User Task")
         );
+    }
+
+    #[test]
+    fn followup_prompt_includes_prior_turns_and_truncates() {
+        assert_eq!(build_followup_prompt(&[], "  hello  "), "hello");
+
+        let long_reply = "x".repeat(12_000);
+        let turns = [
+            ChatTurn {
+                role: "User",
+                content: "First question",
+            },
+            ChatTurn {
+                role: "Assistant",
+                content: &long_reply,
+            },
+        ];
+        let prompt = build_followup_prompt(&turns, "Follow-up question");
+        assert!(prompt.contains("## Conversation History"), "{prompt}");
+        assert!(prompt.contains("### User\n\nFirst question"), "{prompt}");
+        assert!(prompt.contains("truncated:"), "{prompt}");
+        assert!(prompt.ends_with("## Current Task\n\nFollow-up question"));
     }
 }

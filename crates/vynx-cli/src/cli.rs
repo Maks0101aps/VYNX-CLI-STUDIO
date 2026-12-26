@@ -266,6 +266,9 @@ pub struct RunArgs {
     /// Run the agent in an isolated git worktree (requires a clean repository)
     #[arg(long)]
     pub isolated: bool,
+    /// Continue from a previous saved run by including its task and response as context
+    #[arg(long = "continue", value_name = "RUN_ID")]
+    pub continue_run: Option<String>,
     /// How to handle worktree changes: auto, manual, or none (requires --isolated)
     #[arg(long, value_enum, requires = "isolated")]
     pub merge: Option<MergeArg>,

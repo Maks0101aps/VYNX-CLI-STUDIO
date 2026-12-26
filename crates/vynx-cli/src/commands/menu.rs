@@ -137,6 +137,7 @@ async fn action(key: &str, project: PathBuf) -> Result<i32, VynxError> {
                 json: false,
                 quiet: false,
                 isolated: false,
+                continue_run: None,
                 merge: None,
             })
             .await

@@ -519,11 +519,20 @@ impl StudioViewState {
         }
         let provider = self.selected_provider();
         let access = self.selected_default_access();
+        let prior_turns: Vec<vynx_core::roles::ChatTurn<'_>> = self
+            .chat_lines
+            .iter()
+            .map(|line| vynx_core::roles::ChatTurn {
+                role: if line.from_user { "User" } else { "Assistant" },
+                content: &line.body,
+            })
+            .collect();
+        let prompt_with_context = vynx_core::roles::build_followup_prompt(&prior_turns, task);
         let mut spec = RunSpec::single(
             self.project.clone(),
             self.configs.clone(),
             provider,
-            task.to_string(),
+            prompt_with_context,
             access,
         );
         spec.purpose = RunPurpose::Chat;
@@ -1896,5 +1905,34 @@ mod tests {
         assert_eq!(state.history[0].id, "run-a");
         assert_eq!(state.history_selected, 0);
         assert!(state.status_text.contains("Deleted run"));
+    }
+
+    #[test]
+    fn chat_sends_prior_turns_as_context() {
+        let mut state = empty_state();
+        state.chat_lines.push(ChatLine {
+            from_user: true,
+            title: "You → Codex".into(),
+            body: "What is in src/?".into(),
+            meta: String::new(),
+        });
+        state.chat_lines.push(ChatLine {
+            from_user: false,
+            title: "Codex".into(),
+            body: "There is main.rs.".into(),
+            meta: "0.2s".into(),
+        });
+        let cmd = state.begin_prompt("Now add tests").unwrap();
+        let Command::StartRun(spec) = cmd else {
+            panic!("expected StartRun");
+        };
+        assert!(
+            spec.task.contains("## Conversation History"),
+            "{}",
+            spec.task
+        );
+        assert!(spec.task.contains("What is in src/?"), "{}", spec.task);
+        assert!(spec.task.contains("There is main.rs."), "{}", spec.task);
+        assert!(spec.task.ends_with("## Current Task\n\nNow add tests"));
     }
 }

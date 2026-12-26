@@ -4205,3 +4205,63 @@ fn history_prune_keeps_newest_and_deletes_older() {
     assert_eq!(remaining.as_array().unwrap().len(), 1);
     assert_eq!(remaining[0]["id"], json!(ids[2]));
 }
+
+#[test]
+fn run_continue_includes_previous_run_context() {
+    let env = TestEnv::new("run-continue");
+    env.set_project_config(&fake_config(json!({})));
+    let project = env.project_arg();
+
+    let first_out = env.run(&[
+        "run",
+        "--agent",
+        "codex",
+        "--project",
+        &project,
+        "--json",
+        "Inspect architecture",
+    ]);
+    assert_eq!(first_out.status.code(), Some(0), "{}", describe(&first_out));
+    let first = stdout_record(&first_out);
+
+    let second_out = env.run(&[
+        "run",
+        "--agent",
+        "codex",
+        "--project",
+        &project,
+        "--continue",
+        &first.id,
+        "--json",
+        "Now write unit tests",
+    ]);
+    assert_eq!(
+        second_out.status.code(),
+        Some(0),
+        "{}",
+        describe(&second_out)
+    );
+    let second = stdout_record(&second_out);
+    assert!(
+        second.task.contains("## Conversation History"),
+        "{}",
+        second.task
+    );
+    assert!(
+        second.task.contains("Inspect architecture"),
+        "{}",
+        second.task
+    );
+    assert!(
+        second.task.contains("FAKE codex response"),
+        "{}",
+        second.task
+    );
+    assert!(
+        second
+            .task
+            .ends_with("## Current Task\n\nNow write unit tests"),
+        "{}",
+        second.task
+    );
+}

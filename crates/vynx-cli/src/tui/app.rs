@@ -813,15 +813,33 @@ impl App {
             return self.run_slash_command(&text);
         }
 
+        let prior_turns: Vec<vynx_core::roles::ChatTurn<'_>> = self
+            .chat
+            .messages
+            .iter()
+            .filter_map(|msg| match msg.kind {
+                ChatMsgKind::User => Some(vynx_core::roles::ChatTurn {
+                    role: "User",
+                    content: &msg.body,
+                }),
+                ChatMsgKind::Agent(_) => Some(vynx_core::roles::ChatTurn {
+                    role: "Assistant",
+                    content: &msg.body,
+                }),
+                ChatMsgKind::System | ChatMsgKind::Error => None,
+            })
+            .collect();
+        let prompt_with_context = vynx_core::roles::build_followup_prompt(&prior_turns, &text);
+
         self.push_user_chat(&text);
-        self.chat.history.push(text.clone());
+        self.chat.history.push(text);
         let spec = RunSpec {
             id: new_run_id(),
             purpose: RunPurpose::Chat,
             project: self.project.clone(),
             configs: self.configs.clone(),
             team: Vec::new(),
-            task: text,
+            task: prompt_with_context,
             provider: self.chat.provider,
             model: self.effective_chat_model(),
             access: self.chat.access,

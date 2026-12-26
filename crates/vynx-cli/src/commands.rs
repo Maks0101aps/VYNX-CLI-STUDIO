@@ -332,7 +332,24 @@ fn cmd_init(args: InitArgs) -> Result<i32, VynxError> {
 async fn cmd_run(args: RunArgs) -> Result<i32, VynxError> {
     let project = canonical_project(&args.project)?;
     let (project_cfg, configs) = load_configs(&project)?;
-    let task = resolve_task(&args.input)?;
+    let raw_task = resolve_task(&args.input)?;
+    let task = if let Some(prev_id) = args.continue_run.as_deref() {
+        let store = RunStore::from_env();
+        let prev = store.load(prev_id)?;
+        let mut turns = vec![vynx_core::roles::ChatTurn {
+            role: "User",
+            content: &prev.task,
+        }];
+        if let Some(reply) = prev.last_final_response() {
+            turns.push(vynx_core::roles::ChatTurn {
+                role: "Assistant",
+                content: reply,
+            });
+        }
+        vynx_core::roles::build_followup_prompt(&turns, &raw_task)
+    } else {
+        raw_task
+    };
     let provider: ProviderId = args.agent.into();
     let access = args
         .access
