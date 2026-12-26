@@ -4102,3 +4102,71 @@ fn history_delete_removes_record_and_rejects_missing_or_invalid_id() {
     assert_eq!(out.status.code(), Some(1), "{}", describe(&out));
     assert!(stderr(&out).contains("invalid run ID"), "{}", stderr(&out));
 }
+
+#[test]
+fn history_filter_by_status_search_and_export_markdown() {
+    let env = TestEnv::new("history-filter-export");
+    env.set_project_config(&fake_config(json!({})));
+    let project = env.project_arg();
+
+    let ok_out = env.run(&[
+        "run",
+        "--agent",
+        "codex",
+        "--project",
+        &project,
+        "--json",
+        "Refactor alpha parser",
+    ]);
+    assert_eq!(ok_out.status.code(), Some(0), "{}", describe(&ok_out));
+    let ok_rec = stdout_record(&ok_out);
+
+    let fail_out = env.run_with_env(
+        &[
+            "run",
+            "--agent",
+            "codex",
+            "--project",
+            &project,
+            "--json",
+            "Fix beta crash",
+        ],
+        &[("FAKE_MODE", "exit1")],
+    );
+    assert_eq!(fail_out.status.code(), Some(1), "{}", describe(&fail_out));
+    let fail_rec = stdout_record(&fail_out);
+
+    // Filter by --status failed.
+    let out = env.run(&["history", "--status", "failed", "--json"]);
+    assert_eq!(out.status.code(), Some(0), "{}", describe(&out));
+    let arr = stdout_json(&out);
+    assert_eq!(arr.as_array().unwrap().len(), 1);
+    assert_eq!(arr[0]["id"], json!(fail_rec.id));
+
+    // Filter by case-insensitive --search.
+    let out = env.run(&["history", "--search", "ALPHA", "--json"]);
+    assert_eq!(out.status.code(), Some(0), "{}", describe(&out));
+    let arr = stdout_json(&out);
+    assert_eq!(arr.as_array().unwrap().len(), 1);
+    assert_eq!(arr[0]["id"], json!(ok_rec.id));
+
+    // Export to stdout and to a Markdown file.
+    let out = env.run(&["history", "export", &ok_rec.id]);
+    assert_eq!(out.status.code(), Some(0), "{}", describe(&out));
+    let md = stdout(&out);
+    assert!(md.contains(&format!("# VYNX Run `{}`", ok_rec.id)), "{md}");
+    assert!(md.contains("Refactor alpha parser"), "{md}");
+    assert!(md.contains("FAKE codex response"), "{md}");
+
+    let export_path = env.root.join("reports").join("run.md");
+    let out = env.run(&[
+        "history",
+        "export",
+        &ok_rec.id,
+        "--output",
+        &export_path.to_string_lossy(),
+    ]);
+    assert_eq!(out.status.code(), Some(0), "{}", describe(&out));
+    let saved = fs::read_to_string(&export_path).unwrap();
+    assert_eq!(saved, md);
+}

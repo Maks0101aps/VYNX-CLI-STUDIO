@@ -1,4 +1,4 @@
-# VYNX 0.4.3
+# VYNX 0.4.4
 
 Open CMD, PowerShell, Windows Terminal, or Bash in your project directory and run `vynx` (or `vynx menu`). This launches the full-screen VYNX TUI built on **Ratatui + Crossterm** with arrow-key navigation. All classic subcommands remain available for automation and scripting.
 
@@ -16,6 +16,11 @@ Open CMD, PowerShell, Windows Terminal, or Bash in your project directory and ru
 | `vynx team run --parallel "Task"` | Run independent team steps in parallel, each in its own worktree |
 | `vynx worktrees prune` | Remove orphaned worktrees and temporary `vynx-*` branches |
 | `vynx-studio` / `vynx-studio --project <path>` | Graphical VYNX Studio on Slint with 9 sections |
+
+## What's New in 0.4.4 — History Filtering & Markdown Export
+
+- **`vynx history --status <status> --search <text>`**: filter run history by status (`pending`, `running`, `succeeded`, `failed`, `cancelled`) and case-insensitive substring match on task or run ID.
+- **`vynx history export <ID> [--output <FILE>]`**: export any saved run as a standalone Markdown report (metadata, step responses, token usage, modified files, merge summary, and diffs).
 
 ## What's New in 0.4.3 — History Cleanup & Studio Diff Viewer
 
@@ -78,7 +83,7 @@ VYNX is a Rust core, CLI/TUI, and desktop Studio that orchestrates already-insta
 
 VYNX does **not** call provider APIs directly, does **not** store logins, tokens, or API keys, and does **not** bypass limits. Authentication, billing, and rate limits remain inside the official CLIs and provider accounts.
 
-> Status: `0.4.3` includes the core + CLI/TUI, shared `vynx-app` controller, graphical `vynx-studio` on Slint with all 9 sections (including inline worktree diff viewing), Antigravity CLI support, official CLI quota queries, `vynx config` inspection, and `vynx history delete`.
+> Status: `0.4.4` includes the core + CLI/TUI, shared `vynx-app` controller, graphical `vynx-studio` on Slint with all 9 sections, Antigravity CLI support, official CLI quota queries, `vynx config` inspection, and full history management (`filter`, `export`, `delete`).
 
 ---
 
@@ -244,8 +249,9 @@ vynx team run [--project <PATH>] [TASK]
 ### `vynx history`
 
 ```text
-vynx history [--project <PATH>] [--limit <N>] [--json]
+vynx history [--project <PATH>] [--status <STATUS>] [--search <TEXT>] [--limit <N>] [--json]
 vynx history show <ID> [--json] [--final] [--diff]
+vynx history export <ID> [--output <FILE>]
 vynx history delete <ID> [--json]
 ```
 

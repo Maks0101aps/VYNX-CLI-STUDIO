@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
-use vynx_core::{AccessMode, MergeStrategy, ProviderId};
+use vynx_core::{AccessMode, MergeStrategy, ProviderId, RunStatus};
 
 #[derive(Debug, Parser)]
 #[command(
@@ -340,6 +340,12 @@ pub struct HistoryListArgs {
     /// Show only runs for this project
     #[arg(long, value_name = "PATH")]
     pub project: Option<PathBuf>,
+    /// Filter runs by status
+    #[arg(long, value_enum)]
+    pub status: Option<StatusArg>,
+    /// Filter runs whose task or ID contains this text (case-insensitive)
+    #[arg(long, value_name = "TEXT")]
+    pub search: Option<String>,
     /// Number of most recent runs to show
     #[arg(long, value_name = "N", default_value_t = 20)]
     pub limit: usize,
@@ -348,12 +354,44 @@ pub struct HistoryListArgs {
     pub json: bool,
 }
 
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum StatusArg {
+    Pending,
+    Running,
+    Succeeded,
+    Failed,
+    Cancelled,
+}
+
+impl From<StatusArg> for RunStatus {
+    fn from(value: StatusArg) -> Self {
+        match value {
+            StatusArg::Pending => RunStatus::Pending,
+            StatusArg::Running => RunStatus::Running,
+            StatusArg::Succeeded => RunStatus::Succeeded,
+            StatusArg::Failed => RunStatus::Failed,
+            StatusArg::Cancelled => RunStatus::Cancelled,
+        }
+    }
+}
+
 #[derive(Debug, Subcommand)]
 pub enum HistoryCommand {
     /// Show detailed info for a single run: steps, responses, files, logs
     Show(HistoryShowArgs),
     /// Delete a saved run and its logs by ID
     Delete(HistoryDeleteArgs),
+    /// Export a saved run as a Markdown report
+    Export(HistoryExportArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct HistoryExportArgs {
+    /// Run ID to export (e.g. 20261225-143012-a1b2c3)
+    pub id: String,
+    /// Write Markdown report to a file instead of stdout
+    #[arg(long, short, value_name = "FILE")]
+    pub output: Option<PathBuf>,
 }
 
 #[derive(Debug, Args)]

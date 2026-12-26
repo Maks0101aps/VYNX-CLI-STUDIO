@@ -184,6 +184,8 @@ async fn action(key: &str, project: PathBuf) -> Result<i32, VynxError> {
         "5" => {
             cmd_history_list(HistoryListArgs {
                 project: Some(project),
+                status: None,
+                search: None,
                 limit: 10,
                 json: false,
             })?;

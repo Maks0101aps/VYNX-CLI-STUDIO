@@ -973,8 +973,99 @@ fn cmd_history(args: HistoryArgs) -> Result<i32, VynxError> {
     match args.command {
         Some(HistoryCommand::Show(show)) => cmd_history_show(show),
         Some(HistoryCommand::Delete(del)) => cmd_history_delete(del),
+        Some(HistoryCommand::Export(exp)) => cmd_history_export(exp),
         None => cmd_history_list(args.list),
     }
+}
+
+fn cmd_history_export(args: HistoryExportArgs) -> Result<i32, VynxError> {
+    let store = RunStore::from_env();
+    let record = store.load(&args.id)?;
+    let markdown = render_run_markdown(&record);
+    if let Some(output) = &args.output {
+        if let Some(parent) = output.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(output, markdown)?;
+        println!("Exported run {} to {}", record.id, display_path(output));
+    } else {
+        print!("{markdown}");
+    }
+    Ok(0)
+}
+
+fn render_run_markdown(record: &RunRecord) -> String {
+    let duration = record
+        .duration_ms
+        .map(format_duration)
+        .unwrap_or_else(|| "—".to_string());
+    let mut out = format!(
+        "# VYNX Run `{}`\n\n- **Status:** {}\n- **Mode:** {}\n- **Project:** `{}` (`{}`)\n- **Started:** `{}`\n- **Duration:** {}\n",
+        record.id,
+        record.status.label(),
+        run_mode_label(record),
+        record.project.name,
+        record.project.path,
+        record.started_at,
+        duration
+    );
+    if let Some(branch) = &record.git_branch {
+        out.push_str(&format!("- **Git branch:** `{branch}`\n"));
+    }
+    if let Some(err) = &record.error {
+        out.push_str(&format!("- **Error:** {err}\n"));
+    }
+    out.push_str(&format!("\n## Task\n\n{}\n", record.task));
+
+    for step in &record.steps {
+        let step_dur = step
+            .duration_ms
+            .map(format_duration)
+            .unwrap_or_else(|| "—".to_string());
+        out.push_str(&format!(
+            "\n## Step {}. {} · {} (`{}`)\n\n- **Status:** {} ({step_dur})\n",
+            step.index,
+            step.role,
+            step.agent.title(),
+            step.access.label(),
+            step.status.label()
+        ));
+        if let Some(usage) = step.usage.as_ref().and_then(|u| u.summary()) {
+            out.push_str(&format!("- **Tokens:** {usage}\n"));
+        }
+        if let Some(resp) = &step.final_response {
+            out.push_str(&format!("\n### Response\n\n{resp}\n"));
+        }
+        if let Some(err) = &step.error {
+            out.push_str(&format!("\n### Error\n\n{err}\n"));
+        }
+        if let Some(hint) = &step.hint {
+            out.push_str(&format!("\n> Hint: {hint}\n"));
+        }
+        if let Some(diff) = &step.diff
+            && !diff.trim().is_empty()
+        {
+            out.push_str(&format!("\n### Diff\n\n```diff\n{diff}\n```\n"));
+        }
+    }
+
+    if let Some(merge) = &record.merge {
+        out.push_str("\n## Merge\n\n");
+        for line in worktree::merge_report_lines(merge) {
+            out.push_str(&format!("- {line}\n"));
+        }
+    }
+    if let Some(changes) = &record.changes
+        && !changes.is_empty()
+    {
+        out.push_str("\n## Modified Files\n\n");
+        for change in changes {
+            out.push_str(&format!("- `{}` `{}`\n", change.status, change.path));
+        }
+    }
+    out
 }
 
 fn cmd_history_delete(args: HistoryDeleteArgs) -> Result<i32, VynxError> {
@@ -1000,6 +1091,33 @@ fn cmd_history_list(args: HistoryListArgs) -> Result<i32, VynxError> {
         let canonical = canonical_project(project)?;
         let expected = canonical.to_string_lossy().into_owned();
         records.retain(|record| record.project.path == expected);
+    }
+    if let Some(status) = args.status {
+        let target: RunStatus = status.into();
+        records.retain(|record| record.status == target);
+    }
+    if let Some(query) = args
+        .search
+        .as_deref()
+        .map(str::trim)
+        .filter(|q| !q.is_empty())
+    {
+        let needle = query.to_ascii_lowercase();
+        records.retain(|record| {
+            record.task.to_ascii_lowercase().contains(&needle)
+                || record.id.to_ascii_lowercase().contains(&needle)
+        });
+    }
+    if let Some(status) = args.status {
+        let target: RunStatus = status.into();
+        records.retain(|record| record.status == target);
+    }
+    if let Some(query) = args.search.as_deref().map(str::trim).filter(|q| !q.is_empty()) {
+        let needle = query.to_ascii_lowercase();
+        records.retain(|record| {
+            record.task.to_ascii_lowercase().contains(&needle)
+                || record.id.to_ascii_lowercase().contains(&needle)
+        });
     }
     let total = records.len();
     records.truncate(args.limit);
