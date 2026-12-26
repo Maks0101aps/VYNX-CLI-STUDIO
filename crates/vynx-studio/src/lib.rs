@@ -468,7 +468,11 @@ pub fn run(project_arg: Option<PathBuf>) -> Result<(), slint::PlatformError> {
                 return;
             };
             let prompt = window.get_prompt_text().to_string();
-            match with_ui_state(|st| st.begin_prompt(&prompt)) {
+            let model_override = window.get_chat_model().to_string();
+            match with_ui_state(|st| {
+                st.chat_model_override = model_override;
+                st.begin_prompt(&prompt)
+            }) {
                 Some(Ok(cmd)) => {
                     if send_command(&sender, cmd) {
                         window.set_prompt_text(SharedString::default());
@@ -594,6 +598,42 @@ pub fn run(project_arg: Option<PathBuf>) -> Result<(), slint::PlatformError> {
         window.on_cycle_access(move || {
             with_ui_state(|st| st.cycle_default_access());
             if let Some(window) = weak_for_access.upgrade() {
+                sync_from_storage(&window);
+            }
+        });
+    }
+    {
+        let weak_step_agent = window.as_weak();
+        window.on_cycle_team_step_agent(move |idx| {
+            with_ui_state(|st| st.cycle_team_step_agent(idx.max(0) as usize));
+            if let Some(window) = weak_step_agent.upgrade() {
+                sync_from_storage(&window);
+            }
+        });
+    }
+    {
+        let weak_step_access = window.as_weak();
+        window.on_cycle_team_step_access(move |idx| {
+            with_ui_state(|st| st.cycle_team_step_access(idx.max(0) as usize));
+            if let Some(window) = weak_step_access.upgrade() {
+                sync_from_storage(&window);
+            }
+        });
+    }
+    {
+        let weak_add_step = window.as_weak();
+        window.on_add_team_step(move || {
+            with_ui_state(|st| st.add_team_step());
+            if let Some(window) = weak_add_step.upgrade() {
+                sync_from_storage(&window);
+            }
+        });
+    }
+    {
+        let weak_remove_step = window.as_weak();
+        window.on_remove_team_step(move |idx| {
+            with_ui_state(|st| st.remove_team_step(idx.max(0) as usize));
+            if let Some(window) = weak_remove_step.upgrade() {
                 sync_from_storage(&window);
             }
         });

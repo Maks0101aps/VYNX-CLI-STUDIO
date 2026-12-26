@@ -132,6 +132,7 @@ export component MainWindow inherits Window {
     in property <int> selected-run: 0;
     in-out property <int> tab: 0;
     in-out property <string> prompt-text: "";
+    in-out property <string> chat-model: "";
     in-out property <string> team-task: "";
     in-out property <string> project-input: "";
     in-out property <string> model-codex: "";
@@ -155,6 +156,10 @@ export component MainWindow inherits Window {
     callback toggle-parallel();
     callback cycle-merge();
     callback cycle-access();
+    callback cycle-team-step-agent(int);
+    callback cycle-team-step-access(int);
+    callback add-team-step();
+    callback remove-team-step(int);
     callback save-settings();
     callback grant-trust();
     callback revoke-trust();
@@ -425,6 +430,11 @@ export component MainWindow inherits Window {
                             enabled: !root.busy; clicked => { root.prune-worktrees(); }
                         }
                     }
+                    if root.tab == 0 : HorizontalLayout {
+                        height: 34px; spacing: 8px;
+                        Text { text: "Session model"; color: Theme.muted; font-size: 12px; vertical-alignment: center; }
+                        Field { horizontal-stretch: 1; text <=> root.chat-model; placeholder: "default from config / CLI (auto)"; }
+                    }
                     Rectangle {
                         height: 98px;
                         chat-input := Composer {
@@ -572,7 +582,26 @@ export component MainWindow inherits Window {
                                     }
                                     Rectangle { horizontal-stretch: 1; }
                                 }
-                                Rectangle { vertical-stretch: 1; }
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    Text { text: "TEAM PIPELINE"; color: Theme.muted; font-size: 11px; font-weight: 600; vertical-alignment: center; }
+                                    Rectangle { horizontal-stretch: 1; }
+                                    ActionButton { label: "+ Add step"; button-width: 110px; button-height: 26px; clicked => { root.add-team-step(); } }
+                                }
+                                ScrollView {
+                                    vertical-stretch: 1;
+                                    VerticalLayout {
+                                        spacing: 6px;
+                                        for step[idx] in root.team-steps : HorizontalLayout {
+                                            spacing: 8px;
+                                            Text { text: step.index + ". " + step.name; width: 120px; color: Theme.text; font-size: 12px; vertical-alignment: center; }
+                                            ActionButton { label: step.agent; button-width: 120px; button-height: 28px; clicked => { root.cycle-team-step-agent(idx); } }
+                                            ActionButton { label: step.access; button-width: 140px; button-height: 28px; clicked => { root.cycle-team-step-access(idx); } }
+                                            Rectangle { horizontal-stretch: 1; }
+                                            ActionButton { label: "Remove"; button-width: 78px; button-height: 28px; enabled: root.team-steps.length > 1; clicked => { root.remove-team-step(idx); } }
+                                        }
+                                    }
+                                }
                                 HorizontalLayout {
                                     spacing: 8px;
                                     if root.dirty-config : Tag { text: "unsaved changes"; tint: #fbbf24; }

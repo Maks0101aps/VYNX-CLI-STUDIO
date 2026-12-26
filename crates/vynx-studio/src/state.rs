@@ -154,6 +154,7 @@ pub struct StudioViewState {
     pub tab: usize,
     pub agents: Vec<AgentView>,
     pub selected_agent: usize,
+    pub chat_model_override: String,
     pub prompt_text: String,
     pub chat_lines: Vec<ChatLine>,
     pub activity: Vec<String>,
@@ -260,6 +261,7 @@ impl StudioViewState {
             tab: TAB_CHAT,
             agents,
             selected_agent: 0,
+            chat_model_override: String::new(),
             prompt_text: String::new(),
             chat_lines: Vec::new(),
             activity: Vec::new(),
@@ -589,11 +591,15 @@ impl StudioViewState {
         );
         spec.purpose = RunPurpose::Chat;
         spec.isolated = self.isolated;
-        spec.model = self
-            .configs
-            .get(&provider)
-            .and_then(|c| c.model.clone())
-            .filter(|m| !m.trim().is_empty());
+        spec.model = Some(self.chat_model_override.trim())
+            .filter(|m| !m.is_empty())
+            .map(str::to_string)
+            .or_else(|| {
+                self.configs
+                    .get(&provider)
+                    .and_then(|c| c.model.clone())
+                    .filter(|m| !m.trim().is_empty())
+            });
         self.busy = true;
         self.prompt_text.clear();
         self.answer_text.clear();
@@ -812,6 +818,63 @@ impl StudioViewState {
         self.dirty_config = true;
         self.status_text = format!("Default access: {}", next.label());
         next
+    }
+
+    fn ensure_mutable_team(&mut self) -> &mut Vec<vynx_core::config::TeamStepConfig> {
+        if self.project_config.team.is_none() {
+            self.project_config.team = Some(self.project_config.effective_team());
+        }
+        self.project_config.team.as_mut().unwrap()
+    }
+
+    pub fn cycle_team_step_agent(&mut self, index: usize) {
+        let team = self.ensure_mutable_team();
+        if let Some(step) = team.get_mut(index) {
+            let pos = ProviderId::ALL
+                .iter()
+                .position(|p| *p == step.agent)
+                .unwrap_or(0);
+            step.agent = ProviderId::ALL[(pos + 1) % ProviderId::ALL.len()];
+            self.dirty_config = true;
+            self.team_steps = team_rows(&self.project_config);
+        }
+    }
+
+    pub fn cycle_team_step_access(&mut self, index: usize) {
+        let team = self.ensure_mutable_team();
+        if let Some(step) = team.get_mut(index) {
+            let next = match step.effective_access() {
+                AccessMode::ReadOnly => AccessMode::WorkspaceWrite,
+                AccessMode::WorkspaceWrite => AccessMode::FullAccess,
+                AccessMode::FullAccess => AccessMode::ReadOnly,
+            };
+            step.access = Some(next);
+            self.dirty_config = true;
+            self.team_steps = team_rows(&self.project_config);
+        }
+    }
+
+    pub fn add_team_step(&mut self) {
+        let team = self.ensure_mutable_team();
+        team.push(vynx_core::config::TeamStepConfig::new(
+            vynx_core::roles::RoleKind::Reviewer,
+            ProviderId::Codex,
+            AccessMode::ReadOnly,
+        ));
+        self.dirty_config = true;
+        self.team_steps = team_rows(&self.project_config);
+    }
+
+    pub fn remove_team_step(&mut self, index: usize) {
+        let team = self.ensure_mutable_team();
+        if team.len() > 1 && index < team.len() {
+            team.remove(index);
+            self.dirty_config = true;
+            self.team_steps = team_rows(&self.project_config);
+            if self.selected_step >= self.team_steps.len() {
+                self.selected_step = self.team_steps.len().saturating_sub(1);
+            }
+        }
     }
 
     pub fn load_history(&mut self) -> Command {
@@ -2063,5 +2126,27 @@ mod tests {
         let body = std::fs::read_to_string(&exported).unwrap();
         assert!(body.contains("Build alpha feature"), "{body}");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn team_builder_edits_and_chat_model_override() {
+        let mut state = empty_state();
+        assert_eq!(state.team_steps.len(), 3);
+        state.cycle_team_step_agent(0);
+        assert!(state.dirty_config);
+        state.cycle_team_step_access(0);
+        assert_eq!(state.team_steps[0].access, "workspace-write");
+
+        state.add_team_step();
+        assert_eq!(state.team_steps.len(), 4);
+        state.remove_team_step(3);
+        assert_eq!(state.team_steps.len(), 3);
+
+        state.chat_model_override = "gpt-5-codex".into();
+        let cmd = state.begin_prompt("Check model").unwrap();
+        let Command::StartRun(spec) = cmd else {
+            panic!("expected StartRun");
+        };
+        assert_eq!(spec.model.as_deref(), Some("gpt-5-codex"));
     }
 }
