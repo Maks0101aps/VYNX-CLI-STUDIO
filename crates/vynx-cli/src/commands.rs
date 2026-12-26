@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use crate::cli::*;
 use crate::render::*;
 use tokio::sync::{mpsc, watch};
-use vynx_agents::{ProviderStatus, RunEvent, probe};
+use vynx_agents::{ProviderStatus, RunEvent, fetch_quota, probe};
 use vynx_core::config::{
     ProjectConfig, ProviderConfig, global_config_path, load_global_config, load_project_config,
     project_config_path, resolved_providers, save_project_config,
@@ -33,6 +33,7 @@ pub async fn dispatch(cli: Cli) -> Result<i32, VynxError> {
             classic: false,
         } => crate::tui::run(Some(&project), crate::tui::StartTab::Settings).await,
         Command::Usage { project } => menu::usage(&project),
+        Command::Quota(args) => cmd_quota(args).await,
         Command::Doctor(args) => cmd_doctor(args).await,
         Command::Providers(args) => cmd_providers(args).await,
         Command::Init(args) => cmd_init(args),
@@ -418,7 +419,7 @@ async fn cmd_run(args: RunArgs) -> Result<i32, VynxError> {
             "Agent: {} · access: {} ({}) · model: {} · timeout: {timeout_secs}s",
             provider.title(),
             access.as_str(),
-            access.label_ru(),
+            access.label(),
             model.as_deref().unwrap_or("CLI default")
         );
         if let Some(base) = &base_commit {
@@ -761,6 +762,75 @@ async fn cmd_team_run(args: TeamRunArgs) -> Result<i32, VynxError> {
 }
 
 // ---------------------------------------------------------------------------
+// quota
+// ---------------------------------------------------------------------------
+
+async fn cmd_quota(args: DoctorArgs) -> Result<i32, VynxError> {
+    let project = args.project.as_deref().map(canonical_project).transpose()?;
+    let configs = configs_for_optional_project(project.as_deref())?;
+    let codex_cfg = provider_cfg(&configs, ProviderId::Codex);
+    let antigravity_cfg = provider_cfg(&configs, ProviderId::Antigravity);
+    let (codex, antigravity) = tokio::join!(
+        fetch_quota(ProviderId::Codex, &codex_cfg),
+        fetch_quota(ProviderId::Antigravity, &antigravity_cfg),
+    );
+    let results = [
+        (ProviderId::Codex, codex),
+        (ProviderId::Antigravity, antigravity),
+    ];
+    let any_ok = results.iter().any(|(_, res)| res.is_ok());
+
+    if args.json {
+        let items: Vec<serde_json::Value> = results
+            .into_iter()
+            .map(|(provider, res)| match res {
+                Ok(report) => serde_json::json!({
+                    "provider": provider,
+                    "available": true,
+                    "report": report,
+                }),
+                Err(err) => serde_json::json!({
+                    "provider": provider,
+                    "available": false,
+                    "error": err,
+                }),
+            })
+            .collect();
+        println!("{}", serde_json::to_string_pretty(&items)?);
+        return Ok(if any_ok { 0 } else { 1 });
+    }
+
+    println!("VYNX quota — remaining account limits via official CLIs");
+    if let Some(project) = &project {
+        println!("Project: {}", display_path(project));
+    }
+    println!();
+    for (provider, res) in results {
+        match res {
+            Ok(report) => {
+                let header = match &report.plan {
+                    Some(plan) => format!("[ok] {} ({plan})", provider.title()),
+                    None => format!("[ok] {}", provider.title()),
+                };
+                println!("{header}");
+                for window in &report.windows {
+                    println!("     {}", window.format_summary(report.fetched_at));
+                }
+                if let Some(note) = &report.note {
+                    println!("     note: {note}");
+                }
+            }
+            Err(err) => {
+                println!("[--] {} — {err}", provider.title());
+            }
+        }
+    }
+    println!();
+    println!("Note: OpenCode does not expose account quota via its CLI.");
+    Ok(if any_ok { 0 } else { 1 })
+}
+
+// ---------------------------------------------------------------------------
 // history
 // ---------------------------------------------------------------------------
 
@@ -804,7 +874,7 @@ fn cmd_history_list(args: HistoryListArgs) -> Result<i32, VynxError> {
             "{}  {}  {:<10}  {:<18}  {} — {}",
             record.id,
             format_timestamp(&record.started_at),
-            record.status.label_ru(),
+            record.status.label(),
             run_mode_label(record),
             record.project.name,
             short_text(&record.task, 60)
@@ -850,7 +920,7 @@ fn cmd_history_show(args: HistoryShowArgs) -> Result<i32, VynxError> {
     println!(
         "Kind: {} · status: {} · duration: {} · started: {}",
         run_mode_label(&record),
-        record.status.label_ru(),
+        record.status.label(),
         duration,
         format_timestamp(&record.started_at)
     );
@@ -893,7 +963,7 @@ fn cmd_history_show(args: HistoryShowArgs) -> Result<i32, VynxError> {
             step.role,
             step.agent,
             step.access,
-            step.status.label_ru(),
+            step.status.label(),
             model,
             duration,
             usage_suffix(step.usage.as_ref())

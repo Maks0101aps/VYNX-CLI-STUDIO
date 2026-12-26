@@ -1,4 +1,4 @@
-# VYNX 0.4.0
+# VYNX 0.4.1
 
 Open CMD, PowerShell, Windows Terminal, or Bash in your project directory and run `vynx` (or `vynx menu`). This launches the full-screen VYNX TUI built on **Ratatui + Crossterm** with arrow-key navigation. All classic subcommands remain available for automation and scripting.
 
@@ -7,6 +7,7 @@ Open CMD, PowerShell, Windows Terminal, or Bash in your project directory and ru
 | `vynx` / `vynx menu` | Full-screen TUI with 9 sections. Use `--classic` for the legacy line-based menu |
 | `vynx setup` | "Models & Roles" screen in the TUI with a searchable model picker. Use `--classic` for line-based input |
 | `vynx agents` | List detected CLIs and their versions |
+| `vynx quota` | Query remaining account quotas via official CLIs (`codex`, `agy`); supports `--json` |
 | `vynx trust` | Inspect requested permissions. After review, use `vynx trust --grant` or `vynx trust --revoke` |
 | `vynx usage` | Input and output tokens from local project history. Dashes indicate missing data |
 | `vynx run --agent codex --timeout 120 "Describe the project"` | Single task with a timeout |
@@ -14,6 +15,12 @@ Open CMD, PowerShell, Windows Terminal, or Bash in your project directory and ru
 | `vynx team run --parallel "Task"` | Run independent team steps in parallel, each in its own worktree |
 | `vynx worktrees prune` | Remove orphaned worktrees and temporary `vynx-*` branches |
 | `vynx-studio` / `vynx-studio --project <path>` | Graphical VYNX Studio on Slint with 9 sections |
+
+## What's New in 0.4.1 — Antigravity CLI, Account Quotas & English Localization
+
+- **Google Antigravity CLI (`agy`)**: replaces legacy Gemini CLI with official headless `agy --output-format json` support, native `--mode plan` / `--mode accept-edits` / `--dangerously-skip-permissions`, and official staging installer from `antigravity.google/cli`. Legacy `gemini` and `agy` names remain accepted as aliases in CLI flags and `.vynx/config.json`.
+- **Account Quota Queries**: query remaining rate-limit windows and reset countdowns directly through the installed official CLIs (`codex app-server` and `agy usage --json`) without VYNX ever reading tokens or credentials — available via `vynx quota [--json]`, automatically on first visit to Token Stats in TUI/Studio, and on demand via `r` / **Refresh quotas**.
+- **Full English Localization**: CLI, TUI, VYNX Studio, docs, and tests are unified in English.
 
 ## What's New in 0.4.0 — VYNX Studio on Slint
 
@@ -60,7 +67,7 @@ VYNX is a Rust core, CLI/TUI, and desktop Studio that orchestrates already-insta
 
 VYNX does **not** call provider APIs directly, does **not** store logins, tokens, or API keys, and does **not** bypass limits. Authentication, billing, and rate limits remain inside the official CLIs and provider accounts.
 
-> Status: `0.4.0` includes the core + CLI/TUI, shared `vynx-app` controller, and full graphical `vynx-studio` on Slint with all 9 sections.
+> Status: `0.4.1` includes the core + CLI/TUI, shared `vynx-app` controller, graphical `vynx-studio` on Slint with all 9 sections, Antigravity CLI support, and official CLI quota queries.
 
 ---
 
@@ -156,6 +163,16 @@ vynx doctor [--project <PATH>] [--json]
 - `--json` — print status array as JSON.
 
 Exits with `0` if at least one agent is available, otherwise `1`.
+
+### `vynx quota`
+
+Queries remaining account quota windows and reset countdowns via the installed official CLIs (`codex app-server` and `agy usage --json`) without reading or storing credentials. OpenCode does not expose account quota via its CLI.
+
+```text
+vynx quota [--project <PATH>] [--json]
+```
+
+Exits with `0` if at least one provider returned quota data, otherwise `1`.
 
 ### `vynx providers`
 

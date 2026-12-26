@@ -515,9 +515,9 @@ impl App {
         matches!(self.selected, 0 | 1 | 8)
     }
 
-    pub fn switch_menu(&mut self, index: usize) {
+    pub fn switch_menu(&mut self, index: usize) -> Vec<AppCommand> {
         if index >= MENU_COUNT {
-            return;
+            return Vec::new();
         }
         self.selected = index;
         if index == 8 {
@@ -532,6 +532,10 @@ impl App {
         if index == 5 {
             self.refresh_trust();
         }
+        if index == 6 && self.quotas.values().any(|q| matches!(q, QuotaView::Idle)) {
+            return vec![AppCommand::RefreshQuotas];
+        }
+        Vec::new()
     }
 
     // -----------------------------------------------------------------------
@@ -574,8 +578,7 @@ impl App {
             && let Some(digit) = ch.to_digit(10)
             && (1..=9).contains(&digit)
         {
-            self.switch_menu((digit - 1) as usize);
-            return Vec::new();
+            return self.switch_menu((digit - 1) as usize);
         }
 
         if !self.is_input_focused()
@@ -584,8 +587,7 @@ impl App {
             && let Some(digit) = ch.to_digit(10)
             && (1..=9).contains(&digit)
         {
-            self.switch_menu((digit - 1) as usize);
-            return Vec::new();
+            return self.switch_menu((digit - 1) as usize);
         }
         if !self.is_input_focused()
             && key.modifiers.difference(KeyModifiers::SHIFT).is_empty()
@@ -623,6 +625,10 @@ impl App {
             KeyCode::Down => self.selected = (self.selected + 1) % MENU_COUNT,
             KeyCode::Enter | KeyCode::Right | KeyCode::Tab => {
                 self.focus = Focus::Content;
+                if self.selected == 6 && self.quotas.values().any(|q| matches!(q, QuotaView::Idle))
+                {
+                    return vec![AppCommand::RefreshQuotas];
+                }
             }
             KeyCode::Char('q') | KeyCode::Esc if key.modifiers.is_empty() => {
                 if self.active_run.is_some() {
@@ -861,7 +867,7 @@ impl App {
             "/access" => match AccessMode::from_str(rest) {
                 Ok(mode) => {
                     self.chat.access = mode;
-                    self.toast(format!("Chat access: {}", mode.label_ru()), false);
+                    self.toast(format!("Chat access: {}", mode.label()), false);
                 }
                 Err(err) => self.toast(err, true),
             },
@@ -1122,7 +1128,7 @@ impl App {
                 self.toast("Re-checking agent versions…", false);
                 return vec![AppCommand::RefreshProbes];
             }
-            KeyCode::Char('8') if key.modifiers.is_empty() => self.switch_menu(7),
+            KeyCode::Char('8') if key.modifiers.is_empty() => return self.switch_menu(7),
             _ => {}
         }
         Vec::new()
@@ -1643,7 +1649,7 @@ impl App {
                 step.index,
                 step.role,
                 step.agent.title(),
-                step.status.label_ru()
+                step.status.label()
             ));
             if let Some(branch) = &step.worktree_branch {
                 let commit = step
@@ -1865,7 +1871,7 @@ impl App {
                             .map(|e| short_text(e, 90))
                             .unwrap_or_else(|| "Finished".into());
                     }
-                    if let Some(u) = step.usage.as_ref().and_then(|u| u.summary_ru()) {
+                    if let Some(u) = step.usage.as_ref().and_then(|u| u.summary()) {
                         run.feed
                             .push_front(format!("{} · tokens: {}", step.agent.title(), u));
                     }
@@ -1979,7 +1985,7 @@ impl App {
                             .unwrap_or_else(|| {
                                 format!(
                                     "{} in {}",
-                                    record.status.label_ru(),
+                                    record.status.label(),
                                     record
                                         .duration_ms
                                         .map(format_duration)
@@ -2085,7 +2091,7 @@ impl App {
                 .unwrap_or_default();
             let summary = format!(
                 "Team result: {} · {} · {} · run {}\n{changes}{merge}",
-                record.status.label_ru(),
+                record.status.label(),
                 record
                     .duration_ms
                     .map(format_duration)
@@ -2123,13 +2129,13 @@ impl App {
                 .as_deref()
                 .map(|m| format!(" · {m}"))
                 .unwrap_or_default(),
-            step.status.label_ru(),
+            step.status.label(),
             step.duration_ms
                 .map(|ms| format!(" · {}", format_duration(ms)))
                 .unwrap_or_default(),
             step.usage
                 .as_ref()
-                .and_then(|u| u.summary_ru())
+                .and_then(|u| u.summary())
                 .map(|u| format!(" · {u}"))
                 .unwrap_or_default(),
             if step.role != "task" {
@@ -2151,7 +2157,7 @@ impl App {
             )
         } else {
             (
-                format!("{} · {}", step.role, step.status.label_ru()),
+                format!("{} · {}", step.role, step.status.label()),
                 if step.status == RunStatus::Cancelled {
                     ChatMsgKind::System
                 } else {
@@ -2480,5 +2486,58 @@ mod tests {
         assert_eq!(rows[0].input, 10);
         assert_eq!(rows[0].output, 5);
         let _ = wrap_text("ok", 10);
+    }
+
+    #[test]
+    fn usage_tab_auto_refreshes_quotas_and_handles_quota_events() {
+        let (root, mut app) = test_app("quotas");
+        let cmds = app.switch_menu(6);
+        assert!(
+            cmds.iter().any(|c| matches!(c, AppCommand::RefreshQuotas)),
+            "entering usage tab while idle should request quotas"
+        );
+        app.mark_quotas_checking();
+        assert!(matches!(
+            app.quotas.get(&ProviderId::Codex),
+            Some(QuotaView::Checking)
+        ));
+        // Subsequent switch while already checking does not re-trigger.
+        assert!(app.switch_menu(6).is_empty());
+
+        app.handle_msg(AppEvent::QuotaUpdated {
+            provider: ProviderId::Codex,
+            outcome: Ok(QuotaReport {
+                provider: ProviderId::Codex,
+                plan: Some("ChatGPT Plus".into()),
+                note: None,
+                windows: vec![vynx_agents::QuotaWindow {
+                    id: "codex-primary".into(),
+                    group: "Codex".into(),
+                    label: "5 hours".into(),
+                    used_percent: 10.0,
+                    resets_at: Some(2_000),
+                }],
+                fetched_at: 1_000,
+            }),
+        });
+        app.handle_msg(AppEvent::QuotaUpdated {
+            provider: ProviderId::Antigravity,
+            outcome: Err("agy not found".into()),
+        });
+        assert!(matches!(
+            app.quotas.get(&ProviderId::Codex),
+            Some(QuotaView::Done(r)) if r.plan.as_deref() == Some("ChatGPT Plus")
+        ));
+        assert!(matches!(
+            app.quotas.get(&ProviderId::Antigravity),
+            Some(QuotaView::Error(e)) if e.contains("agy not found")
+        ));
+
+        // Pressing 'r' on Usage tab explicitly requests a fresh quota check.
+        app.focus = Focus::Content;
+        let cmds = app.handle_key(key(KeyCode::Char('r')));
+        assert!(cmds.iter().any(|c| matches!(c, AppCommand::RefreshQuotas)));
+
+        let _ = std::fs::remove_dir_all(root);
     }
 }

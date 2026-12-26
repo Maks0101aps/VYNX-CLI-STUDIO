@@ -50,7 +50,7 @@ impl Usage {
     }
 
     /// Short terminal summary containing only known values.
-    pub fn summary_ru(&self) -> Option<String> {
+    pub fn summary(&self) -> Option<String> {
         let mut parts = Vec::new();
         if let Some(input) = self.input_tokens {
             parts.push(format!("in {input}"));
@@ -322,8 +322,8 @@ mod tests {
             cached_input_tokens: Some(20),
             cost_usd: None,
         };
-        assert_eq!(usage.summary_ru().unwrap(), "in 100, cached 20");
-        assert!(Usage::default().summary_ru().is_none());
+        assert_eq!(usage.summary().unwrap(), "in 100, cached 20");
+        assert!(Usage::default().summary().is_none());
         assert!(Usage::default().into_option().is_none());
     }
 

@@ -559,7 +559,7 @@ fn draw_team(frame: &mut Frame, app: &App, area: Rect) {
         let mut row_text = format!(
             " {marker}{} {} · {} · {} · {}",
             spinner_or_badge,
-            status.label_ru(),
+            status.label(),
             step.effective_name(),
             step.agent.title(),
             step.effective_access()
@@ -856,7 +856,7 @@ fn draw_settings(frame: &mut Frame, app: &App, area: Rect) {
                         .unwrap_or(AccessMode::ReadOnly);
                     (
                         format!("Step {} ({}) · access", i + 1, role),
-                        format!("< {} >  {}", access.as_str(), access.label_ru()),
+                        format!("< {} >  {}", access.as_str(), access.label()),
                     )
                 }
                 SettingRow::Save => (
@@ -922,7 +922,7 @@ fn draw_history(frame: &mut Frame, app: &App, area: Rect) {
                         ),
                         Span::styled(ts_short, Style::default().fg(th::TEXT)),
                         Span::styled(
-                            format!(" · {}", r.kind.label_ru()),
+                            format!(" · {}", r.kind.label()),
                             th::muted_style().bg(th::PANEL),
                         ),
                     ]),
@@ -956,7 +956,7 @@ fn draw_history(frame: &mut Frame, app: &App, area: Rect) {
         lines.push(Line::styled(
             format!(
                 "{} · {} · duration {}",
-                rec.status.label_ru(),
+                rec.status.label(),
                 run_mode_label(rec),
                 rec.duration_ms
                     .map(format_duration)
@@ -987,7 +987,7 @@ fn draw_history(frame: &mut Frame, app: &App, area: Rect) {
                     s.index,
                     s.role,
                     s.agent,
-                    s.status.label_ru()
+                    s.status.label()
                 ),
                 Style::default()
                     .fg(th::status_color(s.status))
@@ -1218,14 +1218,7 @@ fn draw_usage(frame: &mut Frame, app: &App, area: Rect) {
                 let parts: Vec<String> = report
                     .windows
                     .iter()
-                    .map(|w| {
-                        format!(
-                            "{} {}: {:.0}% left",
-                            w.group,
-                            w.label,
-                            w.remaining_percent()
-                        )
-                    })
+                    .map(|w| w.format_summary(report.fetched_at))
                     .collect();
                 match &report.plan {
                     Some(plan) => format!("{plan} · {}", parts.join(", ")),
@@ -1343,7 +1336,7 @@ fn draw_access(frame: &mut Frame, app: &App, area: Rect) {
         }
     } else if let Some((status, summary, response)) = &app.access_result {
         lines.push(Line::styled(
-            format!("{} · {}", status_badge(*status), status.label_ru()),
+            format!("{} · {}", status_badge(*status), status.label()),
             Style::default()
                 .fg(th::status_color(*status))
                 .add_modifier(Modifier::BOLD),

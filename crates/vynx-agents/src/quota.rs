@@ -18,6 +18,7 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use chrono::DateTime;
+use serde::Serialize;
 use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use vynx_core::ProviderId;
@@ -31,7 +32,7 @@ use crate::process::resolve_binary;
 pub const QUOTA_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// A single account rate-limit window.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct QuotaWindow {
     /// Provider window identifier (e.g. `gemini-weekly` or `codex-primary`).
     pub id: String,
@@ -50,10 +51,56 @@ impl QuotaWindow {
     pub fn remaining_percent(&self) -> f64 {
         (100.0 - self.used_percent).clamp(0.0, 100.0)
     }
+
+    /// Relative reset countdown relative to `now` (Unix seconds), e.g. `"resets in 2h 15m"`.
+    pub fn format_reset(&self, now: i64) -> Option<String> {
+        let resets_at = self.resets_at?;
+        let remaining = resets_at.checked_sub(now)?;
+        if remaining <= 0 {
+            return None;
+        }
+        let mins = remaining / 60;
+        let label = if mins < 1 {
+            "<1m".to_string()
+        } else if mins < 60 {
+            format!("{mins}m")
+        } else if mins < 24 * 60 {
+            let hours = mins / 60;
+            let rem_mins = mins % 60;
+            if rem_mins == 0 {
+                format!("{hours}h")
+            } else {
+                format!("{hours}h {rem_mins}m")
+            }
+        } else {
+            let days = mins / (24 * 60);
+            let rem_hours = (mins % (24 * 60)) / 60;
+            if rem_hours == 0 {
+                format!("{days}d")
+            } else {
+                format!("{days}d {rem_hours}h")
+            }
+        };
+        Some(format!("resets in {label}"))
+    }
+
+    /// Compact single-line summary including remaining percentage and optional reset countdown.
+    pub fn format_summary(&self, now: i64) -> String {
+        let base = format!(
+            "{} · {}: {:.0}% left",
+            self.group,
+            self.label,
+            self.remaining_percent()
+        );
+        match self.format_reset(now) {
+            Some(reset) => format!("{base} ({reset})"),
+            None => base,
+        }
+    }
 }
 
 /// Quota snapshot for a single provider.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct QuotaReport {
     pub provider: ProviderId,
     /// Account plan/tier (`ChatGPT Plus`, `Google AI Pro`, etc.).
@@ -894,5 +941,39 @@ mod tests {
 
         let err = parse_antigravity_quota("plain text", 0).unwrap_err();
         assert!(err.contains("JSON"), "{err}");
+    }
+
+    #[test]
+    fn formats_reset_duration_for_days_hours_minutes_and_past() {
+        let mut window = QuotaWindow {
+            id: "codex-primary".into(),
+            group: "Codex".into(),
+            label: "5 hours".into(),
+            used_percent: 25.0,
+            resets_at: None,
+        };
+        assert_eq!(window.format_reset(1_000), None);
+        assert_eq!(window.format_summary(1_000), "Codex · 5 hours: 75% left");
+
+        window.resets_at = Some(900);
+        assert_eq!(window.format_reset(1_000), None);
+
+        window.resets_at = Some(1_030);
+        assert_eq!(window.format_reset(1_000).as_deref(), Some("resets in <1m"));
+
+        window.resets_at = Some(1_000 + 42 * 60);
+        assert_eq!(window.format_reset(1_000).as_deref(), Some("resets in 42m"));
+
+        window.resets_at = Some(1_000 + (2 * 60 + 15) * 60);
+        assert_eq!(
+            window.format_summary(1_000),
+            "Codex · 5 hours: 75% left (resets in 2h 15m)"
+        );
+
+        window.resets_at = Some(1_000 + (3 * 24 + 4) * 3600);
+        assert_eq!(
+            window.format_reset(1_000).as_deref(),
+            Some("resets in 3d 4h")
+        );
     }
 }

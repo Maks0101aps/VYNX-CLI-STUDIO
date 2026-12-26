@@ -96,6 +96,7 @@ export component MainWindow inherits Window {
     callback search();
     callback new-chat();
 
+    in property <string> app-version: "0.4.1";
     in property <string> project-path: "";
     in property <string> project-name: "";
     in property <string> trust-label: "";
@@ -956,7 +957,7 @@ export component MainWindow inherits Window {
                 Icon { glyph: Icons.shield; size: 14px; tint: root.trust-color; }
                 Note { text: root.trust-can-grant ? "Approval required" : root.trust-can-revoke ? "Project trusted" : "Safe permissions"; }
                 Rectangle { width: 1px; Rectangle { height: 14px; background: #454545; } }
-                Note { text: "VYNX  0.4.0"; }
+                Note { text: "VYNX  " + root.app-version; }
             }
         }
     }

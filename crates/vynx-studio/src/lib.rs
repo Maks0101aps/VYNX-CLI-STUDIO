@@ -1,4 +1,4 @@
-//! VYNX Studio — Slint GUI for VYNX (release 0.4.0).
+//! VYNX Studio — Slint GUI for VYNX (release 0.4.1).
 //!
 //! Nine views (chat, team, diagnostics, models & roles, history, trust,
 //! token usage, access check, switch project) run through the shared
@@ -107,6 +107,7 @@ fn sync_search(window: &MainWindow, state: &StudioViewState) {
 /// after a successful submission.
 fn sync_window(window: &MainWindow, state: &StudioViewState) {
     let badge = state.trust_badge();
+    window.set_app_version(SharedString::from(vynx_core::VYNX_VERSION));
     window.set_project_path(SharedString::from(state.project.display().to_string()));
     window.set_project_name(SharedString::from(state.project_name.clone()));
     window.set_trust_label(SharedString::from(badge.label));
@@ -133,10 +134,8 @@ fn sync_window(window: &MainWindow, state: &StudioViewState) {
     sync_search(window, state);
     window.set_history_detail(SharedString::from(state.history_detail_text()));
     window.set_access_result(SharedString::from(state.access_result.clone()));
-    window.set_merge_label(SharedString::from(state.merge.label_ru()));
-    window.set_default_access_label(SharedString::from(
-        state.selected_default_access().label_ru(),
-    ));
+    window.set_merge_label(SharedString::from(state.merge.label()));
+    window.set_default_access_label(SharedString::from(state.selected_default_access().label()));
     window.set_default_access_index(
         AccessMode::ALL
             .iter()
@@ -346,9 +345,13 @@ pub fn run(project_arg: Option<PathBuf>) -> Result<(), slint::PlatformError> {
     // Navigation across the 9 sections.
     {
         let weak_for_tab = window.as_weak();
+        let sender = sender.clone();
         window.on_select_tab(move |index| {
             let clamped = index.max(0) as usize;
-            with_ui_state(|st| st.tab = clamped.min(MENU_LABELS.len() - 1));
+            let auto_cmd = with_ui_state(|st| st.on_tab_selected(clamped)).flatten();
+            if let Some(cmd) = auto_cmd {
+                send_command(&sender, cmd);
+            }
             if let Some(window) = weak_for_tab.upgrade() {
                 window.set_tab(clamped.min(MENU_LABELS.len() - 1) as i32);
                 sync_from_storage(&window);

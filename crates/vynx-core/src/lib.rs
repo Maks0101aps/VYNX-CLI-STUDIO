@@ -13,9 +13,8 @@ pub mod store;
 pub mod trust;
 pub mod worktree;
 
-/// Display version of VYNX (Cargo requires three-part SemVer, so the
-/// user-facing version is stored in a separate constant).
-pub const VYNX_VERSION: &str = "0.4.0.1";
+/// Display version of VYNX, sourced directly from workspace Cargo.toml.
+pub const VYNX_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub use error::VynxError;
 pub use model::{

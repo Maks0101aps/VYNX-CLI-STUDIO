@@ -42,6 +42,8 @@ pub enum Command {
         #[arg(long, default_value = ".")]
         project: PathBuf,
     },
+    /// Query remaining account quotas via installed official CLIs
+    Quota(DoctorArgs),
     /// Check whether Codex, Antigravity, and OpenCode are installed and runnable
     Doctor(DoctorArgs),
     /// Show detected agents and launch status

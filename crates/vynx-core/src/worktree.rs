@@ -794,14 +794,14 @@ pub fn prune_orphans(
 pub fn merge_report_lines(report: &MergeReport) -> Vec<String> {
     let mut lines = vec![format!(
         "Merge results: {} (strategy {}) · base {}",
-        report.status.label_ru(),
+        report.status.label(),
         report.strategy.as_str(),
         short_commit(&report.base_commit)
     )];
     for step in &report.steps {
         let mut line = format!(
             "  {} step {}. {} · {} · branch {}",
-            step.status.label_ru(),
+            step.status.label(),
             step.step_index,
             step.role,
             step.branch,

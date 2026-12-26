@@ -180,6 +180,7 @@ pub struct StudioViewState {
     pub history_selected: usize,
     pub usage_rows: Vec<UsageRow>,
     pub quota_rows: Vec<QuotaRow>,
+    pub quotas_requested: bool,
 
     // Access check
     pub access_provider: usize,
@@ -278,6 +279,7 @@ impl StudioViewState {
             history_selected: 0,
             usage_rows: Vec::new(),
             quota_rows: default_quota_rows(),
+            quotas_requested: false,
             access_provider: 0,
             access_result: String::new(),
         }
@@ -404,6 +406,7 @@ impl StudioViewState {
     }
 
     pub fn mark_quotas_checking(&mut self) -> Command {
+        self.quotas_requested = true;
         for row in &mut self.quota_rows {
             row.state_label = "checking…".to_string();
             row.state_rgb = CYAN;
@@ -414,6 +417,15 @@ impl StudioViewState {
         Command::RefreshQuotas {
             configs: self.configs.clone(),
         }
+    }
+
+    /// Switch active tab; automatically requests quotas on first visit to Token Stats.
+    pub fn on_tab_selected(&mut self, index: usize) -> Option<Command> {
+        self.tab = index.min(MENU_LABELS.len() - 1);
+        if self.tab == TAB_USAGE && !self.quotas_requested {
+            return Some(self.mark_quotas_checking());
+        }
+        None
     }
 
     pub fn selected_default_access(&self) -> AccessMode {
@@ -446,12 +458,12 @@ impl StudioViewState {
                 } else if record.isolated {
                     "isolated worktree".to_string()
                 } else {
-                    record.kind.label_ru().to_string()
+                    record.kind.label().to_string()
                 };
                 RunRow {
                     id: short_id(&record.id),
                     task: record.task.clone(),
-                    status: record.status.label_ru().to_string(),
+                    status: record.status.label().to_string(),
                     status_rgb: status_rgb(record.status),
                     mode,
                     duration: record
@@ -531,7 +543,7 @@ impl StudioViewState {
             body: task.to_string(),
             meta: format!(
                 "{} · {} · {}",
-                access.label_ru(),
+                access.label(),
                 if self.isolated {
                     "worktree"
                 } else {
@@ -673,7 +685,7 @@ impl StudioViewState {
         let all = MergeStrategy::ALL;
         let idx = all.iter().position(|m| *m == self.merge).unwrap_or(0);
         self.merge = all[(idx + 1) % all.len()];
-        self.status_text = format!("Worktree merge: {}", self.merge.label_ru());
+        self.status_text = format!("Worktree merge: {}", self.merge.label());
     }
 
     pub fn toggle_isolated(&mut self) {
@@ -735,7 +747,7 @@ impl StudioViewState {
         let next = all[(idx + 1) % all.len()];
         self.project_config.default_access = Some(next);
         self.dirty_config = true;
-        self.status_text = format!("Default access: {}", next.label_ru());
+        self.status_text = format!("Default access: {}", next.label());
         next
     }
 
@@ -768,8 +780,8 @@ impl StudioViewState {
         let mut out = format!(
             "ID: {}\nStatus: {} · {}\nProject: {}\nTask: {}\nStarted: {}\nDuration: {}\n",
             record.id,
-            record.status.label_ru(),
-            record.kind.label_ru(),
+            record.status.label(),
+            record.kind.label(),
             record.project.path,
             record.task,
             record.started_at,
@@ -787,7 +799,7 @@ impl StudioViewState {
                 step.index,
                 step.role,
                 step.agent.title(),
-                step.status.label_ru()
+                step.status.label()
             ));
             if let Some(resp) = &step.final_response {
                 out.push_str(&format!("{resp}\n"));
@@ -815,8 +827,8 @@ impl StudioViewState {
         if let Some(merge) = &record.merge {
             out.push_str(&format!(
                 "\nMerge: {} · {}\n",
-                merge.strategy.label_ru(),
-                merge.status.label_ru()
+                merge.strategy.label(),
+                merge.status.label()
             ));
             if !merge.conflicts.is_empty() {
                 out.push_str(&format!("Conflicts: {}\n", merge.conflicts.join(", ")));
@@ -914,7 +926,7 @@ impl StudioViewState {
                 if self.active_purpose == Some(RunPurpose::Team)
                     && let Some(row) = self.team_steps.get_mut(step.index.saturating_sub(1))
                 {
-                    row.status = step.status.label_ru().to_string();
+                    row.status = step.status.label().to_string();
                     row.status_rgb = status_rgb(step.status);
                     if let Some(resp) = &step.final_response {
                         row.answer.clone_from(resp);
@@ -928,11 +940,11 @@ impl StudioViewState {
                             .final_response
                             .clone()
                             .or_else(|| step.error.clone())
-                            .unwrap_or_else(|| step.status.label_ru().to_string()),
+                            .unwrap_or_else(|| step.status.label().to_string()),
                         meta: step
                             .duration_ms
                             .map(format_duration)
-                            .unwrap_or_else(|| step.status.label_ru().to_string()),
+                            .unwrap_or_else(|| step.status.label().to_string()),
                     });
                 }
                 if self.active_purpose == Some(RunPurpose::Chat)
@@ -951,7 +963,7 @@ impl StudioViewState {
             } if self.is_active(run_id) => {
                 self.busy = false;
                 self.active_run_id = None;
-                let label = format!("{} · {}", record.status.label_ru(), short_id(&record.id));
+                let label = format!("{} · {}", record.status.label(), short_id(&record.id));
                 self.active_run_label = label.clone();
                 if let Some(err) = exec_error.as_ref().or(record.error.as_ref()) {
                     self.status_text = format!("{label}: {err}");
@@ -967,9 +979,9 @@ impl StudioViewState {
                             step.final_response
                                 .clone()
                                 .or_else(|| step.error.clone())
-                                .unwrap_or_else(|| record.status.label_ru().to_string())
+                                .unwrap_or_else(|| record.status.label().to_string())
                         } else {
-                            record.status.label_ru().to_string()
+                            record.status.label().to_string()
                         };
                         self.answer_text.clone_from(&body);
                         self.chat_lines.push(ChatLine {
@@ -994,11 +1006,11 @@ impl StudioViewState {
                             .steps
                             .last()
                             .and_then(|s| s.final_response.clone())
-                            .unwrap_or_else(|| record.status.label_ru().to_string());
+                            .unwrap_or_else(|| record.status.label().to_string());
                         self.access_result = format!(
                             "{} · {}\n{}",
                             provider.title(),
-                            record.status.label_ru(),
+                            record.status.label(),
                             answer
                         );
                     }
@@ -1088,14 +1100,7 @@ impl StudioViewState {
                             row.summary = report
                                 .windows
                                 .iter()
-                                .map(|w| {
-                                    format!(
-                                        "{} · {}: {:.0}% left",
-                                        w.group,
-                                        w.label,
-                                        w.remaining_percent()
-                                    )
-                                })
+                                .map(|w| w.format_summary(report.fetched_at))
                                 .collect::<Vec<_>>()
                                 .join("   |   ");
                             row.detail = report.note.clone().unwrap_or_default();
@@ -1182,7 +1187,7 @@ fn team_rows(config: &ProjectConfig) -> Vec<StepRow> {
             index: idx + 1,
             name: step.effective_name(),
             agent: step.agent.title().to_string(),
-            access: step.effective_access().label_ru().to_string(),
+            access: step.effective_access().label().to_string(),
             status: "pending".to_string(),
             status_rgb: MUTED,
             answer: String::new(),
@@ -1735,5 +1740,50 @@ mod tests {
         });
         assert!(state.access_result.contains("Antigravity"));
         assert!(state.access_result.contains("OK"));
+    }
+
+    #[test]
+    fn quota_tab_auto_refreshes_once_and_updates_rows() {
+        let mut state = empty_state();
+        assert!(!state.quotas_requested);
+        // Opening another tab does not trigger quota fetch.
+        assert!(state.on_tab_selected(TAB_HISTORY).is_none());
+        // First visit to Token Stats triggers RefreshQuotas automatically.
+        let cmd = state.on_tab_selected(TAB_USAGE);
+        assert!(matches!(cmd, Some(Command::RefreshQuotas { .. })));
+        assert!(state.quotas_requested);
+        assert_eq!(state.quota_rows[0].state_label, "checking…");
+        // Second visit does not re-trigger automatically.
+        assert!(state.on_tab_selected(TAB_USAGE).is_none());
+
+        state.apply_event(&AppEvent::QuotaUpdated {
+            provider: ProviderId::Codex,
+            outcome: Ok(vynx_agents::QuotaReport {
+                provider: ProviderId::Codex,
+                plan: Some("ChatGPT Plus".into()),
+                note: Some("Extra credits: 10.".into()),
+                windows: vec![vynx_agents::QuotaWindow {
+                    id: "codex-primary".into(),
+                    group: "Codex".into(),
+                    label: "5 hours".into(),
+                    used_percent: 20.0,
+                    resets_at: Some(1_000 + 90 * 60),
+                }],
+                fetched_at: 1_000,
+            }),
+        });
+        state.apply_event(&AppEvent::QuotaUpdated {
+            provider: ProviderId::Antigravity,
+            outcome: Err("not logged in".into()),
+        });
+
+        assert_eq!(state.quota_rows[0].state_label, "ChatGPT Plus");
+        assert!(state.quota_rows[0].summary.contains("80% left"));
+        assert!(state.quota_rows[0].summary.contains("resets in 1h 30m"));
+        assert_eq!(state.quota_rows[0].detail, "Extra credits: 10.");
+
+        assert_eq!(state.quota_rows[1].state_label, "unavailable");
+        assert!(state.quota_rows[1].summary.is_empty());
+        assert_eq!(state.quota_rows[1].detail, "not logged in");
     }
 }

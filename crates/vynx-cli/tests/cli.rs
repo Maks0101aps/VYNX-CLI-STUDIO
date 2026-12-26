@@ -3927,3 +3927,82 @@ fn worktrees_prune_removes_orphaned_directories() {
     );
     assert!(!orphan.exists());
 }
+
+#[test]
+fn legacy_gemini_and_agy_aliases_work_in_cli_and_config() {
+    let env = TestEnv::new("legacy-aliases");
+    let fake = fake_binary_json();
+    // Legacy project config using "gemini" key in both providers and team.
+    env.set_project_config(&json!({
+        "version": 1,
+        "default_access": "read-only",
+        "providers": {
+            "gemini": { "binary": fake }
+        },
+        "team": [
+            { "role": "planner", "agent": "gemini" }
+        ]
+    }));
+    let project = env.project_arg();
+
+    // --agent gemini and --agent agy both resolve to ProviderId::Antigravity.
+    for alias in ["gemini", "agy"] {
+        let out = env.run(&[
+            "run",
+            "--agent",
+            alias,
+            "--project",
+            &project,
+            "--json",
+            "alias check",
+        ]);
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "alias={alias}: {}",
+            describe(&out)
+        );
+        let record = stdout_record(&out);
+        assert_eq!(record.steps[0].agent, ProviderId::Antigravity);
+        assert!(
+            record.steps[0]
+                .final_response
+                .as_deref()
+                .unwrap()
+                .contains("FAKE antigravity response")
+        );
+    }
+}
+
+#[test]
+fn quota_command_reports_json_and_text_errors_when_clis_missing() {
+    let env = TestEnv::new("quota-missing");
+    let missing = env.root.join("no-such-cli").to_string_lossy().into_owned();
+    env.set_project_config(&json!({
+        "version": 1,
+        "providers": {
+            "codex": { "binary": missing },
+            "antigravity": { "binary": missing }
+        }
+    }));
+    let project = env.project_arg();
+
+    let out = env.run(&["quota", "--project", &project, "--json"]);
+    assert_eq!(out.status.code(), Some(1), "{}", describe(&out));
+    let items = stdout_json(&out);
+    let arr = items.as_array().unwrap();
+    assert_eq!(arr.len(), 2);
+    assert_eq!(arr[0]["provider"], json!("codex"));
+    assert_eq!(arr[0]["available"], json!(false));
+    assert!(arr[0]["error"].as_str().is_some());
+    assert_eq!(arr[1]["provider"], json!("antigravity"));
+    assert_eq!(arr[1]["available"], json!(false));
+    assert!(arr[1]["error"].as_str().is_some());
+
+    let out = env.run(&["quota", "--project", &project]);
+    assert_eq!(out.status.code(), Some(1), "{}", describe(&out));
+    let body = stdout(&out);
+    assert!(body.contains("VYNX quota"), "{body}");
+    assert!(body.contains("[--] Codex"), "{body}");
+    assert!(body.contains("[--] Antigravity"), "{body}");
+}

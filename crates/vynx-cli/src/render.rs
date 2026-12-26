@@ -48,7 +48,7 @@ pub fn status_badge(status: RunStatus) -> &'static str {
 
 /// Short run mode label: kind, parallelism/worktree.
 pub fn run_mode_label(record: &RunRecord) -> String {
-    let mut parts = vec![record.kind.label_ru().to_string()];
+    let mut parts = vec![record.kind.label().to_string()];
     if record.parallel {
         parts.push("parallel".into());
     } else if record.isolated {
@@ -135,7 +135,7 @@ pub fn print_team_report(record: &RunRecord) {
 /// Token usage suffix for terminal output (only if reported by the CLI).
 pub fn usage_suffix(usage: Option<&vynx_core::Usage>) -> String {
     usage
-        .and_then(|usage| usage.summary_ru())
+        .and_then(|usage| usage.summary())
         .map(|summary| format!(" · tokens: {summary}"))
         .unwrap_or_default()
 }
@@ -222,7 +222,7 @@ pub fn print_summary(record: &RunRecord, run_dir: &Path, team: bool) {
                 step.role,
                 step.agent,
                 step.access,
-                step.status.label_ru(),
+                step.status.label(),
                 details,
                 branch
             );

@@ -105,7 +105,7 @@ impl AccessMode {
         }
     }
 
-    pub fn label_ru(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
             AccessMode::ReadOnly => "read-only",
             AccessMode::WorkspaceWrite => "workspace-write",
@@ -114,7 +114,7 @@ impl AccessMode {
     }
 
     /// Short explanation shown to the user before a run.
-    pub fn description_ru(self) -> &'static str {
+    pub fn description(self) -> &'static str {
         match self {
             AccessMode::ReadOnly => "agent inspects the project and should not modify files",
             AccessMode::WorkspaceWrite => {
@@ -175,7 +175,7 @@ impl MergeStrategy {
         }
     }
 
-    pub fn label_ru(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
             MergeStrategy::Auto => "auto",
             MergeStrategy::Manual => "manual",
@@ -222,7 +222,7 @@ pub enum MergeStatus {
 }
 
 impl MergeStatus {
-    pub fn label_ru(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
             MergeStatus::Merged => "merged",
             MergeStatus::Manual => "manual",
@@ -250,7 +250,7 @@ pub enum RunKind {
 }
 
 impl RunKind {
-    pub fn label_ru(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
             RunKind::Single => "single",
             RunKind::Team => "team",
@@ -271,7 +271,7 @@ pub enum RunStatus {
 }
 
 impl RunStatus {
-    pub fn label_ru(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
             RunStatus::Pending => "pending",
             RunStatus::Running => "running",
@@ -311,7 +311,7 @@ pub enum FailureKind {
 }
 
 impl FailureKind {
-    pub fn label_ru(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
             FailureKind::Quota => "quota",
             FailureKind::Auth => "auth",
