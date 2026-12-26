@@ -1,0 +1,317 @@
+import { LineEdit, Palette, ScrollView } from "std-widgets.slint";
+
+export struct AgentCard {
+    key: string,
+    title: string,
+    detail: string,
+    available: bool,
+    checking: bool,
+}
+
+component ActionButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> primary: false;
+    in property <bool> enabled: true;
+    callback clicked();
+
+    height: 38px;
+    min-width: 104px;
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: !root.enabled ? #2b344a : root.primary ? #8b5cf6 : (touch.has-hover ? #8b5cf6 : #2b344a);
+    background: !root.enabled ? #171c29 : root.primary ? (touch.pressed ? #6d28d9 : touch.has-hover ? #7c3aed : #8b5cf6) : (touch.pressed ? #171c29 : touch.has-hover ? #232b40 : #1b2130);
+    animate background, border-color { duration: 120ms; }
+
+    Text {
+        text: root.label;
+        color: root.enabled ? #e5e7eb : #8b93a7;
+        font-size: 14px;
+        font-weight: root.primary ? 600 : 400;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        clicked => { root.clicked(); }
+    }
+}
+
+component Panel inherits Rectangle {
+    background: #11151f;
+    border-color: #2b344a;
+    border-width: 1px;
+    border-radius: 10px;
+}
+
+export component MainWindow inherits Window {
+    title: "VYNX Studio";
+    preferred-width: 1160px;
+    preferred-height: 760px;
+    min-width: 880px;
+    min-height: 600px;
+    background: #0b0e14;
+
+    in property <string> project-path: "";
+    in property <string> project-name: "";
+    in property <string> trust-label: "";
+    in property <color> trust-color: #fbbf24;
+    in property <bool> trust-can-grant: false;
+    in property <string> status-text: "Загрузка…";
+    in property <string> answer-text: "Выберите задачу и отправьте её агенту.\nПеред записью в проект VYNX проверяет доверие к конфигурации.";
+    in property <bool> busy: false;
+    in property <string> active-run-label: "";
+    in-out property <string> prompt-text: "";
+    in-out property <[AgentCard]> agents: [];
+    in-out property <int> selected-agent: 0;
+
+    callback refresh-probes();
+    callback send-prompt();
+    callback cancel-run();
+    callback grant-trust();
+
+    init => {
+        Palette.color-scheme = ColorScheme.dark;
+    }
+
+    HorizontalLayout {
+        padding: 0;
+        spacing: 0;
+
+        // Левая панель: бренд, проект, доверие и статусы провайдеров.
+        Rectangle {
+            width: 300px;
+            background: #11151f;
+
+            VerticalLayout {
+                padding: 20px;
+                spacing: 14px;
+
+                VerticalLayout {
+                    spacing: 2px;
+                    Text {
+                        text: "VYNX";
+                        color: #a78bfa;
+                        font-size: 28px;
+                        font-weight: 800;
+                        letter-spacing: 3px;
+                    }
+                    Text {
+                        text: "STUDIO · 0.4.0 (шаг 2)";
+                        color: #8b93a7;
+                        font-size: 12px;
+                        letter-spacing: 1px;
+                    }
+                }
+
+                Panel {
+                    background: #171c29;
+                    VerticalLayout {
+                        padding: 12px;
+                        spacing: 5px;
+                        Text {
+                            text: "ПРОЕКТ";
+                            color: #8b93a7;
+                            font-size: 11px;
+                            font-weight: 600;
+                        }
+                        Text {
+                            text: root.project-name == "" ? "—" : root.project-name;
+                            color: #e5e7eb;
+                            font-size: 15px;
+                            font-weight: 600;
+                            overflow: elide;
+                        }
+                        Text {
+                            text: root.project-path;
+                            color: #8b93a7;
+                            font-size: 11px;
+                            wrap: word-wrap;
+                            overflow: elide;
+                        }
+                    }
+                }
+
+                Panel {
+                    background: #171c29;
+                    border-color: root.trust-color;
+                    VerticalLayout {
+                        padding: 12px;
+                        spacing: 8px;
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Rectangle {
+                                width: 10px;
+                                height: 10px;
+                                y: 5px;
+                                border-radius: 5px;
+                                background: root.trust-color;
+                            }
+                            Text {
+                                text: root.trust-label;
+                                color: #e5e7eb;
+                                font-size: 13px;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                                wrap: word-wrap;
+                            }
+                        }
+                        if root.trust-can-grant : ActionButton {
+                            label: "Подтвердить доступ";
+                            primary: true;
+                            clicked => { root.grant-trust(); }
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    Text {
+                        text: "АГЕНТЫ";
+                        color: #8b93a7;
+                        font-size: 11px;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    ActionButton {
+                        label: "Проверить";
+                        min-width: 96px;
+                        height: 30px;
+                        clicked => { root.refresh-probes(); }
+                    }
+                }
+
+                VerticalLayout {
+                    spacing: 8px;
+                    for card[idx] in root.agents : Rectangle {
+                        border-radius: 8px;
+                        border-width: 1px;
+                        border-color: root.selected-agent == idx ? #8b5cf6 : #2b344a;
+                        background: root.selected-agent == idx ? #312659 : #171c29;
+                        min-height: 64px;
+
+                        TouchArea {
+                            clicked => { root.selected-agent = idx; }
+                        }
+
+                        VerticalLayout {
+                            padding: 10px;
+                            spacing: 4px;
+                            HorizontalLayout {
+                                spacing: 8px;
+                                Text {
+                                    text: card.title;
+                                    color: #e5e7eb;
+                                    font-size: 14px;
+                                    font-weight: 600;
+                                }
+                                Rectangle { horizontal-stretch: 1; }
+                                Text {
+                                    text: card.checking ? "проверка…" : card.available ? "доступен" : "нет CLI";
+                                    color: card.checking ? #22d3ee : card.available ? #34d399 : #f87171;
+                                    font-size: 12px;
+                                }
+                            }
+                            Text {
+                                text: card.detail;
+                                color: #8b93a7;
+                                font-size: 11px;
+                                wrap: word-wrap;
+                                overflow: elide;
+                            }
+                        }
+                    }
+                }
+
+                Rectangle { vertical-stretch: 1; }
+
+                Text {
+                    text: "Вкладки «Команда», «История», «Настройки» и статистика появятся на шаге 3.";
+                    color: #8b93a7;
+                    font-size: 11px;
+                    wrap: word-wrap;
+                }
+            }
+        }
+
+        Rectangle {
+            width: 1px;
+            background: #2b344a;
+        }
+
+        // Основная рабочая область.
+        VerticalLayout {
+            padding: 22px;
+            spacing: 14px;
+
+            HorizontalLayout {
+                spacing: 12px;
+                VerticalLayout {
+                    spacing: 2px;
+                    Text {
+                        text: "Чат с агентом";
+                        color: #e5e7eb;
+                        font-size: 22px;
+                        font-weight: 700;
+                    }
+                    Text {
+                        text: root.active-run-label;
+                        color: #22d3ee;
+                        font-size: 12px;
+                    }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                ActionButton {
+                    label: "Остановить (Esc)";
+                    enabled: root.busy;
+                    clicked => { root.cancel-run(); }
+                }
+            }
+
+            Panel {
+                vertical-stretch: 1;
+                ScrollView {
+                    VerticalLayout {
+                        padding: 18px;
+                        Text {
+                            text: root.answer-text;
+                            color: #e5e7eb;
+                            font-size: 14px;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+            }
+
+            Panel {
+                background: #171c29;
+                border-color: root.busy ? #2b344a : #8b5cf6;
+                HorizontalLayout {
+                    padding: 10px;
+                    spacing: 10px;
+                    input := LineEdit {
+                        horizontal-stretch: 1;
+                        placeholder-text: "Опишите задачу для выбранного агента…";
+                        text <=> root.prompt-text;
+                        enabled: !root.busy;
+                        accepted => { root.send-prompt(); }
+                    }
+                    ActionButton {
+                        label: root.busy ? "Выполняется…" : "Отправить";
+                        primary: true;
+                        enabled: !root.busy && root.prompt-text != "";
+                        clicked => { root.send-prompt(); }
+                    }
+                }
+            }
+
+            Text {
+                text: root.status-text;
+                color: #8b93a7;
+                font-size: 12px;
+                wrap: word-wrap;
+            }
+        }
+    }
+}
