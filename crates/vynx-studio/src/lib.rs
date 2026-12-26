@@ -117,6 +117,8 @@ fn sync_window(window: &MainWindow, state: &StudioViewState) {
     window.set_status_text(SharedString::from(state.status_text.clone()));
     window.set_active_run_label(SharedString::from(state.active_run_label.clone()));
     window.set_busy(state.busy);
+    window.set_installing(state.installing());
+    window.set_missing(state.agents.iter().any(|a| !a.available && !a.checking));
     window.set_messages(messages(&state.chat_lines));
     window.set_team_messages(messages(&state.team_lines));
     window.set_team_running(state.active_purpose == Some(vynx_app::RunPurpose::Team));
@@ -177,6 +179,13 @@ fn sync_window(window: &MainWindow, state: &StudioViewState) {
             login_hint: SharedString::from(a.login_hint.clone()),
             available: a.available,
             checking: a.checking,
+            installing: a.installing,
+            install_error: a.install_error.as_str().into(),
+            package: vynx_agents::install::package(a.provider).into(),
+            custom_binary: state
+                .configs
+                .get(&a.provider)
+                .is_some_and(|c| c.binary.is_some()),
         })
         .collect();
     window.set_agents(ModelRc::new(VecModel::from(agents)));
@@ -333,6 +342,55 @@ pub fn run(project_arg: Option<PathBuf>) -> Result<(), slint::PlatformError> {
             }
         });
     }
+
+    // -1 installs the missing agents in order; only known ProviderIds leave the UI.
+    let runtime = owner.as_ref().map(|bridge| bridge.runtime.clone());
+    let weak_install = window.as_weak();
+    window.on_install(move |index| {
+        let Some(window) = weak_install.upgrade() else {
+            return;
+        };
+        let Some(runtime) = runtime.as_ref() else {
+            set_status("Установка недоступна. Перезапустите Studio.".into());
+            sync_from_storage(&window);
+            return;
+        };
+        let Some(queue) = with_ui_state(|st| st.begin_install(index)) else {
+            return;
+        };
+        if queue.is_empty() {
+            return;
+        }
+        sync_from_storage(&window);
+        let weak = window.as_weak();
+        runtime.spawn(async move {
+            for provider in queue {
+                let progress = weak.clone();
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(window) = progress.upgrade() {
+                        set_status(format!("Скачиваю {} CLI из npm…", provider.title()));
+                        sync_from_storage(&window);
+                    }
+                });
+                let result = vynx_agents::install::install_latest(provider).await;
+                let done = weak.clone();
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(window) = done.upgrade() {
+                        let installed = result.is_ok();
+                        with_ui_state(|st| {
+                            st.finish_install(provider, result);
+                            if installed {
+                                send_from_ui(Command::RefreshProbes {
+                                    configs: st.configs.clone(),
+                                });
+                            }
+                        });
+                        sync_from_storage(&window);
+                    }
+                });
+            }
+        });
+    });
 
     // Перепроверка CLI по кнопке.
     {
@@ -641,7 +699,7 @@ pub fn run(project_arg: Option<PathBuf>) -> Result<(), slint::PlatformError> {
                 sync_from_storage(&window);
                 return;
             }
-            let busy = with_ui_state(|st| st.busy).unwrap_or(true);
+            let busy = with_ui_state(|st| st.busy || st.installing()).unwrap_or(true);
             if busy {
                 with_ui_state(|st| {
                     st.status_text = "Смена проекта доступна только в простое запусков".to_string();

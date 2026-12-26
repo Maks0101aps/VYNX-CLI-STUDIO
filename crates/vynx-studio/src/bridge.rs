@@ -26,6 +26,7 @@ impl BridgeSender {
 }
 
 pub struct StudioBridge {
+    pub(crate) runtime: tokio::runtime::Handle,
     cmd_tx: Option<mpsc::UnboundedSender<Command>>,
     worker: Option<JoinHandle<()>>,
 }
@@ -39,8 +40,7 @@ impl StudioBridge {
     where
         F: Fn(AppEvent) + Send + 'static,
     {
-        let (ready_tx, ready_rx) =
-            std::sync::mpsc::channel::<Result<mpsc::UnboundedSender<Command>, String>>();
+        let (ready_tx, ready_rx) = std::sync::mpsc::channel();
         let worker = std::thread::Builder::new()
             .name("vynx-studio-bridge".to_string())
             .spawn(move || {
@@ -73,7 +73,10 @@ impl StudioBridge {
                         }
                     });
 
-                    if ready_tx.send(Ok(out_tx)).is_err() {
+                    if ready_tx
+                        .send(Ok((out_tx, tokio::runtime::Handle::current())))
+                        .is_err()
+                    {
                         // Вызывающая сторона уже не ждёт мост — гасим сразу.
                         let _ = commands.send(Command::Shutdown);
                     }
@@ -86,10 +89,11 @@ impl StudioBridge {
             })
             .map_err(|err| format!("Не удалось создать поток моста: {err}"))?;
 
-        let cmd_tx = ready_rx
+        let (cmd_tx, runtime) = ready_rx
             .recv()
             .map_err(|_| "Поток моста завершился до инициализации".to_string())??;
         Ok(Self {
+            runtime,
             cmd_tx: Some(cmd_tx),
             worker: Some(worker),
         })

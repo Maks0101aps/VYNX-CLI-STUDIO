@@ -49,6 +49,8 @@ pub struct AgentView {
     pub login_hint: String,
     pub available: bool,
     pub checking: bool,
+    pub installing: bool,
+    pub install_error: String,
 }
 
 /// Визуальное описание плашки доверия: текст, RGB-цвет и доступность кнопок.
@@ -225,6 +227,8 @@ impl StudioViewState {
                 login_hint: String::new(),
                 available: false,
                 checking: true,
+                installing: false,
+                install_error: String::new(),
             })
             .collect();
         let team_steps = team_rows(&project_config);
@@ -337,6 +341,44 @@ impl StudioViewState {
         }
     }
 
+    pub fn installing(&self) -> bool {
+        self.agents.iter().any(|agent| agent.installing)
+    }
+
+    pub fn begin_install(&mut self, index: i32) -> Vec<ProviderId> {
+        if self.busy || self.installing() {
+            return Vec::new();
+        }
+        let mut queue = Vec::new();
+        for (i, agent) in self.agents.iter_mut().enumerate() {
+            if agent.checking || !(index == i as i32 || (index == -1 && !agent.available)) {
+                continue;
+            }
+            agent.installing = true;
+            agent.install_error.clear();
+            queue.push(agent.provider);
+        }
+        queue
+    }
+
+    pub fn finish_install(&mut self, provider: ProviderId, result: Result<String, String>) {
+        if let Some(agent) = self
+            .agents
+            .iter_mut()
+            .find(|agent| agent.provider == provider)
+        {
+            agent.installing = false;
+            self.status_text = match result {
+                Ok(version) => format!("{} CLI установлен · {version}", agent.title),
+                Err(message) => {
+                    agent.install_error.clone_from(&message);
+                    format!("{} · {message}", agent.title)
+                }
+            };
+            self.record_activity(self.status_text.clone());
+        }
+    }
+
     pub fn mark_probing(&mut self) -> Command {
         for agent in &mut self.agents {
             agent.checking = true;
@@ -424,6 +466,9 @@ impl StudioViewState {
 
     /// Подготовить одиночный чат-запуск и вернуть команду контроллеру.
     pub fn begin_prompt(&mut self, prompt: &str) -> Result<Command, String> {
+        if self.installing() {
+            return Err("Дождитесь окончания установки CLI".into());
+        }
         let task = prompt.trim();
         if task.is_empty() {
             return Err("Введите задачу перед отправкой".to_string());
@@ -477,6 +522,9 @@ impl StudioViewState {
 
     /// Подготовить запуск цепочки ролей (последовательно или параллельно в worktree).
     pub fn begin_team(&mut self, task: &str) -> Result<Command, String> {
+        if self.installing() {
+            return Err("Дождитесь окончания установки CLI".into());
+        }
         let task = task.trim();
         if task.is_empty() {
             return Err("Введите задачу для команды".to_string());
@@ -543,6 +591,9 @@ impl StudioViewState {
 
     /// Проверка реального доступа к агенту (read-only, один короткий запрос).
     pub fn begin_access_check(&mut self, provider: ProviderId) -> Result<Command, String> {
+        if self.installing() {
+            return Err("Дождитесь окончания установки CLI".into());
+        }
         if self.busy {
             return Err("Уже выполняется запуск — подождите".to_string());
         }
@@ -780,6 +831,13 @@ impl StudioViewState {
                     agent.checking = false;
                     agent.available = status.available;
                     agent.login_hint = status.login_hint.clone();
+                    if let Some(binary) = status.binary.as_deref()
+                        && vynx_agents::install::managed_binary(agent.provider).as_deref()
+                            == Some(Path::new(binary))
+                        && let Some(command) = vynx_agents::install::login_command(agent.provider)
+                    {
+                        agent.login_hint = command;
+                    }
                     agent.state_label = if status.available {
                         format!(
                             "готов · {}",
@@ -1106,6 +1164,33 @@ mod tests {
                 TrustState::NotRequired,
             ),
         )
+    }
+
+    #[test]
+    fn install_queue_skips_available_agents_and_guards_running_tasks() {
+        let mut state = empty_state();
+        assert!(state.begin_install(-1).is_empty());
+        for agent in &mut state.agents {
+            agent.checking = false;
+        }
+        state.agents[0].available = true;
+        assert!(state.begin_install(20).is_empty());
+        assert_eq!(
+            state.begin_install(-1),
+            [ProviderId::Gemini, ProviderId::Opencode]
+        );
+        assert!(state.begin_install(1).is_empty());
+        assert!(state.begin_prompt("тест").is_err());
+        state.finish_install(ProviderId::Gemini, Err("ошибка сети".into()));
+        assert!(state.installing());
+        assert_eq!(state.agents[1].install_error, "ошибка сети");
+        state.finish_install(ProviderId::Opencode, Ok("2.0.0".into()));
+        assert!(!state.installing());
+        assert_eq!(state.begin_install(0), [ProviderId::Codex]);
+        state.finish_install(ProviderId::Codex, Err("обновление прервано".into()));
+        assert!(state.agents[0].available);
+        state.begin_prompt("тест").unwrap();
+        assert!(state.begin_install(2).is_empty());
     }
 
     #[test]

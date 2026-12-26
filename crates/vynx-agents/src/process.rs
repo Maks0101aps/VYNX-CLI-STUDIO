@@ -4,7 +4,6 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
-use tokio::process::Command;
 use tokio::sync::{mpsc, watch};
 use vynx_core::config::ProviderConfig;
 use vynx_core::{AccessMode, FailureKind, ProviderId, RunStatus, Usage};
@@ -12,6 +11,7 @@ use vynx_core::{AccessMode, FailureKind, ProviderId, RunStatus, Usage};
 use crate::adapter::{AgentError, InvocationContext, VersionCompatibility};
 use crate::adapter_for;
 use crate::classify::classify_failure;
+use crate::install::{agent_command, managed_binary};
 use crate::parser::{AgentEvent, clean_text, shorten, strip_ansi};
 use crate::process_tree::ProcessTree;
 
@@ -107,12 +107,17 @@ pub fn resolve_binary(
     config: &ProviderConfig,
 ) -> Result<PathBuf, AgentError> {
     let adapter = adapter_for(provider);
-    let requested = config
+    let configured = config
         .binary
         .as_deref()
         .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .unwrap_or_else(|| adapter.default_program());
+        .filter(|value| !value.is_empty());
+    if configured.is_none()
+        && let Some(binary) = managed_binary(provider)
+    {
+        return Ok(binary);
+    }
+    let requested = configured.unwrap_or_else(|| adapter.default_program());
     which::which(requested).map_err(|_| AgentError::NotFound {
         provider,
         reason: format!(
@@ -213,8 +218,8 @@ pub async fn probe(provider: ProviderId, config: &ProviderConfig) -> ProviderSta
     }
 }
 
-async fn probe_version(binary: &Path) -> Result<String, String> {
-    let future = Command::new(binary)
+pub(crate) async fn probe_version(binary: &Path) -> Result<String, String> {
+    let future = agent_command(binary)
         .arg("--version")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -312,7 +317,7 @@ pub async fn run_agent(req: AgentRunRequest) -> StepOutcome {
     // Job Object на Windows / отдельная группа процессов на Unix, чтобы
     // остановка завершала и внуков, которых запустил агент.
     let mut tree = ProcessTree::prepare();
-    let mut command = Command::new(&binary);
+    let mut command = agent_command(&binary);
     command
         .args(&invocation.args)
         .current_dir(&req.project)

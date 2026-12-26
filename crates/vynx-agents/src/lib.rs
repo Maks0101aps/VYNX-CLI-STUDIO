@@ -8,6 +8,7 @@ pub mod adapter;
 pub mod classify;
 pub mod codex;
 pub mod gemini;
+pub mod install;
 pub mod opencode;
 pub mod parser;
 pub mod process;

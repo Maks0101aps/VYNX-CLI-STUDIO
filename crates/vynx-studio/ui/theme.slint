@@ -1,12 +1,12 @@
 import { Icon, Icons } from "icons.slint";
 
 export global Theme {
-    out property <color> canvas: #161616;
-    out property <color> sidebar: #282828;
-    out property <color> line: #303030;
-    out property <color> muted: #a4a4a4;
-    out property <color> text: #e8e8e8;
-    out property <color> accent: #efb652;
+    out property <color> canvas: #151517;
+    out property <color> sidebar: #202023;
+    out property <color> line: #2b2b2e;
+    out property <color> muted: #a3a3aa;
+    out property <color> text: #e4e4e8;
+    out property <color> accent: #efbd78;
     in-out property <string> hint;
     in-out property <length> rail-hint-y;
 }
@@ -56,8 +56,8 @@ export component Tool inherits Rectangle {
     callback clicked();
     width: size;
     height: size;
-    border-radius: 7px;
-    background: area.pressed ? #505050 : active ? #414141 : area.has-hover ? #373737 : transparent;
+    border-radius: 6px;
+    background: area.pressed ? #505050 : active ? #343438 : area.has-hover ? #2d2d31 : transparent;
     animate background { duration: 90ms; }
     Icon {
         glyph: root.glyph;
@@ -72,10 +72,10 @@ export component TabButton inherits Rectangle {
     in property <string> label;
     in property <bool> active;
     callback clicked();
-    height: 28px;
+    height: 26px;
     horizontal-stretch: 0;
-    border-radius: 7px;
-    background: active ? #3b3b3b : area.has-hover ? #292929 : transparent;
+    border-radius: 6px;
+    background: active ? #2c2c30 : area.has-hover ? #232326 : transparent;
     HorizontalLayout {
         padding-left: 10px; padding-right: 10px;
         spacing: 7px;
@@ -84,7 +84,7 @@ export component TabButton inherits Rectangle {
         Text {
             text: root.label;
             font-size: 12px;
-            font-weight: 600;
+            font-weight: root.active ? 500 : 400;
             color: root.active ? Theme.text : Theme.muted;
             vertical-alignment: center;
         }
@@ -93,12 +93,12 @@ export component TabButton inherits Rectangle {
 }
 
 export component Panel inherits Rectangle {
-    in property <color> bg: #1e1e1e;
-    in property <color> border: #333333;
+    in property <color> bg: #1b1b1e;
+    in property <color> border: #2c2c30;
     background: root.bg;
     border-width: 1px;
     border-color: root.border;
-    border-radius: 10px;
+    border-radius: 8px;
 }
 
 export component ActionButton inherits Rectangle {
@@ -110,7 +110,7 @@ export component ActionButton inherits Rectangle {
     callback clicked();
     width: button-width;
     height: button-height;
-    border-radius: 7px;
+    border-radius: 6px;
     border-width: 1px;
     border-color: !enabled ? #303030 : primary ? #505050 : touch.has-hover ? #555 : #404040;
     background: !enabled ? #222 : primary ? (touch.pressed ? #bbb : touch.has-hover ? #fff : #e5e5e5)
@@ -131,11 +131,11 @@ export component Field inherits Rectangle {
     in property <bool> search;
     in property <bool> enabled: true;
     callback edited();
-    height: search ? 33px : 36px;
+    height: search ? 30px : 34px;
     border-radius: 8px;
     border-width: 1px;
     border-color: input.has-focus ? #696969 : search ? transparent : #3c3c3c;
-    background: search ? #343434 : #171717;
+    background: search ? #2a2a2e : #17171a;
     forward-focus: input;
     HorizontalLayout {
         padding-left: 10px;
@@ -178,4 +178,28 @@ export component Tag inherits Rectangle {
         padding-left: 9px; padding-right: 9px;
         Text { text: root.text; color: root.tint; font-size: 12px; font-weight: 600; vertical-alignment: center; }
     }
+}
+
+export component DownloadButton inherits Rectangle {
+    in property <bool> update;
+    in property <bool> working;
+    in property <bool> enabled;
+    in property <string> hint;
+    callback clicked();
+    width: working || update ? 99px : 88px;
+    height: 26px;
+    border-radius: 6px;
+    border-width: 1px;
+    border-color: hit.has-hover ? #846841 : #45403a;
+    background: hit.has-hover ? #393026 : #2b2723;
+    opacity: enabled || working ? 1 : 0.5;
+    HorizontalLayout {
+        alignment: center; spacing: 5px;
+        Icon { glyph: root.update || root.working ? Icons.refresh : Icons.download; tint: Theme.accent; size: 14px; }
+        Text {
+            text: root.working ? "Загрузка…" : root.update ? "Обновить" : "Скачать";
+            color: Theme.accent; font-size: 12px; vertical-alignment: center;
+        }
+    }
+    hit := Hit { hint: root.hint; enabled: root.enabled; clicked => { root.clicked(); } }
 }

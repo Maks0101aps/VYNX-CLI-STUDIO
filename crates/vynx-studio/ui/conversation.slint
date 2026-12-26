@@ -22,13 +22,13 @@ export component Conversation inherits Rectangle {
         spacing: 4px;
         HorizontalLayout {
             alignment: center;
-            Mark { size: 46px; }
+            Mark { size: 35px; }
         }
         Label {
             height: 48px;
             text: root.team ? "Задача для команды" : "С чего начнём?";
-            font-size: 24px;
-            font-weight: 600;
+            font-size: 22px;
+            font-weight: 500;
             horizontal-alignment: center;
         }
         Rectangle { height: 12px; }
@@ -37,12 +37,16 @@ export component Conversation inherits Rectangle {
             { glyph: Icons.code, title: "Проверить изменения в коде", prompt: "Проверь текущий git diff. Найди возможные ошибки и предложи исправления." },
             { glyph: Icons.list, title: "Составить план реализации", prompt: "Составь пошаговый план реализации следующей задачи: " }
         ] : Rectangle {
-            height: 42px; border-radius: 9px;
-            background: over.has-hover ? #2a2a2a : #1e1e1e;
+            height: 39px; border-radius: 7px;
+            background: over.has-hover ? #222226 : transparent;
+            Rectangle {
+                y: parent.height; x: 12px; width: parent.width - 24px;
+                height: 1px; background: Theme.line;
+            }
             animate background { duration: 100ms; }
             HorizontalLayout {
                 padding-left: 14px; padding-right: 14px; spacing: 12px;
-                Icon { glyph: item.glyph; tint: #bcbcbc; }
+                Icon { glyph: item.glyph; tint: over.has-hover ? Theme.accent : #aaaab2; size: 16px; }
                 Label { text: item.title; horizontal-stretch: 1; color: over.has-hover ? #fff : #d3d3d3; }
                 Icon { glyph: Icons.arrow; size: 15px; tint: over.has-hover ? Theme.accent : #888; }
             }
@@ -95,6 +99,7 @@ export component Composer inherits Panel {
     in property <bool> team;
     in property <bool> busy;
     in property <bool> isolated;
+    in property <bool> installing;
     in property <bool> parallel;
     in property <string> agent;
     in property <[string]> names;
@@ -103,10 +108,10 @@ export component Composer inherits Panel {
     callback submit();
     callback stop();
     forward-focus: input;
-    height: 110px;
-    bg: #1f1f1f;
-    border: input.has-focus ? #656565 : #383838;
-    border-radius: 15px;
+    height: 98px;
+    bg: #1c1c20;
+    border: input.has-focus ? #64646c : #35353b;
+    border-radius: 12px;
     animate border-color { duration: 100ms; }
     VerticalLayout {
         padding: 10px;
@@ -138,7 +143,7 @@ export component Composer inherits Panel {
                         }
                     }
                     key-pressed(e) => {
-                        if (e.text == Key.Return && !e.modifiers.shift && !root.busy) {
+                        if (e.text == Key.Return && !e.modifiers.shift && !root.busy && !root.installing) {
                             if (root.text != "") { root.submit(); }
                             return accept;
                         }
@@ -218,12 +223,12 @@ export component Composer inherits Panel {
             if root.team : Note { text: "Команда"; font-weight: 600; }
             Rectangle {
                 width: 34px; height: 34px; border-radius: 17px;
-                background: !send.enabled ? #3b3b3b : send.has-hover ? #fff : #e7e7e7;
+                background: !send.enabled ? #34343a : send.has-hover ? #fff1ce : Theme.accent;
                 if !root.busy : Icon { glyph: Icons.send; size: 19px; tint: send.enabled ? #171717 : #acacac; }
                 if root.busy : Rectangle { width: 11px; height: 11px; border-radius: 2px; background: #171717; }
                 send := Hit {
                     hint: root.busy ? "Остановить запуск" : "Enter — отправить, Shift+Enter — новая строка";
-                    enabled: root.busy || root.text != "";
+                    enabled: root.busy || (!root.installing && root.text != "");
                     clicked => { if (root.busy) { root.stop(); } else { root.submit(); } }
                 }
             }
