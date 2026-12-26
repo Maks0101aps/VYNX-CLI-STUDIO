@@ -5,18 +5,16 @@ use std::str::FromStr;
 use std::time::{Duration, Instant};
 
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
-use tokio::sync::watch;
 use vynx_agents::{AgentEvent, ProviderStatus, RunEvent, strip_ansi};
+use vynx_app::AppEvent;
+use vynx_app::ops::{self, load_project_bundle};
+pub use vynx_app::{RunPurpose, RunSpec};
 
 use super::input::TextInput;
-use crate::commands::{canonical_project, provider_cfg};
 use crate::render::{display_path, short_text};
-use vynx_core::config::{
-    GlobalConfig, ProjectConfig, ProviderConfig, TeamStepConfig, global_config_path,
-    load_global_config, load_project_config, project_config_path, resolved_providers,
-    save_project_config,
-};
-use vynx_core::trust::{self, TrustState, TrustStore};
+use vynx_app::helpers::{canonical_project, provider_cfg};
+use vynx_core::config::{ProjectConfig, ProviderConfig};
+use vynx_core::trust::{self, TrustState};
 use vynx_core::worktree;
 use vynx_core::{
     AccessMode, MergeStrategy, ProviderId, RunKind, RunRecord, RunStatus, RunStore, StepRecord,
@@ -49,69 +47,24 @@ pub enum Focus {
     Content,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum RunPurpose {
-    Chat,
-    Team,
-    AccessCheck(ProviderId),
-}
-
-#[derive(Debug, Clone)]
-pub struct RunSpec {
-    pub id: String,
-    pub purpose: RunPurpose,
-    pub project: PathBuf,
-    pub configs: BTreeMap<ProviderId, ProviderConfig>,
-    /// Пусто для одиночного запуска; иначе план цепочки.
-    pub team: Vec<TeamStepConfig>,
-    pub task: String,
-    pub provider: ProviderId,
-    pub model: Option<String>,
-    pub access: AccessMode,
-    /// Изолированный запуск в worktree (одиночный агент или параллельная команда).
-    pub isolated: bool,
-    /// Независимые шаги команды параллельно.
-    pub parallel: bool,
-    /// Максимум одновременно выполняемых шагов.
-    pub jobs: usize,
-    /// Стратегия сведения результатов worktree.
-    pub merge: MergeStrategy,
-    pub cancel: watch::Receiver<bool>,
-    /// Отмена одного шага: `Some(номер шага с 1)`.
-    pub cancel_step: watch::Receiver<Option<usize>>,
-}
-
+/// Локальные намерения UI, которые `tui::mod` переводит в команды контроллера `vynx-app`.
 #[derive(Debug)]
 pub enum AppCommand {
     RefreshProbes,
     StartRun(RunSpec),
+    CancelRun {
+        run_id: String,
+    },
+    /// Остановить один шаг (`step` — номер шага с 1).
+    CancelStep {
+        run_id: String,
+        step: usize,
+    },
     Quit,
 }
 
-#[derive(Debug)]
-pub enum TuiMsg {
-    ProbeFinished(Box<ProviderStatus>),
-    RunPrepared {
-        run_id: String,
-    },
-    StepStarted {
-        run_id: String,
-        index: usize,
-    },
-    StepFinished {
-        run_id: String,
-        step: Box<StepRecord>,
-    },
-    RunEvent {
-        run_id: String,
-        event: RunEvent,
-    },
-    RunCompleted {
-        run_id: String,
-        record: Box<RunRecord>,
-        exec_error: Option<String>,
-    },
-}
+/// События от контроллера `vynx-app` (прежний `TuiMsg`).
+pub type TuiMsg = AppEvent;
 
 #[derive(Debug, Clone)]
 pub enum ProbeView {
@@ -171,9 +124,6 @@ pub struct StepLive {
 pub struct ActiveRun {
     pub id: String,
     pub purpose: RunPurpose,
-    pub cancel_tx: watch::Sender<bool>,
-    /// Отмена одного шага (номер шага с 1; `None` — сбросить выбор).
-    pub step_cancel_tx: watch::Sender<Option<usize>>,
     pub parallel: bool,
     /// Выбранный шаг для отмены/подсветки в параллельном режиме.
     pub selected_step: usize,
@@ -491,18 +441,18 @@ impl App {
     }
 
     pub fn refresh_trust(&mut self) {
-        let store = trust::load_trust_store(&self.trust_store_path).unwrap_or_default();
-        self.trust_state = trust::evaluate_trust(&self.project, &self.project_cfg, &store);
+        self.trust_state =
+            ops::evaluate_trust_at(&self.project, &self.project_cfg, &self.trust_store_path);
     }
 
     pub fn reload_history(&mut self) {
-        match self.run_store.list() {
-            Ok(mut records) => {
-                if !self.history_all_projects {
-                    let path = self.project.to_string_lossy().into_owned();
-                    records.retain(|r| r.project.path == path);
-                }
-                records.truncate(100);
+        let filter = if self.history_all_projects {
+            None
+        } else {
+            Some(self.project.as_path())
+        };
+        match ops::list_history(&self.run_store, filter, 100) {
+            Ok(records) => {
                 self.history = records;
                 if self.history_selected >= self.history.len() {
                     self.history_selected = self.history.len().saturating_sub(1);
@@ -841,8 +791,6 @@ impl App {
 
         self.push_user_chat(&text);
         self.chat.history.push(text.clone());
-        let (cancel_tx, cancel_rx) = watch::channel(false);
-        let (step_cancel_tx, step_cancel_rx) = watch::channel(None);
         let spec = RunSpec {
             id: new_run_id(),
             purpose: RunPurpose::Chat,
@@ -857,10 +805,9 @@ impl App {
             parallel: false,
             jobs: 1,
             merge: MergeStrategy::Auto,
-            cancel: cancel_rx,
-            cancel_step: step_cancel_rx,
+            timeout: None,
         };
-        self.begin_active_run(&spec, cancel_tx, step_cancel_tx);
+        self.begin_active_run(&spec);
         vec![AppCommand::StartRun(spec)]
     }
 
@@ -1113,8 +1060,6 @@ impl App {
         let model = provider_cfg(&self.configs, provider).model;
         let access = first.effective_access();
         self.team_input.clear();
-        let (cancel_tx, cancel_rx) = watch::channel(false);
-        let (step_cancel_tx, step_cancel_rx) = watch::channel(None);
         let parallel = self.team_parallel;
         let spec = RunSpec {
             id: new_run_id(),
@@ -1130,10 +1075,9 @@ impl App {
             parallel,
             jobs: 2,
             merge: self.team_merge,
-            cancel: cancel_rx,
-            cancel_step: step_cancel_rx,
+            timeout: None,
         };
-        self.begin_active_run(&spec, cancel_tx, step_cancel_tx);
+        self.begin_active_run(&spec);
         self.team_transcript.push(ChatMessage {
             title: "Вы · задача команде".into(),
             kind: ChatMsgKind::User,
@@ -1247,23 +1191,17 @@ impl App {
     }
 
     fn save_settings(&mut self) {
-        let file = project_config_path(&self.project);
-        let current_bytes = std::fs::read(&file).ok();
-        if current_bytes != self.config_original {
-            self.toast(
-                "Файл .vynx/config.json изменился извне. Смените проект на него и обратно, чтобы перечитать.",
-                true,
-            );
-            return;
-        }
-        match save_project_config(&self.project, &self.project_cfg) {
-            Ok(()) => {
-                self.config_original = std::fs::read(&file).ok();
+        match ops::save_project_config_checked(
+            &self.project,
+            &self.project_cfg,
+            self.config_original.clone(),
+            &self.trust_store_path,
+        ) {
+            Ok(saved) => {
+                self.config_original = saved.original;
+                self.configs = saved.configs;
+                self.trust_state = saved.trust_state;
                 self.dirty_config = false;
-                let global = load_global_config(&global_config_path())
-                    .unwrap_or_else(|_| GlobalConfig::default());
-                self.configs = resolved_providers(&self.project_cfg, &global);
-                self.refresh_trust();
                 if !self.trust_state.allowed() {
                     self.toast(
                         "Настройки сохранены. Новые разрешения требуют доверия — нажмите [g] здесь или откройте пункт 6.",
@@ -1273,7 +1211,7 @@ impl App {
                     self.toast("Настройки сохранены в .vynx/config.json", false);
                 }
             }
-            Err(err) => self.toast(format!("Ошибка сохранения: {err}"), true),
+            Err(err) => self.toast(err, true),
         }
     }
 
@@ -1488,16 +1426,7 @@ impl App {
     }
 
     fn ensure_trusted(&self) -> Result<(), String> {
-        let store = trust::load_trust_store(&self.trust_store_path).map_err(|e| e.to_string())?;
-        let state = trust::evaluate_trust(&self.project, &self.project_cfg, &store);
-        if state.allowed() {
-            Ok(())
-        } else {
-            Err(format!(
-                "Проект не подтверждён ({}). Проверьте разрешения в пункте 6 «Доверие проекту» и нажмите [g].",
-                state.as_str()
-            ))
-        }
+        ops::ensure_trusted(&self.project, &self.project_cfg, &self.trust_store_path)
     }
 
     // -----------------------------------------------------------------------
@@ -1765,48 +1694,22 @@ impl App {
     }
 
     fn grant_trust_now(&mut self) {
-        let path = self.trust_store_path.clone();
-        match trust::load_trust_store(&path) {
-            Ok(mut store) => {
-                trust::grant_trust(&mut store, &self.project, &self.project_cfg);
-                match trust::save_trust_store(&path, &store) {
-                    Ok(()) => {
-                        self.refresh_trust();
-                        self.toast("Доверие к проекту подтверждено", false);
-                    }
-                    Err(err) => self.toast(format!("Не удалось сохранить доверие: {err}"), true),
-                }
+        match ops::grant_trust(&self.trust_store_path, &self.project, &self.project_cfg) {
+            Ok(change) => {
+                self.trust_state = change.state;
+                self.toast(change.message, false);
             }
-            Err(err) => self.toast(
-                format!("Не удалось прочитать хранилище доверия: {err}"),
-                true,
-            ),
+            Err(err) => self.toast(format!("Не удалось изменить доверие: {err}"), true),
         }
     }
 
     fn revoke_trust_now(&mut self) {
-        let path = self.trust_store_path.clone();
-        match trust::load_trust_store(&path) {
-            Ok(mut store) => {
-                let removed = trust::revoke_trust(&mut store, &self.project);
-                if removed && let Err(err) = trust::save_trust_store(&path, &store) {
-                    self.toast(format!("Не удалось сохранить доверие: {err}"), true);
-                    return;
-                }
-                self.refresh_trust();
-                self.toast(
-                    if removed {
-                        "Доверие отозвано"
-                    } else {
-                        "Проект не был в списке доверенных"
-                    },
-                    false,
-                );
+        match ops::revoke_trust(&self.trust_store_path, &self.project, &self.project_cfg) {
+            Ok(change) => {
+                self.trust_state = change.state;
+                self.toast(change.message, false);
             }
-            Err(err) => self.toast(
-                format!("Не удалось прочитать хранилище доверия: {err}"),
-                true,
-            ),
+            Err(err) => self.toast(format!("Не удалось изменить доверие: {err}"), true),
         }
     }
 
@@ -1820,8 +1723,6 @@ impl App {
             return Vec::new();
         }
         let task = "Reply with OK only. Do not use tools or read files.".to_string();
-        let (cancel_tx, cancel_rx) = watch::channel(false);
-        let (step_cancel_tx, step_cancel_rx) = watch::channel(None);
         let spec = RunSpec {
             id: new_run_id(),
             purpose: RunPurpose::AccessCheck(provider),
@@ -1836,11 +1737,10 @@ impl App {
             parallel: false,
             jobs: 1,
             merge: MergeStrategy::Auto,
-            cancel: cancel_rx,
-            cancel_step: step_cancel_rx,
+            timeout: None,
         };
         self.access_result = None;
-        self.begin_active_run(&spec, cancel_tx, step_cancel_tx);
+        self.begin_active_run(&spec);
         vec![AppCommand::StartRun(spec)]
     }
 
@@ -1848,12 +1748,7 @@ impl App {
     // Живой цикл запуска и события движка
     // -----------------------------------------------------------------------
 
-    fn begin_active_run(
-        &mut self,
-        spec: &RunSpec,
-        cancel_tx: watch::Sender<bool>,
-        step_cancel_tx: watch::Sender<Option<usize>>,
-    ) {
+    fn begin_active_run(&mut self, spec: &RunSpec) {
         let steps = if spec.team.is_empty() {
             vec![StepLive {
                 agent: spec.provider,
@@ -1877,8 +1772,6 @@ impl App {
         self.active_run = Some(ActiveRun {
             id: spec.id.clone(),
             purpose: spec.purpose.clone(),
-            cancel_tx,
-            step_cancel_tx,
             parallel: spec.parallel,
             selected_step: 0,
             started: Instant::now(),
@@ -1890,15 +1783,15 @@ impl App {
     }
 
     pub fn cancel_active_run(&mut self) -> Vec<AppCommand> {
-        if let Some(run) = &self.active_run {
-            let _ = run.cancel_tx.send(true);
+        if let Some(run_id) = self.active_run.as_ref().map(|r| r.id.clone()) {
             self.toast("Останавливаю агента…", false);
+            return vec![AppCommand::CancelRun { run_id }];
         }
         Vec::new()
     }
 
     /// Остановить один шаг активного запуска (в параллельном режиме остальные
-    /// шаги продолжают работу).
+    /// шаги продолжают работу). Отмена уходит командой контроллеру `vynx-app`.
     pub fn cancel_step(&mut self, index: usize) -> Vec<AppCommand> {
         let Some(run) = self.active_run.as_ref() else {
             return Vec::new();
@@ -1910,10 +1803,13 @@ impl App {
             self.toast("Выбранный шаг сейчас не выполняется", true);
             return Vec::new();
         }
+        let run_id = run.id.clone();
         let number = index + 1;
-        let _ = run.step_cancel_tx.send(Some(number));
         self.toast(format!("Останавливаю шаг {number}…"), false);
-        Vec::new()
+        vec![AppCommand::CancelStep {
+            run_id,
+            step: number,
+        }]
     }
 
     pub fn handle_msg(&mut self, msg: TuiMsg) {
@@ -2074,6 +1970,55 @@ impl App {
                     }
                 }
             }
+            AppEvent::TrustUpdated { project, outcome } => {
+                if project != self.project {
+                    return;
+                }
+                match outcome {
+                    Ok(change) => {
+                        self.trust_state = change.state;
+                        self.toast(change.message, false);
+                    }
+                    Err(err) => self.toast(format!("Не удалось изменить доверие: {err}"), true),
+                }
+            }
+            AppEvent::ConfigSaved { project, outcome } => {
+                if project != self.project {
+                    return;
+                }
+                match outcome {
+                    Ok(saved) => {
+                        self.config_original = saved.original;
+                        self.configs = saved.configs;
+                        self.trust_state = saved.trust_state;
+                        self.dirty_config = false;
+                        self.toast("Настройки сохранены в .vynx/config.json", false);
+                    }
+                    Err(err) => self.toast(err, true),
+                }
+            }
+            AppEvent::HistoryLoaded { outcome, .. } => match outcome {
+                Ok(records) => {
+                    self.history = records;
+                    if self.history_selected >= self.history.len() {
+                        self.history_selected = self.history.len().saturating_sub(1);
+                    }
+                }
+                Err(err) => self.toast(format!("Не удалось прочитать историю: {err}"), true),
+            },
+            AppEvent::WorktreesPruned { outcome } => match outcome {
+                Ok(report) if !report.errors.is_empty() => {
+                    self.toast(
+                        format!(
+                            "Очистка worktree завершена с ошибками: {}",
+                            report.errors.len()
+                        ),
+                        true,
+                    );
+                }
+                Ok(_) => {}
+                Err(err) => self.toast(format!("Не удалось очистить worktree: {err}"), true),
+            },
         }
     }
 
@@ -2209,26 +2154,6 @@ impl App {
     }
 }
 
-type ProjectBundle = (
-    ProjectConfig,
-    BTreeMap<ProviderId, ProviderConfig>,
-    Option<Vec<u8>>,
-    TrustState,
-);
-
-fn load_project_bundle(
-    project: &Path,
-    trust_store_path: &Path,
-) -> Result<ProjectBundle, VynxError> {
-    let project_cfg = load_project_config(project)?;
-    let config_original = std::fs::read(project_config_path(project)).ok();
-    let global = load_global_config(&global_config_path())?;
-    let configs = resolved_providers(&project_cfg, &global);
-    let store = trust::load_trust_store(trust_store_path).unwrap_or_else(|_| TrustStore::default());
-    let trust_state = trust::evaluate_trust(project, &project_cfg, &store);
-    Ok((project_cfg, configs, config_original, trust_state))
-}
-
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ProviderUsageRow {
     pub provider: Option<ProviderId>,
@@ -2282,6 +2207,7 @@ pub fn aggregate_usage(records: &[RunRecord], project: &Path) -> Vec<ProviderUsa
 mod tests {
     use super::*;
     use crate::tui::input::wrap_text;
+    use vynx_core::config::{load_project_config, project_config_path};
 
     fn temp_dir(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("vynx-tui-{tag}-{}", new_run_id()));

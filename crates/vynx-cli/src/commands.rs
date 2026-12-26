@@ -51,44 +51,18 @@ pub async fn dispatch(cli: Cli) -> Result<i32, VynxError> {
 // ---------------------------------------------------------------------------
 
 pub(crate) fn canonical_project(path: &Path) -> Result<PathBuf, VynxError> {
-    let absolute = if path.is_absolute() {
-        path.to_path_buf()
-    } else {
-        std::env::current_dir()?.join(path)
-    };
-    let canonical = dunce::canonicalize(&absolute).map_err(|_| VynxError::ProjectNotFound {
-        path: path.to_path_buf(),
-    })?;
-    if !canonical.is_dir() {
-        return Err(VynxError::ProjectNotDir {
-            path: path.to_path_buf(),
-        });
-    }
-    Ok(canonical)
+    vynx_app::helpers::canonical_project(path)
 }
 
 pub(crate) fn project_name(project: &Path, config: &ProjectConfig) -> String {
-    if let Some(name) = config
-        .name
-        .as_deref()
-        .map(str::trim)
-        .filter(|name| !name.is_empty())
-    {
-        return name.to_string();
-    }
-    project
-        .file_name()
-        .and_then(|name| name.to_str())
-        .filter(|name| !name.is_empty())
-        .unwrap_or("project")
-        .to_string()
+    vynx_app::helpers::project_name(project, config)
 }
 
 pub(crate) fn provider_cfg(
     configs: &BTreeMap<ProviderId, ProviderConfig>,
     provider: ProviderId,
 ) -> ProviderConfig {
-    configs.get(&provider).cloned().unwrap_or_default()
+    vynx_app::helpers::provider_cfg(configs, provider)
 }
 
 pub(crate) fn load_configs(
@@ -209,7 +183,7 @@ fn print_access_warning(access: AccessMode, step_label: &str) {
 
 /// Убрать осиротевшие worktree завершённых/пропавших запусков (не мешая итогу).
 pub(crate) fn prune_worktrees_quietly(store: &RunStore) {
-    let _ = worktree::prune_orphans(store, &worktree::worktrees_root(), None);
+    vynx_app::ops::prune_worktrees_quietly(store);
 }
 
 // ---------------------------------------------------------------------------
@@ -508,23 +482,7 @@ async fn cmd_run(args: RunArgs) -> Result<i32, VynxError> {
 // ---------------------------------------------------------------------------
 
 pub(crate) fn safe_slug(text: &str) -> String {
-    let slug: String = text
-        .chars()
-        .map(|ch| {
-            if ch.is_alphanumeric() || ch == '-' || ch == '_' {
-                ch
-            } else {
-                '-'
-            }
-        })
-        .take(32)
-        .collect();
-    let trimmed = slug.trim_matches('-');
-    if trimmed.is_empty() {
-        "step".to_string()
-    } else {
-        trimmed.to_string()
-    }
+    vynx_app::helpers::log_slug(text)
 }
 
 async fn cmd_team_run(args: TeamRunArgs) -> Result<i32, VynxError> {

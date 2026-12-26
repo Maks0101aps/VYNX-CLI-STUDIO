@@ -1,6 +1,6 @@
 //! Интеграционные тесты CLI `vynx` с настоящим дочерним процессом.
 //!
-//! В качестве агентов используется `tests/fixtures/fake_agent.rs`, собранный
+//! В качестве агентов используется `<корень воркспейса>/tests/fixtures/fake_agent.rs`, собранный
 //! через `rustc` во временную папку. Каждый тест работает со своим
 //! `VYNX_HOME` и своей папкой проекта, поэтому тесты не зависят от реальных
 //! установленных CLI и не трогают настоящую историю пользователя.
@@ -31,6 +31,8 @@ fn fake_agent_bin() -> &'static Path {
         });
         let _ = fs::remove_file(&exe);
         let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
             .join("tests")
             .join("fixtures")
             .join("fake_agent.rs");

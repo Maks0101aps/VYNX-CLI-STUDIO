@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/vynx-core",
     "crates/vynx-agents",
+    "crates/vynx-app",
     "crates/vynx-cli",
     "crates/vynx-engine",
 ]
@@ -13,6 +14,7 @@ edition = "2024"
 rust-version = "1.88"
 
 [workspace.dependencies]
+vynx-app = { path = "crates/vynx-app" }
 vynx-engine = { path = "crates/vynx-engine" }
 vynx-core = { path = "crates/vynx-core" }
 vynx-agents = { path = "crates/vynx-agents" }
@@ -20,6 +22,7 @@ vynx-agents = { path = "crates/vynx-agents" }
 chrono = { version = "0.4", features = ["serde"] }
 clap = { version = "4", features = ["derive"] }
 crossterm = "0.28"
+dunce = "1"
 ratatui = "0.29"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

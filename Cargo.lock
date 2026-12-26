@@ -959,18 +959,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "vynx-app"
+version = "0.3.3"
+dependencies = [
+ "dunce",
+ "tokio",
+ "vynx-agents",
+ "vynx-core",
+ "vynx-engine",
+]
+
+[[package]]
 name = "vynx-cli"
 version = "0.3.3"
 dependencies = [
  "chrono",
  "clap",
  "crossterm",
- "dunce",
  "ratatui",
  "serde_json",
  "tokio",
  "unicode-width 0.2.0",
  "vynx-agents",
+ "vynx-app",
  "vynx-core",
  "vynx-engine",
 ]
