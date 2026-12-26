@@ -1,4 +1,4 @@
-# VYNX 0.4.5
+# VYNX 0.5.0
 
 Open CMD, PowerShell, Windows Terminal, or Bash in your project directory and run `vynx` (or `vynx menu`). This launches the full-screen VYNX TUI built on **Ratatui + Crossterm** with arrow-key navigation. All classic subcommands remain available for automation and scripting.
 
@@ -16,6 +16,16 @@ Open CMD, PowerShell, Windows Terminal, or Bash in your project directory and ru
 | `vynx team run --parallel "Task"` | Run independent team steps in parallel, each in its own worktree |
 | `vynx worktrees prune` | Remove orphaned worktrees and temporary `vynx-*` branches |
 | `vynx-studio` / `vynx-studio --project <path>` | Graphical VYNX Studio on Slint with 9 sections |
+
+## What's New in 0.5.0 — Multi-Turn Chat, Claude Code CLI & Studio Team Builder
+
+- **Multi-turn chat context**: TUI and Studio automatically include prior conversation turns in follow-up prompts, plus `vynx run --continue <RUN_ID>` in the CLI.
+- **Claude Code CLI (`claude`)**: full 4th provider support (`ProviderId::Claude`, `ClaudeAdapter`, JSON result/usage/cost parsing, TUI presets, and Studio UI).
+- **VYNX Studio Team Builder & Session Model**: edit team steps (agent, access, add/remove) directly in Models & Roles and set a per-session model override in Chat.
+- **VYNX Studio History Parity**: filter by status, search tasks, toggle inline step diffs, export runs to `.vynx/exports/<id>.md`, and delete runs.
+- **Release Automation**: added `.github/workflows/release.yml` and [CHANGELOG.md](CHANGELOG.md).
+
+See [CHANGELOG.md](CHANGELOG.md) for the full release history (`0.3.1`–`0.5.0`).
 
 ## What's New in 0.4.5 — History Pruning & Studio Run Deletion
 
@@ -82,13 +92,13 @@ Open CMD, PowerShell, Windows Terminal, or Bash in your project directory and ru
 
 The shared `vynx-engine` executes steps, streams events, handles cancellation, and persists results. Default step timeout is 600 seconds. Common secret key patterns are heuristically redacted in logs and history — always review files before sharing them publicly.
 
-**One terminal for Codex, Antigravity, and OpenCode.**
+**One terminal for Codex, Antigravity, OpenCode, and Claude Code.**
 
 VYNX is a Rust core, CLI/TUI, and desktop Studio that orchestrates already-installed official agent CLIs from one place: checks availability, runs single tasks and role chains (planner → builder → reviewer → …), and saves run history, responses, errors, and changed files.
 
 VYNX does **not** call provider APIs directly, does **not** store logins, tokens, or API keys, and does **not** bypass limits. Authentication, billing, and rate limits remain inside the official CLIs and provider accounts.
 
-> Status: `0.4.5` includes the core + CLI/TUI, shared `vynx-app` controller, graphical `vynx-studio` on Slint with all 9 sections, Antigravity CLI support, official CLI quota queries, `vynx config` inspection, and full history management (`filter`, `export`, `delete`, `prune`).
+> Status: `0.5.0` includes the core + CLI/TUI, shared `vynx-app` controller, graphical `vynx-studio` on Slint (all 9 sections + Team Builder + history filter/diff/export/delete), 4 official CLI providers (Codex, Antigravity, OpenCode, Claude Code), multi-turn chat (`--continue`), official CLI quota queries, and `vynx config` inspection.
 
 ---
 
@@ -165,6 +175,7 @@ Sign in using each CLI's own command — VYNX never stores credentials:
 | Codex | `codex login` |
 | Antigravity | run `agy login` in your terminal and sign in with your Google account |
 | OpenCode | `opencode auth login` |
+| Claude Code | `claude login` |
 
 ---
 
