@@ -9,16 +9,15 @@ use crate::parser::{
     shorten,
 };
 
-/// Адаптер OpenAI Codex CLI.
+/// Adapter for OpenAI Codex CLI.
 ///
-/// Запуск: `codex exec --json --skip-git-repo-check --sandbox <режим> [--model <м>] -`
-/// Промпт передаётся через stdin (аргумент `-`), чтобы текст задачи не мог
-/// выглядеть как флаг. Ответ читается из JSONL-событий `item.completed`
-/// с типом `agent_message`.
+/// Invoked as: `codex exec --json --skip-git-repo-check --sandbox <mode> [--model <m>] -`
+/// The prompt is passed via stdin (`-`), so task text can never look like a flag.
+/// The answer is read from `item.completed` JSONL events of type `agent_message`.
 pub struct CodexAdapter;
 
-/// Флаги Codex, которые меняют песочницу, политику подтверждений,
-/// профиль/конфиг, рабочий каталог или набор доступных каталогов.
+/// Codex flags that alter the sandbox, approval policy, profile/config,
+/// working directory, or accessible directories.
 const CODEX_ACCESS_LONG_FLAGS: &[&str] = &[
     "--sandbox",
     "--dangerously-bypass-approvals-and-sandbox",
@@ -42,7 +41,7 @@ impl AgentAdapter for CodexAdapter {
     }
 
     fn login_hint(&self) -> &'static str {
-        "выполните `codex login` в терминале и войдите через ChatGPT"
+        "run `codex login` in your terminal and sign in with your OpenAI / ChatGPT account"
     }
 
     fn validate_extra_args(&self, extra_args: &[String]) -> Result<(), AgentError> {
@@ -67,8 +66,8 @@ impl AgentAdapter for CodexAdapter {
             args.push("--model".into());
             args.push(model.to_string());
         }
-        // Дополнительные аргументы из конфига идут после наших флагов,
-        // но до `-`, чтобы промпт всегда оставался последним.
+        // Extra arguments from config go after our flags,
+        // but before `-`, so the prompt always remains last.
         args.extend(ctx.extra_args.iter().cloned());
         args.push("-".into());
 
@@ -84,10 +83,10 @@ impl AgentAdapter for CodexAdapter {
     }
 }
 
-/// Режим песочницы Codex для режима доступа VYNX.
+/// Codex sandbox mode for a VYNX access mode.
 ///
-/// `codex exec` по умолчанию работает в read-only; для изменений нужно явно
-/// разрешить `workspace-write` или `danger-full-access`.
+/// `codex exec` runs read-only by default; making edits requires explicitly
+/// allowing `workspace-write` or `danger-full-access`.
 pub fn sandbox_for(access: AccessMode) -> &'static str {
     match access {
         AccessMode::ReadOnly => "read-only",
@@ -99,13 +98,13 @@ pub fn sandbox_for(access: AccessMode) -> &'static str {
 #[derive(Debug, Default)]
 pub struct CodexParser {
     messages: Vec<String>,
-    /// Фатальная ошибка из `turn.failed`.
+    /// Fatal error from `turn.failed`.
     fatal_error: Option<String>,
-    /// Ошибка из события `error`; считается итоговой, только если ответа нет.
+    /// Error from an `error` event; treated as final only if no answer is produced.
     soft_error: Option<String>,
     usage: Option<Usage>,
     saw_structured: bool,
-    /// Битые JSON-строки или неожиданный формат строки протокола.
+    /// Malformed JSON lines or unexpected protocol line format.
     invalid: Option<String>,
 }
 
@@ -123,12 +122,12 @@ impl OutputParser for CodexParser {
             return Vec::new();
         }
         let Some(value) = parse_json_line(trimmed) else {
-            // Строки логов не начинаются с JSON-скобок и игнорируются, но
-            // битый JSON — признак некорректного протокола/версии CLI.
+            // Log lines do not start with JSON brackets and are ignored, whereas
+            // malformed JSON indicates a protocol or CLI version mismatch.
             if trimmed.starts_with('{') || trimmed.starts_with('[') {
                 self.invalid.get_or_insert_with(|| {
                     format!(
-                        "некорректная JSON-строка в выводе Codex: {}",
+                        "invalid JSON line in Codex output: {}",
                         shorten(trimmed, 120)
                     )
                 });
@@ -169,13 +168,13 @@ impl OutputParser for CodexParser {
                                 let exit_code = item.get("exit_code").and_then(Value::as_i64);
                                 let suffix = match exit_code {
                                     Some(0) | None => String::new(),
-                                    Some(code) => format!(" (код {code})"),
+                                    Some(code) => format!(" (exit {code})"),
                                 };
                                 events.push(AgentEvent::progress(format!(
-                                    "команда завершена: {command}{suffix}"
+                                    "command finished: {command}{suffix}"
                                 )));
                             } else {
-                                events.push(AgentEvent::progress(format!("команда: {command}")));
+                                events.push(AgentEvent::progress(format!("command: {command}")));
                             }
                         }
                     }
@@ -196,22 +195,18 @@ impl OutputParser for CodexParser {
                             })
                             .unwrap_or_default();
                         if paths.is_empty() {
-                            events.push(AgentEvent::progress("файлы изменены"));
+                            events.push(AgentEvent::progress("files modified"));
                         } else {
                             events.push(AgentEvent::progress(format!(
-                                "изменены файлы: {}",
+                                "files modified: {}",
                                 shorten(&paths.join(", "), 200)
                             )));
                         }
                     }
                     "mcp_tool_call" => {
                         let server = item.get("server").and_then(Value::as_str).unwrap_or("mcp");
-                        let tool = item.get("tool").and_then(Value::as_str).unwrap_or("вызов");
-                        let verb = if completed {
-                            "завершён"
-                        } else {
-                            "выполняется"
-                        };
+                        let tool = item.get("tool").and_then(Value::as_str).unwrap_or("call");
+                        let verb = if completed { "finished" } else { "running" };
                         events.push(AgentEvent::progress(format!("MCP {server}.{tool} {verb}")));
                     }
                     _ => {}
@@ -232,7 +227,7 @@ impl OutputParser for CodexParser {
                             .and_then(Value::as_str)
                             .and_then(clean_text)
                     })
-                    .unwrap_or_else(|| "ход завершился ошибкой".to_string());
+                    .unwrap_or_else(|| "turn failed".to_string());
                 events.push(AgentEvent::error(message.clone()));
                 self.fatal_error = Some(message);
             }
@@ -246,13 +241,13 @@ impl OutputParser for CodexParser {
                             .and_then(Value::as_str)
                             .and_then(clean_text)
                     })
-                    .unwrap_or_else(|| "ошибка агента".to_string());
+                    .unwrap_or_else(|| "agent error".to_string());
                 events.push(AgentEvent::error(message.clone()));
                 if self.soft_error.is_none() {
                     self.soft_error = Some(message);
                 }
             }
-            // thread.started, turn.started и незнакомые события не показываем.
+            // thread.started, turn.started, and unknown events are not surfaced.
             _ => {}
         }
 
@@ -268,7 +263,7 @@ impl OutputParser for CodexParser {
         };
         let invalid = self.invalid.or_else(|| {
             (self.saw_structured && error.is_none() && final_text.is_none()).then(|| {
-                "в JSONL-выводе Codex нет итогового ответа (item.completed с item.type = agent_message)"
+                "Codex JSONL output has no final answer (item.completed with item.type = agent_message)"
                     .to_string()
             })
         });
@@ -328,7 +323,7 @@ mod tests {
             AccessMode::WorkspaceWrite,
             Some("gpt-5-codex"),
             &[],
-            "сделай задачу",
+            "complete the task",
         );
         assert_eq!(
             inv.args,
@@ -343,7 +338,7 @@ mod tests {
                 "-"
             ]
         );
-        assert_eq!(inv.stdin.as_deref(), Some("сделай задачу"));
+        assert_eq!(inv.stdin.as_deref(), Some("complete the task"));
     }
 
     #[test]
@@ -369,7 +364,7 @@ mod tests {
             "--color".to_string(),
             "never".to_string(),
         ];
-        let inv = invocation(AccessMode::ReadOnly, None, &extra, "задача");
+        let inv = invocation(AccessMode::ReadOnly, None, &extra, "task");
         let position = inv
             .args
             .iter()
@@ -387,7 +382,7 @@ mod tests {
             r#"{"type":"item.started","item":{"id":"i1","type":"command_execution","command":"cargo test","status":"in_progress"}}"#,
             r#"{"type":"item.completed","item":{"id":"i1","type":"command_execution","command":"cargo test","exit_code":0,"status":"completed"}}"#,
             r#"{"type":"item.completed","item":{"id":"i2","type":"file_change","changes":[{"path":"src/main.rs","kind":"update"}],"status":"completed"}}"#,
-            r#"{"type":"item.completed","item":{"id":"i3","type":"agent_message","text":"Готово: тесты проходят."}}"#,
+            r#"{"type":"item.completed","item":{"id":"i3","type":"agent_message","text":"Done: tests pass."}}"#,
             r#"{"type":"turn.completed","usage":{"input_tokens":1200,"cached_input_tokens":200,"output_tokens":80}}"#,
         ];
         let mut parser = CodexParser::default();
@@ -396,10 +391,7 @@ mod tests {
             events.extend(parser.feed_line(line));
         }
         let outcome = parser.finish_outcome(Some(0), "");
-        assert_eq!(
-            outcome.final_text.as_deref(),
-            Some("Готово: тесты проходят.")
-        );
+        assert_eq!(outcome.final_text.as_deref(), Some("Done: tests pass."));
         assert!(outcome.error.is_none());
         assert!(outcome.saw_structured);
         let usage = outcome.usage.unwrap();
@@ -415,8 +407,8 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert!(progress.contains(&"команда: cargo test".to_string()));
-        assert!(progress.contains(&"команда завершена: cargo test".to_string()));
+        assert!(progress.contains(&"command: cargo test".to_string()));
+        assert!(progress.contains(&"command finished: cargo test".to_string()));
         assert!(progress.iter().any(|line| line.contains("src/main.rs")));
     }
 
@@ -424,25 +416,25 @@ mod tests {
     fn last_agent_message_wins() {
         let mut parser = CodexParser::default();
         parser.feed_line(
-            r#"{"type":"item.completed","item":{"type":"agent_message","text":"первое"}}"#,
+            r#"{"type":"item.completed","item":{"type":"agent_message","text":"first"}}"#,
         );
         parser.feed_line(
-            r#"{"type":"item.completed","item":{"type":"agent_message","text":"второе"}}"#,
+            r#"{"type":"item.completed","item":{"type":"agent_message","text":"second"}}"#,
         );
         let outcome = parser.finish_outcome(Some(0), "");
-        assert_eq!(outcome.final_text.as_deref(), Some("второе"));
+        assert_eq!(outcome.final_text.as_deref(), Some("second"));
     }
 
     #[test]
     fn turn_failed_is_fatal_even_with_partial_message() {
         let mut parser = CodexParser::default();
         parser.feed_line(
-            r#"{"type":"item.completed","item":{"type":"agent_message","text":"частичный ответ"}}"#,
+            r#"{"type":"item.completed","item":{"type":"agent_message","text":"partial answer"}}"#,
         );
         parser.feed_line(r#"{"type":"turn.failed","error":{"message":"usage limit reached"}}"#);
         let outcome = parser.finish_outcome(Some(1), "");
         assert_eq!(outcome.error.as_deref(), Some("usage limit reached"));
-        assert_eq!(outcome.final_text.as_deref(), Some("частичный ответ"));
+        assert_eq!(outcome.final_text.as_deref(), Some("partial answer"));
     }
 
     #[test]
@@ -456,11 +448,11 @@ mod tests {
         let mut parser = CodexParser::default();
         parser.feed_line(r#"{"type":"error","message":"transient"}"#);
         parser.feed_line(
-            r#"{"type":"item.completed","item":{"type":"agent_message","text":"ответ"}}"#,
+            r#"{"type":"item.completed","item":{"type":"agent_message","text":"answer"}}"#,
         );
         let outcome = parser.finish_outcome(Some(0), "");
         assert!(outcome.error.is_none());
-        assert_eq!(outcome.final_text.as_deref(), Some("ответ"));
+        assert_eq!(outcome.final_text.as_deref(), Some("answer"));
         assert!(parse_json_line(r#"{"type":"error"}"#).is_some());
     }
 
@@ -489,12 +481,12 @@ mod tests {
                 .validate_extra_args(&extra)
                 .unwrap_err()
                 .to_string();
-            assert!(err.contains("режим доступа"), "{args:?}: {err}");
+            assert!(err.contains("access mode"), "{args:?}: {err}");
             assert!(err.contains("extra_args"), "{args:?}: {err}");
-            // Даже read-only не позволяет собрать команду с опасным флагом.
+            // Even read-only must not allow building a command with a dangerous flag.
             let result = CodexAdapter.build_invocation(&InvocationContext {
                 project: std::path::Path::new("."),
-                prompt: "задача",
+                prompt: "task",
                 access: AccessMode::ReadOnly,
                 model: None,
                 extra_args: &extra,
@@ -507,7 +499,7 @@ mod tests {
             .map(str::to_string)
             .collect();
         assert!(CodexAdapter.validate_extra_args(&allowed).is_ok());
-        let inv = invocation(AccessMode::ReadOnly, None, &allowed, "задача");
+        let inv = invocation(AccessMode::ReadOnly, None, &allowed, "task");
         assert!(inv.args.contains(&"--ephemeral".to_string()));
         assert!(inv.args.contains(&"never".to_string()));
     }
@@ -515,12 +507,12 @@ mod tests {
     #[test]
     fn non_json_output_sets_saw_structured_false() {
         let mut parser = CodexParser::default();
-        let events = parser.feed_line("просто текст от старой версии CLI");
+        let events = parser.feed_line("plain text from an older CLI version");
         assert!(events.is_empty());
-        let outcome = parser.finish_outcome(Some(0), "просто текст");
+        let outcome = parser.finish_outcome(Some(0), "plain text");
         assert!(!outcome.saw_structured);
         assert!(outcome.final_text.is_none());
-        // Обычный текст — не битый JSON: решение принимает строгий режим раннера.
+        // Plain text is not malformed JSON: strict mode in the runner decides.
         assert!(outcome.invalid.is_none());
     }
 
@@ -534,8 +526,10 @@ mod tests {
         );
         let outcome = parser.finish_outcome(Some(0), "");
         assert!(!outcome.saw_structured);
-        let invalid = outcome.invalid.expect("битый JSON должен пометить ответ");
-        assert!(invalid.contains("некорректная JSON-строка"), "{invalid}");
+        let invalid = outcome
+            .invalid
+            .expect("malformed JSON must mark response invalid");
+        assert!(invalid.contains("invalid JSON"), "{invalid}");
         assert!(invalid.contains("Codex"), "{invalid}");
     }
 
@@ -548,7 +542,9 @@ mod tests {
         let outcome = parser.finish_outcome(Some(0), "");
         assert!(outcome.saw_structured);
         assert!(outcome.final_text.is_none());
-        let invalid = outcome.invalid.expect("нет agent_message — ответ неполный");
+        let invalid = outcome
+            .invalid
+            .expect("missing agent_message must be invalid");
         assert!(invalid.contains("agent_message"), "{invalid}");
     }
 
@@ -556,11 +552,11 @@ mod tests {
     fn malformed_line_after_answer_still_marks_response_invalid() {
         let mut parser = CodexParser::default();
         parser.feed_line(
-            r#"{"type":"item.completed","item":{"type":"agent_message","text":"ответ"}}"#,
+            r#"{"type":"item.completed","item":{"type":"agent_message","text":"answer"}}"#,
         );
         parser.feed_line("{not json");
         let outcome = parser.finish_outcome(Some(0), "");
-        assert_eq!(outcome.final_text.as_deref(), Some("ответ"));
+        assert_eq!(outcome.final_text.as_deref(), Some("answer"));
         assert!(outcome.invalid.is_some());
     }
 
@@ -568,10 +564,10 @@ mod tests {
     fn valid_structured_output_is_not_invalid() {
         let mut parser = CodexParser::default();
         parser.feed_line(
-            r#"{"type":"item.completed","item":{"type":"agent_message","text":"ответ"}}"#,
+            r#"{"type":"item.completed","item":{"type":"agent_message","text":"answer"}}"#,
         );
         let outcome = parser.finish_outcome(Some(0), "");
-        assert_eq!(outcome.final_text.as_deref(), Some("ответ"));
+        assert_eq!(outcome.final_text.as_deref(), Some("answer"));
         assert!(outcome.invalid.is_none());
     }
 }

@@ -1,5 +1,5 @@
-//! Сквозной headless-тест шага 2: `StudioBridge` ↔ `Controller` ↔ `fake_agent`.
-//! Окно Slint не создаётся — модель представления живёт в потоке теста.
+//! End-to-end headless test: `StudioBridge` ↔ `Controller` ↔ `fake_agent`.
+//! No Slint window is created — the view model lives on the test thread.
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, mpsc};
@@ -32,7 +32,7 @@ fn fake_agent_bin(tag: &str) -> PathBuf {
         .arg(&exe)
         .arg(source)
         .output()
-        .expect("запуск rustc для fake_agent");
+        .expect("run rustc for fake_agent");
     assert!(
         out.status.success(),
         "{}",
@@ -87,43 +87,43 @@ fn studio_bridge_runs_prompt_and_updates_view_state() {
             }
         },
     )
-    .expect("запуск StudioBridge");
+    .expect("spawn StudioBridge");
 
     let command = shared
         .lock()
         .unwrap()
-        .begin_prompt("Сквозная проверка Studio")
-        .expect("подготовка запуска");
+        .begin_prompt("End-to-end Studio check")
+        .expect("prepare run");
     assert!(bridge.send(command));
 
     done_rx
         .recv_timeout(Duration::from_secs(30))
-        .expect("запуск должен завершиться за 30 с");
+        .expect("run should complete within 30s");
 
     {
         let st = shared.lock().unwrap();
-        assert!(!st.busy, "busy должен сброситься после RunCompleted");
+        assert!(!st.busy, "busy should reset after RunCompleted");
         assert!(st.active_run_id.is_none());
         assert!(
-            st.answer_text.contains("FAKE codex ответ"),
-            "ожидали ответ fake_agent, получили: {}",
+            st.answer_text.contains("FAKE codex response"),
+            "expected fake_agent response, got: {}",
             st.answer_text
         );
-        assert!(st.answer_text.contains("Сквозная проверка Studio"));
+        assert!(st.answer_text.contains("End-to-end Studio check"));
         assert!(
-            st.status_text.contains("успешно"),
-            "статус: {}",
+            st.status_text.contains("succeeded"),
+            "status: {}",
             st.status_text
         );
     }
 
-    // История — источник правды: RunRecord сохранён на диск.
+    // History is the source of truth: RunRecord is persisted to disk.
     let history = vynx_app::ops::list_history(
         &RunStore::new(root.join("history")),
         Some(project.as_path()),
         10,
     )
-    .expect("чтение истории");
+    .expect("read history");
     assert_eq!(history.len(), 1);
     assert_eq!(history[0].status, RunStatus::Succeeded);
 
@@ -143,7 +143,11 @@ fn studio_bridge_runs_team_and_domain_ops() {
 
     let fake = fake_agent_bin("ops").to_string_lossy().into_owned();
     let mut configs = BTreeMap::new();
-    for provider in [ProviderId::Codex, ProviderId::Gemini, ProviderId::Opencode] {
+    for provider in [
+        ProviderId::Codex,
+        ProviderId::Antigravity,
+        ProviderId::Opencode,
+    ] {
         configs.insert(
             provider,
             ProviderConfig {
@@ -184,26 +188,26 @@ fn studio_bridge_runs_team_and_domain_ops() {
             let _ = done_tx.send(kind.to_string());
         },
     )
-    .expect("запуск StudioBridge");
+    .expect("spawn StudioBridge");
 
-    // Последовательная цепочка из трёх ролей с тремя разными провайдерами.
+    // Sequential chain of three roles with three different providers.
     let cmd = shared
         .lock()
         .unwrap()
-        .begin_team("Цепочка для Studio")
-        .expect("подготовка команды");
+        .begin_team("Studio role chain")
+        .expect("prepare team run");
     assert!(bridge.send(cmd));
     let wait_for = |want: &str, timeout: Duration| {
         let deadline = std::time::Instant::now() + timeout;
         loop {
             let left = deadline.saturating_duration_since(std::time::Instant::now());
             if left.is_zero() {
-                panic!("не дождались события {want}");
+                panic!("timed out waiting for event {want}");
             }
             match done_rx.recv_timeout(left) {
                 Ok(kind) if kind == want => break,
                 Ok(_) => continue,
-                Err(_) => panic!("не дождались события {want}"),
+                Err(_) => panic!("timed out waiting for event {want}"),
             }
         }
     };
@@ -215,16 +219,16 @@ fn studio_bridge_runs_team_and_domain_ops() {
         assert!(st.active_run_id.is_none());
         assert_eq!(st.team_steps.len(), 3);
         assert!(
-            st.team_steps.iter().all(|s| s.status == "успешно"),
+            st.team_steps.iter().all(|s| s.status == "succeeded"),
             "{:?}",
             st.team_steps
         );
-        assert!(st.team_log_text().contains("FAKE codex ответ"));
-        assert!(st.team_log_text().contains("FAKE gemini ответ"));
-        assert!(st.team_log_text().contains("FAKE opencode ответ"));
+        assert!(st.team_log_text().contains("FAKE codex response"));
+        assert!(st.team_log_text().contains("FAKE antigravity response"));
+        assert!(st.team_log_text().contains("FAKE opencode response"));
     }
 
-    // История и статистика токенов наполняются из реальных RunRecord.
+    // History and token usage are populated from real RunRecord entries.
     let cmd = shared.lock().unwrap().load_history();
     assert!(bridge.send(cmd));
     wait_for("history", Duration::from_secs(10));
@@ -236,7 +240,7 @@ fn studio_bridge_runs_team_and_domain_ops() {
         assert_eq!(st.usage_rows.len(), 3);
     }
 
-    // Сохранение настроек, доверие и отзыв проходят через тот же мост.
+    // Saving settings, granting trust, and revoking trust go through the same bridge.
     let cmd = shared.lock().unwrap().save_settings(
         ["codex-mini".to_string(), String::new(), String::new()],
         AccessMode::WorkspaceWrite,
@@ -244,7 +248,7 @@ fn studio_bridge_runs_team_and_domain_ops() {
     assert!(bridge.send(cmd));
     wait_for("config", Duration::from_secs(10));
     assert!(!shared.lock().unwrap().dirty_config);
-    // Повышение доступа до workspace-write требует подтверждения доверия до запуска.
+    // Elevating access to workspace-write requires trust confirmation before running.
     assert!(shared.lock().unwrap().trust_badge().can_grant);
 
     let cmd = shared.lock().unwrap().grant_trust();

@@ -13,13 +13,13 @@ fn ask(label: &str) -> Result<String, VynxError> {
 }
 
 fn choose() -> Result<Option<AgentArg>, VynxError> {
-    println!("  1  Codex      2  Gemini      3  OpenCode");
-    Ok(match ask("Агент (Enter для возврата)")?.as_str() {
+    println!("  1  Codex      2  Antigravity      3  OpenCode");
+    Ok(match ask("Agent (Enter to go back)")?.as_str() {
         "1" => Some(AgentArg::Codex),
-        "2" => Some(AgentArg::Gemini),
+        "2" => Some(AgentArg::Antigravity),
         "3" => Some(AgentArg::Opencode),
         "" => None,
-        _ => return Err(VynxError::message("Выберите номер от 1 до 3")),
+        _ => return Err(VynxError::message("Choose a number from 1 to 3")),
     })
 }
 
@@ -34,7 +34,7 @@ fn input(task: String) -> TaskInput {
 fn interactive() -> Result<(), VynxError> {
     if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
         return Err(VynxError::message(
-            "Нужен терминал. Список команд: vynx --help",
+            "An interactive terminal is required. List commands: vynx --help",
         ));
     }
     Ok(())
@@ -54,14 +54,14 @@ pub(crate) async fn setup(path: &Path) -> Result<i32, VynxError> {
     } else {
         ProjectConfig::template()
     };
-    println!("\n  Настройка проекта  ·  {}", display_path(&project));
-    println!("  Enter сохраняет текущее значение. Минус сбрасывает модель.");
+    println!("\n  Project setup  ·  {}", display_path(&project));
+    println!("  Press Enter to keep the current value. Enter '-' to reset the model.");
     for id in ProviderId::ALL {
         let provider = cfg.providers.entry(id).or_default();
         let model = ask(&format!(
-            "{} · модель [{}]",
+            "{} · model [{}]",
             id.title(),
-            provider.model.as_deref().unwrap_or("по умолчанию")
+            provider.model.as_deref().unwrap_or("default")
         ))?;
         match model.as_str() {
             "" => (),
@@ -84,17 +84,17 @@ pub(crate) async fn setup(path: &Path) -> Result<i32, VynxError> {
     cfg.team = Some(team);
     cfg.validate(&file)?;
     for permission in trust::requested_permissions(&cfg) {
-        println!("  Требует доверия · {permission}");
+        println!("  Requires trust · {permission}");
     }
-    println!("  Файл  {}", display_path(&file));
-    if ask("Сохранить? [y/N]")?.eq_ignore_ascii_case("y") {
+    println!("  File  {}", display_path(&file));
+    if ask("Save? [y/N]")?.eq_ignore_ascii_case("y") {
         if std::fs::read(&file).ok() != original {
             return Err(VynxError::message(
-                "Конфигурация изменилась. Откройте настройку заново",
+                "Configuration changed on disk. Reopen setup",
             ));
         }
         save_project_config(&project, &cfg)?;
-        println!("  Сохранено. Проверьте разрешения командой vynx trust.");
+        println!("  Saved. Review permissions with: vynx trust.");
     }
     Ok(0)
 }
@@ -104,8 +104,10 @@ async fn action(key: &str, project: PathBuf) -> Result<i32, VynxError> {
         "1" | "8" => {
             let Some(agent) = choose()? else { return Ok(0) };
             let (task, access) = if key == "8" {
-                println!("  Проверка отправит один запрос выбранному агенту в этом проекте.");
-                if !ask("Использовать квоту? [y/N]")?.eq_ignore_ascii_case("y") {
+                println!(
+                    "  This check will send one request to the selected agent in this project."
+                );
+                if !ask("Use quota? [y/N]")?.eq_ignore_ascii_case("y") {
                     return Ok(0);
                 }
                 (
@@ -113,15 +115,14 @@ async fn action(key: &str, project: PathBuf) -> Result<i32, VynxError> {
                     AccessArg::ReadOnly,
                 )
             } else {
-                let task = ask("Задача")?;
+                let task = ask("Task")?;
                 if task.is_empty() {
                     return Ok(0);
                 }
-                let access = match ask("1 Чтение [Enter]    2 Правки проекта")?.as_str()
-                {
+                let access = match ask("1 Read-only [Enter]    2 Workspace write")?.as_str() {
                     "1" | "" => AccessArg::ReadOnly,
                     "2" => AccessArg::WorkspaceWrite,
-                    _ => return Err(VynxError::message("Выберите 1 или 2")),
+                    _ => return Err(VynxError::message("Choose 1 or 2")),
                 };
                 (task, access)
             };
@@ -164,9 +165,8 @@ async fn action(key: &str, project: PathBuf) -> Result<i32, VynxError> {
                     step.effective_access()
                 );
             }
-            let task = ask("Задача команды (Enter для отмены)")?;
-            if task.is_empty() || !ask("Запустить цепочку? [y/N]")?.eq_ignore_ascii_case("y")
-            {
+            let task = ask("Team task (Enter to cancel)")?;
+            if task.is_empty() || !ask("Run pipeline? [y/N]")?.eq_ignore_ascii_case("y") {
                 return Ok(0);
             }
             args.input = input(task);
@@ -187,7 +187,7 @@ async fn action(key: &str, project: PathBuf) -> Result<i32, VynxError> {
                 limit: 10,
                 json: false,
             })?;
-            let id = ask("ID запуска (Enter для возврата)")?;
+            let id = ask("Run ID (Enter to go back)")?;
             if id.is_empty() {
                 return Ok(0);
             }
@@ -206,14 +206,14 @@ async fn action(key: &str, project: PathBuf) -> Result<i32, VynxError> {
             json: false,
         }),
         "7" => usage(&project),
-        _ => Err(VynxError::message("Выберите номер пункта меню")),
+        _ => Err(VynxError::message("Choose a menu item number")),
     }
 }
 
 pub(crate) fn usage(path: &Path) -> Result<i32, VynxError> {
     let project = canonical_project(path)?;
     let records = RunStore::from_env().list()?;
-    println!("  Агент       Шаги    Со статистикой    Вход     Выход");
+    println!("  Agent       Steps      With stats     Input    Output");
     for id in ProviderId::ALL {
         let mut count = 0;
         let mut known = 0;
@@ -246,7 +246,7 @@ pub(crate) fn usage(path: &Path) -> Result<i32, VynxError> {
             fmt(outgoing)
         );
     }
-    println!("  Суммы по доступным данным истории. Остаток подписки неизвестен.");
+    println!("  Totals from available history records. Remaining subscription quota is unknown.");
     Ok(0)
 }
 
@@ -260,17 +260,17 @@ pub(crate) async fn menu() -> Result<i32, VynxError> {
             display_path(&project)
         );
         println!("  ───────────────────────────────────────────────────");
-        println!("  1  Один агент          2  Команда");
-        println!("  3  Диагностика         4  Модели и роли");
-        println!("  5  История             6  Доверие к проекту");
-        println!("  7  Токены              8  Проверить доступ");
-        println!("  9  Сменить проект      0  Выход\n");
-        let choice = ask("Выбор")?;
+        println!("  1  Single agent        2  Team");
+        println!("  3  Diagnostics         4  Models & roles");
+        println!("  5  History             6  Project trust");
+        println!("  7  Tokens              8  Test access");
+        println!("  9  Switch project      0  Exit\n");
+        let choice = ask("Choice")?;
         if choice.is_empty() || choice == "0" {
             return Ok(0);
         }
         if choice == "9" {
-            let path = ask("Путь к проекту")?;
+            let path = ask("Project path")?;
             if !path.is_empty() {
                 match canonical_project(Path::new(path.trim_matches('"'))) {
                     Ok(dir) => project = dir,

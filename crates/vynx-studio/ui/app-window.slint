@@ -53,6 +53,14 @@ export struct UsageCard {
     cost: string,
 }
 
+export struct QuotaCard {
+    provider: string,
+    state-label: string,
+    state-color: color,
+    summary: string,
+    detail: string,
+}
+
 export struct NavItem {
     index: int,
     label: string,
@@ -95,7 +103,7 @@ export component MainWindow inherits Window {
     in property <string> trust-detail: "";
     in property <bool> trust-can-grant: false;
     in property <bool> trust-can-revoke: false;
-    in property <string> status-text: "Загрузка…";
+    in property <string> status-text: "Loading…";
     in property <string> active-run-label: "";
     in property <bool> busy: false;
     in property <[NavItem]> nav: [];
@@ -103,12 +111,13 @@ export component MainWindow inherits Window {
     in property <[StepCard]> team-steps: [];
     in property <[RunCard]> runs: [];
     in property <[UsageCard]> usage-rows: [];
+    in property <[QuotaCard]> quota-rows: [];
     in property <[Message]> messages;
     in property <[Message]> team-messages;
     in property <string> history-detail: "";
     in property <string> access-result: "";
-    in property <string> merge-label: "автоматически";
-    in property <string> default-access-label: "только чтение";
+    in property <string> merge-label: "auto";
+    in property <string> default-access-label: "read-only";
     in property <string> jobs-label: "2";
     in property <bool> dirty-config: false;
     in property <bool> parallel: false;
@@ -122,12 +131,13 @@ export component MainWindow inherits Window {
     in-out property <string> team-task: "";
     in-out property <string> project-input: "";
     in-out property <string> model-codex: "";
-    in-out property <string> model-gemini: "";
+    in-out property <string> model-antigravity: "";
     in-out property <string> model-opencode: "";
     in-out property <int> default-access-index: 0;
 
     callback select-tab(int);
     callback refresh-probes();
+    callback refresh-quotas();
     callback install(int);
     in property <bool> installing;
     in property <bool> missing;
@@ -168,7 +178,7 @@ export component MainWindow inherits Window {
                     Rectangle { height: 6px; }
                     Tool {
                         glyph: Icons.left; icon-size: 17px; size: 30px;
-                        hint: root.sidebar ? "Скрыть боковую панель" : "Показать боковую панель";
+                        hint: root.sidebar ? "Hide sidebar" : "Show sidebar";
                         clicked => {
                             if (root.sidebar) { root.collapsed = true; }
                             else {
@@ -212,17 +222,17 @@ export component MainWindow inherits Window {
                     HorizontalLayout {
                         height: 40px; padding-top: 5px; padding-bottom: 5px; padding-left: 7px; spacing: 5px;
                         Label { text: "VYNX Studio"; font-size: 13px; font-weight: 600; horizontal-stretch: 1; }
-                        Tool { glyph: Icons.plus; hint: "Новый чат"; enabled: !root.busy; clicked => { root.new-chat(); } }
+                        Tool { glyph: Icons.plus; hint: "New chat"; enabled: !root.busy; clicked => { root.new-chat(); } }
                     }
                     Field {
-                        search: true; text <=> root.search-text; placeholder: "Поиск задач и разделов";
+                        search: true; text <=> root.search-text; placeholder: "Search tasks and sections";
                         edited => { root.search(); }
                     }
                     if root.search-text != "" : ScrollView {
                         viewport-width: self.visible-width;
                         VerticalLayout {
                             alignment: start; spacing: 3px;
-                            if root.results.length == 0 : Note { text: "Ничего не найдено"; height: 40px; horizontal-alignment: center; }
+                            if root.results.length == 0 : Note { text: "Nothing found"; height: 40px; horizontal-alignment: center; }
                             for result in root.results : Rectangle {
                                 height: 36px; border-radius: 7px;
                                 background: result-hit.has-hover ? #393939 : transparent;
@@ -249,8 +259,8 @@ export component MainWindow inherits Window {
                         spacing: 5px;
                         HorizontalLayout {
                             height: 33px; padding-left: 7px;
-                            Note { text: "Проект"; font-weight: 600; horizontal-stretch: 1; }
-                            Tool { glyph: Icons.folder; size: 26px; hint: "Сменить проект"; clicked => { root.select-tab(8); } }
+                            Note { text: "Project"; font-weight: 600; horizontal-stretch: 1; }
+                            Tool { glyph: Icons.folder; size: 26px; hint: "Switch project"; clicked => { root.select-tab(8); } }
                         }
                         Rectangle {
                             height: 32px; border-radius: 6px;
@@ -270,7 +280,7 @@ export component MainWindow inherits Window {
                             HorizontalLayout {
                                 padding-left: 12px; spacing: 9px;
                                 Icon { glyph: Icons.nav(i); size: 16px; tint: root.tab == i ? #fff : Theme.muted; }
-                                Label { text: i == 0 ? "Чат с агентом" : root.nav[i].label; font-weight: root.tab == i ? 600 : 400; horizontal-stretch: 1; }
+                                Label { text: i == 0 ? "Agent chat" : root.nav[i].label; font-weight: root.tab == i ? 600 : 400; horizontal-stretch: 1; }
                             }
                             nav-hit := Hit { hint: root.nav[i].label; clicked => { root.select-tab(i); } }
                         }
@@ -278,15 +288,15 @@ export component MainWindow inherits Window {
                         Divider { background: #303035; }
                         HorizontalLayout {
                             height: 32px; padding-left: 7px;
-                            Note { text: root.history-all ? "Все проекты" : "Недавние задачи"; font-weight: 600; horizontal-stretch: 1; }
-                            Tool { glyph: Icons.history; size: 26px; hint: "Открыть историю"; clicked => { root.select-tab(4); } }
+                            Note { text: root.history-all ? "All projects" : "Recent tasks"; font-weight: 600; horizontal-stretch: 1; }
+                            Tool { glyph: Icons.history; size: 26px; hint: "Open history"; clicked => { root.select-tab(4); } }
                         }
                         ScrollView {
                             vertical-stretch: 1;
                             viewport-width: self.visible-width;
                             VerticalLayout {
                                 alignment: start; spacing: 3px;
-                                if root.runs.length == 0 : Note { text: "Здесь появятся ваши задачи"; height: 30px; horizontal-alignment: center; }
+                                if root.runs.length == 0 : Note { text: "Your tasks will appear here"; height: 30px; horizontal-alignment: center; }
                                 for i in min(root.runs.length, 10) : Rectangle {
                                     height: 51px; border-radius: 8px;
                                     background: root.tab == 4 && root.selected-run == i ? #343439 : recent.has-hover ? #353535 : transparent;
@@ -310,9 +320,9 @@ export component MainWindow inherits Window {
                         Divider { background: #303035; }
                         HorizontalLayout {
                             height: 30px; padding-left: 7px;
-                            Note { text: "Агенты CLI"; font-weight: 500; horizontal-stretch: 1; }
-                            Tool { glyph: Icons.download; size: 26px; hint: "Установка и обновление CLI"; clicked => { root.select-tab(2); } }
-                            Tool { glyph: Icons.refresh; enabled: !root.installing; size: 26px; hint: "Обновить статусы CLI"; clicked => { root.refresh-probes(); } }
+                            Note { text: "CLI Agents"; font-weight: 500; horizontal-stretch: 1; }
+                            Tool { glyph: Icons.download; size: 26px; hint: "Install and update CLIs"; clicked => { root.select-tab(2); } }
+                            Tool { glyph: Icons.refresh; enabled: !root.installing; size: 26px; hint: "Refresh CLI status"; clicked => { root.refresh-probes(); } }
                         }
                         for agent[i] in root.agents : Rectangle {
                             height: 36px; border-radius: 6px;
@@ -328,13 +338,13 @@ export component MainWindow inherits Window {
                                 Label { text: agent.title; font-weight: 500; horizontal-stretch: 1; }
                                 if (agent.available && !agent.installing) || agent.checking : HorizontalLayout {
                                     horizontal-stretch: 0; spacing: 6px; padding-right: 5px;
-                                    Note { text: agent.checking ? "Проверка" : "Готов"; font-size: 11px; }
+                                    Note { text: agent.checking ? "Checking" : "Ready"; font-size: 11px; }
                                     Rectangle { width: 6px; Rectangle { width: 6px; height: 6px; border-radius: 3px; background: agent.state-color; } }
                                 }
                                 if (!agent.available && !agent.checking) || agent.installing : DownloadButton {
                                     working: agent.installing;
                                     enabled: !root.busy && !root.installing && !agent.checking;
-                                    hint: "Скачать " + agent.package + "@latest из npm для VYNX";
+                                    hint: "Install " + agent.package + "@latest from npm for VYNX";
                                     clicked => { root.install(i); }
                                 }
                             }
@@ -349,26 +359,26 @@ export component MainWindow inherits Window {
                 HorizontalLayout {
                     height: 36px; padding-top: 5px; padding-left: 8px; padding-right: 9px; spacing: 5px;
                     TabButton {
-                        label: "Чат"; glyph: Icons.chat; active: root.tab == 0;
+                        label: "Chat"; glyph: Icons.chat; active: root.tab == 0;
                         clicked => { root.select-tab(0); }
                     }
                     TabButton {
-                        label: "Команда"; glyph: Icons.team; active: root.tab == 1;
+                        label: "Team"; glyph: Icons.team; active: root.tab == 1;
                         clicked => { root.select-tab(1); }
                     }
                     if !root.workspace : TabButton {
                         label: root.nav[root.tab].label; glyph: Icons.nav(root.tab);
                         active: true;
                     }
-                    Tool { glyph: Icons.plus; hint: "Новый чат"; enabled: !root.busy; clicked => { root.new-chat(); } }
+                    Tool { glyph: Icons.plus; hint: "New chat"; enabled: !root.busy; clicked => { root.new-chat(); } }
                     Rectangle { horizontal-stretch: 1; }
                     if root.busy : ActionButton {
-                        label: "Остановить"; button-width: 100px; button-height: 28px;
+                        label: "Stop"; button-width: 100px; button-height: 28px;
                         clicked => { root.cancel-run(); }
                     }
                     if root.workspace : Tool {
                         glyph: Icons.right; icon-size: 17px;
-                        hint: root.show-details ? "Скрыть сведения" : "Показать сведения";
+                        hint: root.show-details ? "Hide details" : "Show details";
                         clicked => { root.hide-details = !root.hide-details; }
                     }
                 }
@@ -395,14 +405,14 @@ export component MainWindow inherits Window {
                     if root.tab == 1 : HorizontalLayout {
                         height: 45px; padding-top: 8px; padding-bottom: 8px; spacing: 6px;
                         if root.parallel : ActionButton {
-                            label: "Сведение: " + root.merge-label;
+                            label: "Merge: " + root.merge-label;
                             button-width: 192px; button-height: 29px;
                             enabled: !root.busy; clicked => { root.cycle-merge(); }
                         }
-                        if root.parallel && root.view-width > 1200px : Note { text: "Задач: " + root.jobs-label; }
+                        if root.parallel && root.view-width > 1200px : Note { text: "Jobs: " + root.jobs-label; }
                         Rectangle { horizontal-stretch: 1; }
                         ActionButton {
-                            label: "Очистить worktree"; button-width: 144px; button-height: 29px;
+                            label: "Prune worktrees"; button-width: 144px; button-height: 29px;
                             enabled: !root.busy; clicked => { root.prune-worktrees(); }
                         }
                     }
@@ -440,7 +450,7 @@ export component MainWindow inherits Window {
                                 alignment: end; spacing: 6px;
                                 Icon { glyph: Icons.shield; size: 14px; tint: root.trust-can-grant ? root.trust-color : Theme.muted; }
                                 Text {
-                                    text: root.trust-can-grant ? "Проверить разрешения" : root.tab == 1 ? "Доступ по ролям" : root.default-access-label;
+                                    text: root.trust-can-grant ? "Review permissions" : root.tab == 1 ? "Role-based access" : root.default-access-label;
                                     font-size: 12px; color: permissions.has-hover ? Theme.text : Theme.muted;
                                     vertical-alignment: center;
                                 }
@@ -454,19 +464,19 @@ export component MainWindow inherits Window {
                     padding: 18px;
                     spacing: 16px;
                     Label { text: root.nav[root.tab].label; font-weight: 600; font-size: 20px; height: 32px; }
-                    // ── 2. Диагностика CLI ──
+                    // ── 2. CLI Diagnostics ──
                     if root.tab == 2 : VerticalLayout {
                         vertical-stretch: 1;
                         spacing: 12px;
                         HorizontalLayout {
                             height: 30px; spacing: 8px;
-                            Note { text: "Официальные пакеты npm  ·  latest"; horizontal-stretch: 1; }
+                            Note { text: "Official npm packages  ·  latest"; horizontal-stretch: 1; }
                             ActionButton {
-                                label: "Проверить версии"; button-width: 144px; button-height: 30px;
+                                label: "Check versions"; button-width: 144px; button-height: 30px;
                                 enabled: !root.installing; clicked => { root.refresh-probes(); }
                             }
                             if root.missing || root.installing : ActionButton {
-                                label: root.installing ? "Установка…" : "Скачать недостающие";
+                                label: root.installing ? "Installing…" : "Install missing";
                                 primary: true; button-width: 175px; button-height: 30px;
                                 enabled: !root.busy && !root.installing && !root.agents[0].checking && !root.agents[1].checking && !root.agents[2].checking;
                                 clicked => { root.install(-1); }
@@ -491,34 +501,34 @@ export component MainWindow inherits Window {
                                                 working: card.installing;
                                                 update: card.available;
                                                 enabled: !root.busy && !root.installing && !card.checking;
-                                                hint: "Установить " + card.package + "@latest для VYNX";
+                                                hint: "Install " + card.package + "@latest for VYNX";
                                                 clicked => { root.install(idx); }
                                             }
                                         }
                                         if card.custom-binary : Text {
-                                            text: "В настройках указан свой путь к CLI. Он сохранит приоритет после установки.";
+                                            text: "A custom CLI path is configured in settings. It will keep priority after installation.";
                                             color: Theme.accent; font-size: 12px; wrap: word-wrap;
                                         }
                                         if card.install-error != "" || !card.available || card.installing : Text {
-                                            text: card.installing ? "Установка и проверка версии…" : card.install-error != "" ? card.install-error : card.detail;
+                                            text: card.installing ? "Installing and verifying version…" : card.install-error != "" ? card.install-error : card.detail;
                                             color: card.install-error != "" ? #f59087 : Theme.muted; font-size: 12px; wrap: word-wrap;
                                         }
                                         if card.available && card.login-hint != "" : TextInput {
-                                            text: "Вход  ·  " + card.login-hint;
+                                            text: "Sign in  ·  " + card.login-hint;
                                             read-only: true; single-line: false; min-width: 0px;
                                             color: #bbbbc3; font-size: 12px; wrap: word-wrap;
                                         }
                                     }
                                 }
                                 Text {
-                                    text: "Для установки нужны Node.js и npm. VYNX хранит CLI отдельно от системных программ. Вход в аккаунт выполняется через терминал.";
+                                    text: "Codex and OpenCode require Node.js and npm; Antigravity uses its official installer. VYNX stores CLIs separately from system programs. Sign in via your terminal.";
                                     wrap: word-wrap; color: Theme.muted; font-size: 12px;
                                 }
                             }
                         }
                     }
 
-                    // ── 3. Модели и роли ──
+                    // ── 3. Models & Roles ──
                     if root.tab == 3 : VerticalLayout {
                         vertical-stretch: 1;
                         spacing: 10px;
@@ -527,25 +537,25 @@ export component MainWindow inherits Window {
                             VerticalLayout {
                                 padding: 16px;
                                 spacing: 12px;
-                                Text { text: "МОДЕЛИ ПО ПРОВАЙДЕРАМ"; color: Theme.muted; font-size: 11px; font-weight: 600; }
+                                Text { text: "MODELS BY PROVIDER"; color: Theme.muted; font-size: 11px; font-weight: 600; }
                                 HorizontalLayout {
                                     spacing: 10px;
                                     Text { text: "Codex"; width: 90px; color: Theme.text; font-size: 13px; vertical-alignment: center; }
-                                    Field { horizontal-stretch: 1; text <=> root.model-codex; placeholder: "по умолчанию (auto)"; }
+                                    Field { horizontal-stretch: 1; text <=> root.model-codex; placeholder: "default (auto)"; }
                                 }
                                 HorizontalLayout {
                                     spacing: 10px;
-                                    Text { text: "Gemini"; width: 90px; color: Theme.text; font-size: 13px; vertical-alignment: center; }
-                                    Field { horizontal-stretch: 1; text <=> root.model-gemini; placeholder: "по умолчанию (auto)"; }
+                                    Text { text: "Antigravity"; width: 90px; color: Theme.text; font-size: 13px; vertical-alignment: center; }
+                                    Field { horizontal-stretch: 1; text <=> root.model-antigravity; placeholder: "default (auto)"; }
                                 }
                                 HorizontalLayout {
                                     spacing: 10px;
                                     Text { text: "OpenCode"; width: 90px; color: Theme.text; font-size: 13px; vertical-alignment: center; }
-                                    Field { horizontal-stretch: 1; text <=> root.model-opencode; placeholder: "по умолчанию (auto)"; }
+                                    Field { horizontal-stretch: 1; text <=> root.model-opencode; placeholder: "default (auto)"; }
                                 }
                                 HorizontalLayout {
                                     spacing: 10px;
-                                    Text { text: "Доступ по умолчанию"; width: 170px; color: Theme.muted; font-size: 12px; vertical-alignment: center; }
+                                    Text { text: "Default access"; width: 170px; color: Theme.muted; font-size: 12px; vertical-alignment: center; }
                                     ActionButton {
                                         label: root.default-access-label;
                                         button-width: 210px;
@@ -556,17 +566,17 @@ export component MainWindow inherits Window {
                                 Rectangle { vertical-stretch: 1; }
                                 HorizontalLayout {
                                     spacing: 8px;
-                                    if root.dirty-config : Tag { text: "есть несохранённые правки"; tint: #fbbf24; }
+                                    if root.dirty-config : Tag { text: "unsaved changes"; tint: #fbbf24; }
                                     Rectangle { horizontal-stretch: 1; }
                                     ActionButton {
-                                        label: "Сохранить (.vynx/config.json)";
+                                        label: "Save (.vynx/config.json)";
                                         primary: true;
                                         button-width: 250px;
                                         clicked => { root.save-settings(); }
                                     }
                                 }
                                 Text {
-                                    text: "Сохранение проверяет, не менялся ли файл конфига снаружи. Новые разрешения потребуют подтверждения доверия.";
+                                    text: "Saving checks whether the config file was modified externally. New permissions require trust confirmation.";
                                     color: Theme.muted;
                                     font-size: 11px;
                                     wrap: word-wrap;
@@ -575,7 +585,7 @@ export component MainWindow inherits Window {
                         }
                     }
 
-                    // ── 4. История задач ──
+                    // ── 4. Task History ──
                     if root.tab == 4 : HorizontalLayout {
                         vertical-stretch: 1;
                         spacing: 10px;
@@ -586,8 +596,8 @@ export component MainWindow inherits Window {
                                 spacing: 6px;
                                 HorizontalLayout {
                                     spacing: 6px;
-                                    ActionButton { label: root.history-all ? "Все проекты" : "Этот проект"; button-width: 128px; button-height: 30px; clicked => { root.toggle-history-scope(); } }
-                                    ActionButton { label: "Обновить"; button-width: 90px; button-height: 30px; clicked => { root.load-history(); } }
+                                    ActionButton { label: root.history-all ? "All projects" : "This project"; button-width: 128px; button-height: 30px; clicked => { root.toggle-history-scope(); } }
+                                    ActionButton { label: "Refresh"; button-width: 90px; button-height: 30px; clicked => { root.load-history(); } }
                                 }
                                 ScrollView {
                                     VerticalLayout {
@@ -628,7 +638,7 @@ export component MainWindow inherits Window {
                         }
                     }
 
-                    // ── 5. Доверие проекту ──
+                    // ── 5. Project Trust ──
                     if root.tab == 5 : VerticalLayout {
                         vertical-stretch: 1;
                         spacing: 12px;
@@ -644,27 +654,27 @@ export component MainWindow inherits Window {
                                 Text { text: root.trust-detail; color: Theme.muted; font-size: 13px; wrap: word-wrap; }
                                 if root.trust-can-grant || root.trust-can-revoke : HorizontalLayout {
                                     spacing: 10px;
-                                    if root.trust-can-grant : ActionButton { label: "Подтвердить текущие разрешения"; primary: true; button-width: 250px; clicked => { root.grant-trust(); } }
-                                    if root.trust-can-revoke : ActionButton { label: "Отозвать доверие"; button-width: 180px; clicked => { root.revoke-trust(); } }
+                                    if root.trust-can-grant : ActionButton { label: "Approve current permissions"; primary: true; button-width: 250px; clicked => { root.grant-trust(); } }
+                                    if root.trust-can-revoke : ActionButton { label: "Revoke trust"; button-width: 180px; clicked => { root.revoke-trust(); } }
                                     Rectangle { horizontal-stretch: 1; }
                                 }
                             }
                         }
                         Rectangle { vertical-stretch: 1; }
                         Text {
-                            text: "Доверие выдаётся до запуска, хранится локально и не даёт VYNX доступа к токенам или квотам провайдеров.";
+                            text: "Trust is granted before running, stored locally, and never gives VYNX access to provider tokens or quotas.";
                             color: Theme.muted;
                             font-size: 11px;
                             wrap: word-wrap;
                         }
                     }
 
-                    // ── 6. Статистика токенов ──
+                    // ── 6. Token Usage ──
                     if root.tab == 6 : VerticalLayout {
                         vertical-stretch: 1;
                         spacing: 12px;
                         Text {
-                            text: "Данные берутся только из локальной истории и только там, где CLI сообщил счётчики. Пропуски означают отсутствие данных.";
+                            text: "Data comes only from local history and only where the CLI reported counters. Gaps mean no data was reported.";
                             color: Theme.muted;
                             font-size: 12px;
                             wrap: word-wrap;
@@ -675,11 +685,11 @@ export component MainWindow inherits Window {
                                 spacing: 8px;
                                 HorizontalLayout {
                                     spacing: 10px;
-                                    Text { text: "Агент"; width: 120px; color: Theme.muted; font-size: 12px; font-weight: 600; }
-                                    Text { text: "Запусков"; width: 90px; color: Theme.muted; font-size: 12px; font-weight: 600; }
-                                    Text { text: "Вход"; width: 110px; color: Theme.muted; font-size: 12px; font-weight: 600; }
-                                    Text { text: "Выход"; width: 110px; color: Theme.muted; font-size: 12px; font-weight: 600; }
-                                    Text { text: "Стоимость"; color: Theme.muted; font-size: 12px; font-weight: 600; }
+                                    Text { text: "Agent"; width: 120px; color: Theme.muted; font-size: 12px; font-weight: 600; }
+                                    Text { text: "Runs"; width: 90px; color: Theme.muted; font-size: 12px; font-weight: 600; }
+                                    Text { text: "Input"; width: 110px; color: Theme.muted; font-size: 12px; font-weight: 600; }
+                                    Text { text: "Output"; width: 110px; color: Theme.muted; font-size: 12px; font-weight: 600; }
+                                    Text { text: "Cost"; color: Theme.muted; font-size: 12px; font-weight: 600; }
                                 }
                                 for u in root.usage-rows : HorizontalLayout {
                                     spacing: 10px;
@@ -690,20 +700,40 @@ export component MainWindow inherits Window {
                                     Text { text: u.cost; color: #34d399; font-size: 13px; }
                                 }
                                 if root.usage-rows.length == 0 : Text {
-                                    text: "Пока нет данных о токенах — загрузите историю или выполните задачу.";
+                                    text: "No token usage data yet — load history or run a task.";
                                     color: Theme.muted;
                                     font-size: 12px;
                                 }
                             }
                         }
+                        Panel {
+                            VerticalLayout {
+                                padding: 14px;
+                                spacing: 8px;
+                                Text { text: "ACCOUNT QUOTAS (VIA OFFICIAL CLIS)"; color: Theme.muted; font-size: 11px; font-weight: 600; }
+                                for q in root.quota-rows : VerticalLayout {
+                                    spacing: 2px;
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        Text { text: q.provider; width: 110px; color: Theme.text; font-size: 13px; font-weight: 600; }
+                                        Text { text: q.state-label; color: q.state-color; font-size: 12px; }
+                                        Rectangle { horizontal-stretch: 1; }
+                                    }
+                                    if q.summary != "" : Text { text: q.summary; color: Theme.text; font-size: 12px; wrap: word-wrap; }
+                                    if q.detail != "" : Text { text: q.detail; color: Theme.muted; font-size: 11px; wrap: word-wrap; }
+                                }
+                            }
+                        }
                         HorizontalLayout {
-                            ActionButton { label: "Загрузить историю и счётчики"; button-width: 260px; clicked => { root.load-history(); } }
+                            spacing: 8px;
+                            ActionButton { label: "Load history & counters"; button-width: 240px; clicked => { root.load-history(); } }
+                            ActionButton { label: "Refresh quotas"; button-width: 170px; clicked => { root.refresh-quotas(); } }
                             Rectangle { horizontal-stretch: 1; }
                         }
                         Rectangle { vertical-stretch: 1; }
                     }
 
-                    // ── 7. Проверка доступа ──
+                    // ── 7. Access Check ──
                     if root.tab == 7 : VerticalLayout {
                         vertical-stretch: 1;
                         spacing: 12px;
@@ -712,7 +742,7 @@ export component MainWindow inherits Window {
                                 padding: 22px;
                                 spacing: 10px;
                                 Text {
-                                    text: "Проверка отправит один запрос в режиме «только чтение» и израсходует часть квоты агента.";
+                                    text: "This check sends one read-only request and uses a small amount of the agent's quota.";
                                     color: Theme.text;
                                     font-size: 13px;
                                     wrap: word-wrap;
@@ -730,7 +760,7 @@ export component MainWindow inherits Window {
                                 }
                                 HorizontalLayout {
                                     ActionButton {
-                                        label: "Проверить доступ выбранного агента";
+                                        label: "Check selected agent access";
                                         primary: true;
                                         button-width: 300px;
                                         enabled: !root.busy && !root.installing && root.agents[root.selected-agent].available;
@@ -746,14 +776,14 @@ export component MainWindow inherits Window {
                                 padding: 14px;
                                 ScrollView {
                                     VerticalLayout {
-                                        Text { text: root.access-result == "" ? "Результат проверки появится здесь." : root.access-result; color: Theme.text; font-size: 13px; wrap: word-wrap; }
+                                        Text { text: root.access-result == "" ? "Check result will appear here." : root.access-result; color: Theme.text; font-size: 13px; wrap: word-wrap; }
                                     }
                                 }
                             }
                         }
                     }
 
-                    // ── 8. Смена проекта ──
+                    // ── 8. Switch Project ──
                     if root.tab == 8 : VerticalLayout {
                         vertical-stretch: 1;
                         spacing: 12px;
@@ -761,14 +791,14 @@ export component MainWindow inherits Window {
                             VerticalLayout {
                                 padding: 22px;
                                 spacing: 10px;
-                                Text { text: "Текущий проект"; color: Theme.muted; font-size: 11px; font-weight: 600; }
+                                Text { text: "Current project"; color: Theme.muted; font-size: 11px; font-weight: 600; }
                                 Text { text: root.project-path; color: Theme.text; font-size: 14px; wrap: word-wrap; }
-                                Text { text: "Новый каталог проекта"; color: Theme.muted; font-size: 11px; font-weight: 600; }
+                                Text { text: "New project directory"; color: Theme.muted; font-size: 11px; font-weight: 600; }
                                 HorizontalLayout {
                                     spacing: 8px;
-                                    Field { horizontal-stretch: 1; text <=> root.project-input; placeholder: "C:\\путь\\к\\проекту"; }
+                                    Field { horizontal-stretch: 1; text <=> root.project-input; placeholder: "C:\\path\\to\\project"; }
                                     ActionButton {
-                                        label: "Переключить";
+                                        label: "Switch";
                                         primary: true;
                                         button-width: 140px;
                                         enabled: !root.busy && !root.installing && root.project-input != "";
@@ -776,7 +806,7 @@ export component MainWindow inherits Window {
                                     }
                                 }
                                 Text {
-                                    text: "Смена проекта доступна только в простое запусков и не выдаёт доверие автоматически.";
+                                    text: "Switching projects is only available while idle and does not grant trust automatically.";
                                     color: Theme.muted;
                                     font-size: 11px;
                                     wrap: word-wrap;
@@ -792,9 +822,9 @@ export component MainWindow inherits Window {
                 width: clamp(root.view-width * 0.305, 315px, 510px);
                 HorizontalLayout {
                     height: 36px; padding-top: 5px; padding-left: 8px; padding-right: 8px;
-                    TabButton { glyph: Icons.layers; label: "Этапы команды"; active: true; clicked => { root.select-tab(1); } }
+                    TabButton { glyph: Icons.layers; label: "Team steps"; active: true; clicked => { root.select-tab(1); } }
                     Rectangle { horizontal-stretch: 1; }
-                    Tool { glyph: Icons.sliders; hint: "Модели и роли"; clicked => { root.select-tab(3); } }
+                    Tool { glyph: Icons.sliders; hint: "Models & roles"; clicked => { root.select-tab(3); } }
                 }
                 Divider {}
                 VerticalLayout {
@@ -803,8 +833,8 @@ export component MainWindow inherits Window {
                     spacing: 10px;
                     HorizontalLayout {
                         height: 24px; spacing: 8px;
-                        Note { text: root.parallel ? "Параллельно" : "Цепочка ролей"; font-weight: 600; horizontal-stretch: 1; }
-                        Note { text: "Шагов: " + root.team-steps.length; }
+                        Note { text: root.parallel ? "Parallel" : "Role chain"; font-weight: 600; horizontal-stretch: 1; }
+                        Note { text: "Steps: " + root.team-steps.length; }
                     }
                     ScrollView {
                         viewport-width: self.visible-width;
@@ -836,14 +866,14 @@ export component MainWindow inherits Window {
                                     }
                                 }
                                 step-area := Hit {
-                                    hint: "Шаг " + step.index + " · " + step.name;
+                                    hint: "Step " + step.index + " · " + step.name;
                                     clicked => { root.select-step(i); root.select-tab(1); root.step-detail = true; }
                                 }
                             }
                         }
                     }
                     if root.team-running : ActionButton {
-                        label: "Остановить шаг " + (root.selected-step + 1); button-width: 176px; button-height: 30px;
+                        label: "Stop step " + (root.selected-step + 1); button-width: 176px; button-height: 30px;
                         clicked => { root.cancel-step(root.selected-step + 1); }
                     }
                     if root.tab == 0 : Rectangle {
@@ -851,22 +881,22 @@ export component MainWindow inherits Window {
                         background: team-hit.has-hover ? #28282d : #1b1b1e;
                         HorizontalLayout {
                             alignment: center; spacing: 7px;
-                            Text { text: "Открыть команду"; font-size: 12px; font-weight: 500; color: Theme.text; vertical-alignment: center; }
+                            Text { text: "Open team"; font-size: 12px; font-weight: 500; color: Theme.text; vertical-alignment: center; }
                             Icon { glyph: Icons.arrow; size: 14px; }
                         }
-                        team-hit := Hit { hint: "Открыть команду"; clicked => { root.select-tab(1); } }
+                        team-hit := Hit { hint: "Open team"; clicked => { root.select-tab(1); } }
                     }
                 }
                 Divider {}
                 HorizontalLayout {
                     height: 36px; padding-top: 5px; padding-left: 8px; padding-right: 8px;
-                    TabButton { glyph: Icons.pulse; label: "Активность"; active: !root.show-step; clicked => { root.step-detail = false; } }
+                    TabButton { glyph: Icons.pulse; label: "Activity"; active: !root.show-step; clicked => { root.step-detail = false; } }
                     if root.tab == 1 : TabButton {
-                        glyph: Icons.file; label: "Шаг " + (root.selected-step + 1); active: root.show-step;
+                        glyph: Icons.file; label: "Step " + (root.selected-step + 1); active: root.show-step;
                         clicked => { root.step-detail = true; }
                     }
                     Rectangle { horizontal-stretch: 1; }
-                    Tool { glyph: Icons.history; hint: "История задач"; clicked => { root.select-tab(4); } }
+                    Tool { glyph: Icons.history; hint: "Task history"; clicked => { root.select-tab(4); } }
                 }
                 Divider {}
                 if root.show-step : ScrollView {
@@ -884,7 +914,7 @@ export component MainWindow inherits Window {
                         TextInput {
                             read-only: true; single-line: false; min-width: 0px;
                             color: Theme.text; wrap: word-wrap; font-size: 13px;
-                            text: root.team-steps[root.selected-step].answer == "" ? "Здесь появится результат шага." : root.team-steps[root.selected-step].answer;
+                            text: root.team-steps[root.selected-step].answer == "" ? "Step result will appear here." : root.team-steps[root.selected-step].answer;
                         }
                     }
                 }
@@ -906,7 +936,7 @@ export component MainWindow inherits Window {
                         HorizontalLayout {
                             spacing: 9px;
                             Icon { glyph: Icons.folder; size: 16px; }
-                            Note { text: "Проект открыт  ·  " + root.project-name; horizontal-stretch: 1; }
+                            Note { text: "Project open  ·  " + root.project-name; horizontal-stretch: 1; }
                         }
                     }
                 }
@@ -924,7 +954,7 @@ export component MainWindow inherits Window {
                     horizontal-stretch: 1;
                 }
                 Icon { glyph: Icons.shield; size: 14px; tint: root.trust-color; }
-                Note { text: root.trust-can-grant ? "Нужно подтверждение" : root.trust-can-revoke ? "Проект подтверждён" : "Безопасные права"; }
+                Note { text: root.trust-can-grant ? "Approval required" : root.trust-can-revoke ? "Project trusted" : "Safe permissions"; }
                 Rectangle { width: 1px; Rectangle { height: 14px; background: #454545; } }
                 Note { text: "VYNX  0.4.0"; }
             }

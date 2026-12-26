@@ -1,4 +1,4 @@
-//! Рендеринг фирменного TUI VYNX на Ratatui.
+//! Ratatui rendering for the VYNX TUI.
 use ratatui::Frame;
 use ratatui::layout::{Alignment, Constraint, Direction, Layout, Position, Rect};
 use ratatui::style::{Color, Modifier, Style};
@@ -23,7 +23,7 @@ pub fn draw(frame: &mut Frame, app: &App) {
     frame.render_widget(Block::default().style(th::base_style()), area);
     if area.width < 64 || area.height < 16 {
         let p = Paragraph::new(
-            "Окно терминала слишком мало.\nРазверните окно (минимум 64×16).\n\nEsc — выход в меню",
+            "Terminal window is too small.\nResize to at least 64×16.\n\nEsc — return to menu",
         )
         .style(th::base_style().fg(th::AMBER))
         .alignment(Alignment::Center)
@@ -63,7 +63,7 @@ pub fn draw_closing(frame: &mut Frame, _app: &App) {
     frame.render_widget(Block::default().style(th::base_style()), area);
     frame.render_widget(
         Paragraph::new(format!(
-            "{}  Останавливаю агентов и сохраняю историю…",
+            "{}  Stopping agents and saving history…",
             th::spinner_frame(0)
         ))
         .style(th::base_style().fg(th::CYAN).add_modifier(Modifier::BOLD))
@@ -109,12 +109,12 @@ fn draw_header(frame: &mut Frame, app: &App, area: Rect) {
         Span::styled(app.project_display(), th::muted_style().fg(th::TEXT)),
     ]);
     let sub = Line::from(vec![
-        Span::styled(" Проект · ", th::muted_style()),
+        Span::styled(" Project · ", th::muted_style()),
         Span::styled(
             trust_label(&app.trust_state).0.to_string(),
             Style::default().fg(trust_label(&app.trust_state).1),
         ),
-        Span::styled(" · 1–9/Alt+1–9 разделы · ? помощь", th::muted_style()),
+        Span::styled(" · 1–9/Alt+1–9 tabs · ? help", th::muted_style()),
     ]);
     let left = Paragraph::new(vec![logo, sub]).style(th::panel_style());
     frame.render_widget(left, cols[0]);
@@ -151,11 +151,11 @@ fn draw_header(frame: &mut Frame, app: &App, area: Rect) {
         Line::from(spans),
         Line::from(vec![Span::styled(
             format!(
-                "  F5 обновить статусы   {}",
+                "  F5 refresh status   {}",
                 if app.active_run.is_some() {
-                    "· идёт запуск"
+                    "· running"
                 } else {
-                    "· готов к работе"
+                    "· ready"
                 }
             ),
             th::muted_style(),
@@ -168,16 +168,16 @@ fn draw_header(frame: &mut Frame, app: &App, area: Rect) {
 
 fn trust_label(state: &trust::TrustState) -> (&'static str, Color) {
     match state {
-        trust::TrustState::NotRequired => ("безопасный конфиг", th::GREEN),
-        trust::TrustState::Trusted { .. } => ("доверен", th::GREEN),
-        trust::TrustState::Untrusted => ("не доверен", th::AMBER),
-        trust::TrustState::Changed { .. } => ("разрешения изменились", th::AMBER),
+        trust::TrustState::NotRequired => ("safe config", th::GREEN),
+        trust::TrustState::Trusted { .. } => ("trusted", th::GREEN),
+        trust::TrustState::Untrusted => ("untrusted", th::AMBER),
+        trust::TrustState::Changed { .. } => ("permissions changed", th::AMBER),
     }
 }
 
 fn draw_sidebar(frame: &mut Frame, app: &App, area: Rect) {
     let focused = app.focus == Focus::Sidebar;
-    let block = rounded_block("МЕНЮ".into(), focused);
+    let block = rounded_block("MENU".into(), focused);
     let inner = block.inner(area);
     frame.render_widget(block, area);
 
@@ -208,7 +208,7 @@ fn draw_sidebar(frame: &mut Frame, app: &App, area: Rect) {
     }
     frame.render_widget(Paragraph::new(lines), inner);
 
-    // Живая сводка агентов в нижней части боковой панели.
+    // Live agent status summary at the bottom of the sidebar.
     let bottom = Rect {
         x: inner.x,
         y: inner.y + inner.height.saturating_sub(8),
@@ -223,7 +223,7 @@ fn draw_sidebar(frame: &mut Frame, app: &App, area: Rect) {
         bottom,
     );
     let mut agent_lines = vec![Line::styled(
-        " LIVE АГЕНТЫ",
+        " LIVE AGENTS",
         th::muted_style().add_modifier(Modifier::BOLD),
     )];
     for p in ProviderId::ALL {
@@ -248,9 +248,9 @@ fn draw_sidebar(frame: &mut Frame, app: &App, area: Rect) {
     }
     agent_lines.push(Line::styled(
         if app.dirty_config {
-            " * несохранённые настройки"
+            " * unsaved settings"
         } else {
-            " F1 помощь · Esc назад"
+            " F1 help · Esc back"
         },
         if app.dirty_config {
             Style::default().fg(th::AMBER).bg(th::PANEL)
@@ -290,7 +290,7 @@ fn draw_chat(frame: &mut Frame, app: &App, area: Rect) {
     let provider = app.chat.provider;
     let bar = rounded_block(
         format!(
-            "Чат · {} · модель: {} · доступ: {}",
+            "Chat · {} · model: {} · access: {}",
             provider.title(),
             app.effective_chat_model().unwrap_or_else(|| "auto".into()),
             app.chat.access.as_str()
@@ -300,11 +300,11 @@ fn draw_chat(frame: &mut Frame, app: &App, area: Rect) {
     frame.render_widget(
         Paragraph::new(Line::from(vec![
             Span::styled(" Tab", Style::default().fg(th::CYAN)),
-            Span::styled(" сменить агента  ", th::muted_style()),
+            Span::styled(" switch agent  ", th::muted_style()),
             Span::styled("F2", Style::default().fg(th::CYAN)),
-            Span::styled(" модель  ", th::muted_style()),
+            Span::styled(" model  ", th::muted_style()),
             Span::styled("/access", Style::default().fg(th::CYAN)),
-            Span::styled(" режим  ·  ", th::muted_style()),
+            Span::styled(" mode  ·  ", th::muted_style()),
             Span::styled(provider_hint_text(app), th::muted_style()),
         ]))
         .style(th::panel_style()),
@@ -313,7 +313,7 @@ fn draw_chat(frame: &mut Frame, app: &App, area: Rect) {
     frame.render_widget(bar, rows[0]);
 
     let chat_focused = app.focus == Focus::Content;
-    let transcript_block = rounded_block("Диалог".into(), chat_focused);
+    let transcript_block = rounded_block("Conversation".into(), chat_focused);
     let inner = transcript_block.inner(rows[1]);
     frame.render_widget(transcript_block, rows[1]);
     render_messages(
@@ -327,9 +327,9 @@ fn draw_chat(frame: &mut Frame, app: &App, area: Rect) {
     draw_live_strip(frame, app, rows[2], RunPurpose::Chat);
 
     let input_title = if app.active_run.is_some() {
-        "Агент работает · ввод доступен, отправка после завершения (Esc — стоп)".into()
+        "Agent running · typing allowed, send after completion (Esc — stop)".into()
     } else {
-        "Задача · Enter — отправить · ↑↓ — история · Esc — меню".into()
+        "Task · Enter — send · ↑↓ — history · Esc — menu".into()
     };
     draw_input_box(
         frame,
@@ -344,9 +344,9 @@ fn draw_chat(frame: &mut Frame, app: &App, area: Rect) {
 fn provider_hint_text(app: &App) -> &'static str {
     let p = app.chat.provider;
     match app.probes.get(&p) {
-        Some(ProbeView::Checking) | None => "проверяю CLI…",
-        Some(ProbeView::Done(s)) if s.available => "CLI готов",
-        Some(ProbeView::Done(_)) => "CLI недоступен — см. пункт 3",
+        Some(ProbeView::Checking) | None => "checking CLI…",
+        Some(ProbeView::Done(s)) if s.available => "CLI ready",
+        Some(ProbeView::Done(_)) => "CLI unavailable — see tab 3",
     }
 }
 
@@ -367,7 +367,7 @@ fn draw_live_strip(frame: &mut Frame, app: &App, area: Rect, _for_purpose: RunPu
     }
     let secs = run.started.elapsed().as_secs_f64();
     let title = if run.preflight {
-        format!("Проверка агентов · {secs:.0} с")
+        format!("Checking agents · {secs:.0}s")
     } else if run.parallel {
         let running = run
             .steps
@@ -376,14 +376,14 @@ fn draw_live_strip(frame: &mut Frame, app: &App, area: Rect, _for_purpose: RunPu
             .count();
         let done = run.steps.iter().filter(|s| s.status.is_terminal()).count();
         format!(
-            "Параллельно · {} в работе · {done}/{} готово · ↑↓ шаг · Ctrl+X стоп шага · Esc все · {}",
+            "Parallel · {} running · {done}/{} done · ↑↓ step · Ctrl+X stop step · Esc all · {}",
             running,
             run.steps.len(),
             th::spinner_frame(app.tick)
         )
     } else {
         format!(
-            "Шаг {}/{} · {} · Esc — остановить",
+            "Step {}/{} · {} · Esc — stop",
             (run.current_step + 1).min(run.steps.len()),
             run.steps.len(),
             th::spinner_frame(app.tick)
@@ -533,9 +533,9 @@ fn draw_team(frame: &mut Frame, app: &App, area: Rect) {
     let focused = app.focus == Focus::Content;
     let plan_block = rounded_block(
         if app.team_parallel {
-            "Команда · параллельно в worktree (Ctrl+P режим, Ctrl+M сведение)".into()
+            "Team · parallel in worktrees (Ctrl+P mode, Ctrl+M merge)".into()
         } else {
-            "Команда · конвейер ролей (Ctrl+P параллельно)".into()
+            "Team · role pipeline (Ctrl+P parallel)".into()
         },
         focused,
     );
@@ -567,7 +567,7 @@ fn draw_team(frame: &mut Frame, app: &App, area: Rect) {
         if let Some(ms) = dur {
             row_text.push_str(&format!(" · {}", format_duration(ms)));
         } else if status == RunStatus::Running {
-            row_text.push_str(&format!(" · {:.0} с", activity.elapsed().as_secs_f64()));
+            row_text.push_str(&format!(" · {:.0}s", activity.elapsed().as_secs_f64()));
         }
         lines.push(Line::from(vec![
             Span::styled(
@@ -595,7 +595,7 @@ fn draw_team(frame: &mut Frame, app: &App, area: Rect) {
     let gauge_width = inner.width.saturating_sub(2).max(1) as usize;
     let filled = (ratio * gauge_width as f64) as usize;
     lines.push(Line::from(vec![
-        Span::styled(" Прогресс ", th::muted_style().bg(th::PANEL)),
+        Span::styled(" Progress ", th::muted_style().bg(th::PANEL)),
         Span::styled("█".repeat(filled), Style::default().fg(th::VIOLET)),
         Span::styled(
             "░".repeat(gauge_width.saturating_sub(filled)),
@@ -608,8 +608,8 @@ fn draw_team(frame: &mut Frame, app: &App, area: Rect) {
     ]));
     frame.render_widget(Paragraph::new(lines).style(th::panel_style()), inner);
 
-    // Транскрипт команды + последние живые события запуска.
-    let feed_block = rounded_block("Ход работы и ответы шагов".into(), false);
+    // Team transcript + latest live run events.
+    let feed_block = rounded_block("Progress & step responses".into(), false);
     let feed_inner = feed_block.inner(rows[1]);
     frame.render_widget(feed_block, rows[1]);
     let mut messages = app.team_transcript.clone();
@@ -617,7 +617,7 @@ fn draw_team(frame: &mut Frame, app: &App, area: Rect) {
         && !run.feed.is_empty()
     {
         messages.push(ChatMessage {
-            title: "Сейчас происходит".into(),
+            title: "In progress".into(),
             kind: ChatMsgKind::System,
             body: run
                 .feed
@@ -627,7 +627,7 @@ fn draw_team(frame: &mut Frame, app: &App, area: Rect) {
                 .cloned()
                 .collect::<Vec<_>>()
                 .join("\n"),
-            meta: format!("{:.0} с", run.started.elapsed().as_secs_f64()),
+            meta: format!("{:.0}s", run.started.elapsed().as_secs_f64()),
         });
     }
     render_messages(
@@ -642,14 +642,14 @@ fn draw_team(frame: &mut Frame, app: &App, area: Rect) {
         frame,
         rows[2],
         if app.active_run.is_some() {
-            "Выполняется запуск · Esc — остановить все".into()
+            "Run in progress · Esc — stop all".into()
         } else if app.team_parallel {
             format!(
-                "Задача команде · Enter — параллельно (до 2 worktree, сведение {})",
+                "Team task · Enter — parallel (up to 2 worktrees, merge {})",
                 app.team_merge.as_str()
             )
         } else {
-            "Задача команде · Enter — запустить цепочку".into()
+            "Team task · Enter — start pipeline".into()
         },
         &app.team_input,
         focused && app.active_run.is_none(),
@@ -657,7 +657,7 @@ fn draw_team(frame: &mut Frame, app: &App, area: Rect) {
     );
 }
 
-/// Возвращает (статус, длительность, время начала шага).
+/// Returns (status, duration, step start time).
 fn team_step_status(
     app: &App,
     step_cfg: &TeamStepConfig,
@@ -706,14 +706,15 @@ fn team_activity(app: &App, index: usize, started: &std::time::Instant) -> Strin
 }
 
 fn draw_diagnostics(frame: &mut Frame, app: &App, area: Rect) {
-    let block = rounded_block(
-        "Диагностика CLI агентов".into(),
-        app.focus == Focus::Content,
-    );
+    let block = rounded_block("Agent CLI diagnostics".into(), app.focus == Focus::Content);
     let inner = block.inner(area);
     frame.render_widget(block, area);
     let mut lines = vec![
-        Line::styled("Проверяется установка и ответ --version. Вход в аккаунты выполняется внутри самих CLI.".to_string(), th::muted_style().bg(th::PANEL)),
+        Line::styled(
+            "Checks installation and --version output. Account sign-in is handled inside each CLI."
+                .to_string(),
+            th::muted_style().bg(th::PANEL),
+        ),
         Line::raw(""),
     ];
     for p in ProviderId::ALL {
@@ -726,13 +727,10 @@ fn draw_diagnostics(frame: &mut Frame, app: &App, area: Rect) {
             ProbeView::Checking => {
                 lines.push(Line::from(vec![
                     Span::styled(
-                        format!("{} {} — проверяю…", th::spinner_frame(app.tick), p.title()),
+                        format!("{} {} — checking…", th::spinner_frame(app.tick), p.title()),
                         Style::default().fg(th::AMBER),
                     ),
-                    Span::styled(
-                        format!(" · модель {model}"),
-                        th::muted_style().bg(th::PANEL),
-                    ),
+                    Span::styled(format!(" · model {model}"), th::muted_style().bg(th::PANEL)),
                 ]));
             }
             ProbeView::Done(status) => {
@@ -741,14 +739,14 @@ fn draw_diagnostics(frame: &mut Frame, app: &App, area: Rect) {
                         "✓",
                         th::GREEN,
                         format!(
-                            "готов · {}",
-                            status.version.as_deref().unwrap_or("версия неизвестна")
+                            "ready · {}",
+                            status.version.as_deref().unwrap_or("version unknown")
                         ),
                     )
                 } else if status.binary.is_some() {
-                    ("✗", th::RED, "найден, но не запускается".to_string())
+                    ("✗", th::RED, "found, but failed to start".to_string())
                 } else {
-                    ("—", th::RED, "не найден в PATH".to_string())
+                    ("—", th::RED, "not found in PATH".to_string())
                 };
                 lines.push(Line::from(vec![
                     Span::styled(format!("{icon} "), Style::default().fg(st_color)),
@@ -758,32 +756,32 @@ fn draw_diagnostics(frame: &mut Frame, app: &App, area: Rect) {
                     ),
                     Span::styled(format!("  {label}"), Style::default().fg(st_color)),
                     Span::styled(
-                        format!("  · модель: {model}"),
+                        format!("  · model: {model}"),
                         th::muted_style().bg(th::PANEL),
                     ),
                 ]));
                 if let Some(bin) = &status.binary {
                     lines.push(Line::styled(
-                        format!("    путь: {bin}"),
+                        format!("    path: {bin}"),
                         th::muted_style().bg(th::PANEL),
                     ));
                 }
                 if let Some(err) = &status.error {
                     lines.push(Line::styled(
-                        format!("    ошибка: {}", short_text(err, 140)),
+                        format!("    error: {}", short_text(err, 140)),
                         Style::default().fg(th::RED).bg(th::PANEL),
                     ));
                 }
                 if let Some(w) = &status.warning {
                     lines.push(Line::styled(
-                        format!("    предупреждение: {}", short_text(w, 140)),
+                        format!("    warning: {}", short_text(w, 140)),
                         Style::default().fg(th::AMBER).bg(th::PANEL),
                     ));
                 }
             }
         }
         lines.push(Line::styled(
-            format!("    вход: {}", login_hint_for(p)),
+            format!("    login: {}", login_hint_for(p)),
             th::muted_style().bg(th::PANEL),
         ));
         lines.push(Line::raw(""));
@@ -798,9 +796,9 @@ fn draw_diagnostics(frame: &mut Frame, app: &App, area: Rect) {
 
 fn login_hint_for(p: ProviderId) -> &'static str {
     match p {
-        ProviderId::Codex => "выполните `codex login` в терминале",
-        ProviderId::Gemini => "запустите `gemini` и войдите в аккаунт Google",
-        ProviderId::Opencode => "выполните `opencode auth login`",
+        ProviderId::Codex => "run `codex login` in your terminal",
+        ProviderId::Antigravity => "run `agy login` and sign in with your Google account",
+        ProviderId::Opencode => "run `opencode auth login`",
     }
 }
 
@@ -808,9 +806,9 @@ fn draw_settings(frame: &mut Frame, app: &App, area: Rect) {
     let focused = app.focus == Focus::Content;
     let block = rounded_block(
         format!(
-            "Модели и роли проекта{}",
+            "Project models & roles{}",
             if app.dirty_config {
-                " · * не сохранено"
+                " · * unsaved"
             } else {
                 ""
             }
@@ -826,14 +824,14 @@ fn draw_settings(frame: &mut Frame, app: &App, area: Rect) {
         .map(|row| {
             let (label, value) = match row {
                 SettingRow::Model(p) => (
-                    format!("Модель · {}", p.title()),
+                    format!("Model · {}", p.title()),
                     format!(
-                        "{}  (Enter — список)",
+                        "{}  (Enter — picker)",
                         app.project_cfg
                             .providers
                             .get(p)
                             .and_then(|c| c.model.clone())
-                            .unwrap_or_else(|| "по умолчанию".into())
+                            .unwrap_or_else(|| "default".into())
                     ),
                 ),
                 SettingRow::StepAgent(i) => {
@@ -843,7 +841,7 @@ fn draw_settings(frame: &mut Frame, app: &App, area: Rect) {
                         .unwrap_or_default();
                     let agent = team.get(*i).map(|s| s.agent.title()).unwrap_or("?");
                     (
-                        format!("Шаг {} ({}) · агент", i + 1, role),
+                        format!("Step {} ({}) · agent", i + 1, role),
                         format!("< {} >", agent),
                     )
                 }
@@ -857,13 +855,13 @@ fn draw_settings(frame: &mut Frame, app: &App, area: Rect) {
                         .map(TeamStepConfig::effective_access)
                         .unwrap_or(AccessMode::ReadOnly);
                     (
-                        format!("Шаг {} ({}) · доступ", i + 1, role),
+                        format!("Step {} ({}) · access", i + 1, role),
                         format!("< {} >  {}", access.as_str(), access.label_ru()),
                     )
                 }
                 SettingRow::Save => (
-                    "[ Сохранить настройки ]".to_string(),
-                    "s — сохранить   g — доверие после смены доступов".into(),
+                    "[ Save settings ]".to_string(),
+                    "s — save   g — grant trust after changing access".into(),
                 ),
             };
             ListItem::new(Line::from(vec![
@@ -890,12 +888,12 @@ fn draw_history(frame: &mut Frame, app: &App, area: Rect) {
         .constraints([Constraint::Percentage(44), Constraint::Percentage(56)])
         .split(area);
     let scope = if app.history_all_projects {
-        "все проекты"
+        "all projects"
     } else {
-        "текущий проект"
+        "current project"
     };
     let left_block = rounded_block(
-        format!("История · {scope} ({}) · p — фильтр", app.history.len()),
+        format!("History · {scope} ({}) · p — filter", app.history.len()),
         app.focus == Focus::Content,
     );
     let left_inner = left_block.inner(cols[0]);
@@ -903,7 +901,7 @@ fn draw_history(frame: &mut Frame, app: &App, area: Rect) {
 
     if app.history.is_empty() {
         frame.render_widget(
-            Paragraph::new("Запусков пока нет.\nВыполните задачу в чате или команде.")
+            Paragraph::new("No runs yet.\nRun a task in Chat or Team.")
                 .style(th::panel_style().fg(th::MUTED))
                 .wrap(Wrap { trim: true }),
             left_inner,
@@ -946,10 +944,7 @@ fn draw_history(frame: &mut Frame, app: &App, area: Rect) {
         );
     }
 
-    let right_block = rounded_block(
-        "Запись запуска · d diff · PgUp/PgDn прокрутка".into(),
-        false,
-    );
+    let right_block = rounded_block("Run record · d diff · PgUp/PgDn scroll".into(), false);
     let right_inner = right_block.inner(cols[1]);
     frame.render_widget(right_block, cols[1]);
     let mut lines = Vec::new();
@@ -960,7 +955,7 @@ fn draw_history(frame: &mut Frame, app: &App, area: Rect) {
         ));
         lines.push(Line::styled(
             format!(
-                "{} · {} · длительность {}",
+                "{} · {} · duration {}",
                 rec.status.label_ru(),
                 run_mode_label(rec),
                 rec.duration_ms
@@ -973,17 +968,17 @@ fn draw_history(frame: &mut Frame, app: &App, area: Rect) {
         ));
         if let Some(base) = &rec.base_commit {
             lines.push(Line::styled(
-                format!("  база {}", vynx_core::worktree::short_commit(base)),
+                format!("  base {}", vynx_core::worktree::short_commit(base)),
                 th::muted_style().bg(th::PANEL),
             ));
         }
         lines.push(Line::raw(""));
-        lines.push(Line::styled("Задача:", th::accent_style().bg(th::PANEL)));
+        lines.push(Line::styled("Task:", th::accent_style().bg(th::PANEL)));
         for raw in rec.task.lines().take(12) {
             lines.push(Line::styled(format!("  {raw}"), th::panel_style()));
         }
         lines.push(Line::raw(""));
-        lines.push(Line::styled("Шаги:", th::accent_style().bg(th::PANEL)));
+        lines.push(Line::styled("Steps:", th::accent_style().bg(th::PANEL)));
         for s in &rec.steps {
             lines.push(Line::styled(
                 format!(
@@ -1001,11 +996,11 @@ fn draw_history(frame: &mut Frame, app: &App, area: Rect) {
             if let Some(branch) = &s.worktree_branch {
                 lines.push(Line::styled(
                     format!(
-                        "   ветка {}{}",
+                        "   branch {}{}",
                         branch,
                         s.commit
                             .as_deref()
-                            .map(|c| format!(" · коммит {}", vynx_core::worktree::short_commit(c)))
+                            .map(|c| format!(" · commit {}", vynx_core::worktree::short_commit(c)))
                             .unwrap_or_default()
                     ),
                     th::muted_style().bg(th::PANEL).fg(th::CYAN),
@@ -1024,7 +1019,7 @@ fn draw_history(frame: &mut Frame, app: &App, area: Rect) {
             }
             if let Some(err) = &s.error {
                 lines.push(Line::styled(
-                    format!("   ошибка: {}", short_text(err, 180)),
+                    format!("   error: {}", short_text(err, 180)),
                     Style::default().fg(th::RED).bg(th::PANEL),
                 ));
             }
@@ -1041,12 +1036,12 @@ fn draw_history(frame: &mut Frame, app: &App, area: Rect) {
         }
         lines.push(Line::raw(""));
         lines.push(Line::styled(
-            "  [d / Enter] просмотр diff и конфликтов",
+            "  [d / Enter] view diff & conflicts",
             Style::default().fg(th::CYAN).bg(th::PANEL),
         ));
     } else {
         lines.push(Line::styled(
-            "Выберите запуск стрелками ↑↓",
+            "Select a run with ↑↓",
             th::muted_style().bg(th::PANEL),
         ));
     }
@@ -1060,7 +1055,7 @@ fn draw_history(frame: &mut Frame, app: &App, area: Rect) {
 }
 
 fn draw_trust(frame: &mut Frame, app: &App, area: Rect) {
-    let block = rounded_block("Доверие к проекту".into(), app.focus == Focus::Content);
+    let block = rounded_block("Project trust".into(), app.focus == Focus::Content);
     let inner = block.inner(area);
     frame.render_widget(block, area);
     let (label, color) = trust_label(&app.trust_state);
@@ -1070,7 +1065,7 @@ fn draw_trust(frame: &mut Frame, app: &App, area: Rect) {
             Style::default().fg(th::CYAN).add_modifier(Modifier::BOLD),
         ),
         Line::from(vec![
-            Span::styled("Статус: ", th::muted_style().bg(th::PANEL)),
+            Span::styled("Status: ", th::muted_style().bg(th::PANEL)),
             Span::styled(
                 label,
                 Style::default().fg(color).add_modifier(Modifier::BOLD),
@@ -1078,14 +1073,14 @@ fn draw_trust(frame: &mut Frame, app: &App, area: Rect) {
         ]),
         Line::raw(""),
         Line::styled(
-            "Запрошенные локальным конфигом разрешения:",
+            "Permissions requested by local config:",
             th::accent_style().bg(th::PANEL),
         ),
     ];
     let perms = trust::requested_permissions(&app.project_cfg);
     if perms.is_empty() {
         lines.push(Line::styled(
-            "  Опасных разрешений нет — доверие не требуется.",
+            "  No elevated permissions — trust is not required.",
             Style::default().fg(th::GREEN).bg(th::PANEL),
         ));
     } else {
@@ -1098,7 +1093,7 @@ fn draw_trust(frame: &mut Frame, app: &App, area: Rect) {
             if !added.is_empty() {
                 lines.push(Line::raw(""));
                 lines.push(Line::styled(
-                    "Добавлены после подтверждения:",
+                    "Added since approval:",
                     Style::default().fg(th::AMBER).bg(th::PANEL),
                 ));
                 for a in added {
@@ -1120,7 +1115,7 @@ fn draw_trust(frame: &mut Frame, app: &App, area: Rect) {
         trust::TrustState::Trusted { record } => {
             lines.push(Line::raw(""));
             lines.push(Line::styled(
-                format!("Подтверждено: {}", record.trusted_at),
+                format!("Approved at: {}", record.trusted_at),
                 th::muted_style().bg(th::PANEL),
             ));
         }
@@ -1132,12 +1127,12 @@ fn draw_trust(frame: &mut Frame, app: &App, area: Rect) {
             " [g] ",
             Style::default().fg(th::GREEN).add_modifier(Modifier::BOLD),
         ),
-        Span::styled("подтвердить доверие    ", th::panel_style()),
+        Span::styled("grant trust    ", th::panel_style()),
         Span::styled(
             "[x] ",
             Style::default().fg(th::RED).add_modifier(Modifier::BOLD),
         ),
-        Span::styled("отозвать доверие", th::panel_style()),
+        Span::styled("revoke trust", th::panel_style()),
     ]));
     frame.render_widget(
         Paragraph::new(lines)
@@ -1149,7 +1144,7 @@ fn draw_trust(frame: &mut Frame, app: &App, area: Rect) {
 
 fn draw_usage(frame: &mut Frame, app: &App, area: Rect) {
     let block = rounded_block(
-        "Статистика токенов по истории проекта".into(),
+        "Project token usage from history".into(),
         app.focus == Focus::Content,
     );
     let inner = block.inner(area);
@@ -1159,13 +1154,7 @@ fn draw_usage(frame: &mut Frame, app: &App, area: Rect) {
     let fmt = |n: u64, known: bool| if known { n.to_string() } else { "—".into() };
 
     let header = Row::new([
-        "Агент",
-        "Шагов",
-        "Со стат.",
-        "Вход",
-        "Выход",
-        "Всего",
-        "Стоимость",
+        "Agent", "Steps", "Tracked", "Input", "Output", "Total", "Cost",
     ])
     .style(th::accent_style().bg(th::PANEL));
     let table_rows: Vec<Row> = rows
@@ -1198,7 +1187,7 @@ fn draw_usage(frame: &mut Frame, app: &App, area: Rect) {
         Constraint::Min(10),
     ];
     let table_area = Rect {
-        height: inner.height.saturating_sub(6),
+        height: inner.height.saturating_sub(9),
         ..inner
     };
     frame.render_widget(
@@ -1208,10 +1197,9 @@ fn draw_usage(frame: &mut Frame, app: &App, area: Rect) {
         table_area,
     );
 
-    let note_y = inner.y + inner.height.saturating_sub(4);
-    let note = Paragraph::new(vec![
+    let mut note_lines = vec![
         Line::styled(
-            "Полоски входных токенов по агентам:",
+            "Input token bars by agent:",
             th::muted_style().bg(th::PANEL),
         ),
         Line::styled(
@@ -1219,18 +1207,57 @@ fn draw_usage(frame: &mut Frame, app: &App, area: Rect) {
             th::panel_style(),
         ),
         Line::styled(
-            "«—» — CLI не сообщил токены. Остаток подписки VYNX не знает.",
-            th::muted_style().bg(th::PANEL),
+            "Account quotas (r — refresh history & quotas):",
+            th::accent_style().bg(th::PANEL),
         ),
-    ]);
+    ];
+    for provider in [ProviderId::Codex, ProviderId::Antigravity] {
+        let summary = match app.quotas.get(&provider) {
+            Some(super::app::QuotaView::Checking) => "checking…".to_string(),
+            Some(super::app::QuotaView::Done(report)) => {
+                let parts: Vec<String> = report
+                    .windows
+                    .iter()
+                    .map(|w| {
+                        format!(
+                            "{} {}: {:.0}% left",
+                            w.group,
+                            w.label,
+                            w.remaining_percent()
+                        )
+                    })
+                    .collect();
+                match &report.plan {
+                    Some(plan) => format!("{plan} · {}", parts.join(", ")),
+                    None => parts.join(", "),
+                }
+            }
+            Some(super::app::QuotaView::Error(err)) => short_text(err, 90),
+            Some(super::app::QuotaView::Idle) | None => "press r to fetch quota".to_string(),
+        };
+        note_lines.push(Line::styled(
+            format!("  {}: {summary}", provider.title()),
+            th::panel_style().fg(th::provider_color(provider)),
+        ));
+    }
+    note_lines.push(Line::styled(
+        "\"—\" means the CLI did not report tokens. OpenCode does not expose account quota via CLI.",
+        th::muted_style().bg(th::PANEL),
+    ));
+
+    let note_height = note_lines.len() as u16;
+    let note_y = inner.y + inner.height.saturating_sub(note_height);
     let note_rect = Rect {
         x: inner.x,
         y: note_y,
         width: inner.width,
-        height: 4.min(inner.y + inner.height - note_y),
+        height: note_height.min(inner.y + inner.height - note_y),
     };
     if inner.height >= 6 {
-        frame.render_widget(note, note_rect);
+        frame.render_widget(
+            Paragraph::new(note_lines).style(th::panel_style()),
+            note_rect,
+        );
     }
 }
 
@@ -1255,7 +1282,7 @@ fn draw_access(frame: &mut Frame, app: &App, area: Rect) {
         .constraints([Constraint::Length(6), Constraint::Min(4)])
         .split(area);
     let block = rounded_block(
-        "Проверка реального доступа к агентам".into(),
+        "Live agent access check".into(),
         app.focus == Focus::Content,
     );
     let inner = block.inner(rows[0]);
@@ -1279,11 +1306,11 @@ fn draw_access(frame: &mut Frame, app: &App, area: Rect) {
         Paragraph::new(vec![
             Line::from(cards),
             Line::styled(
-                " ← → выбрать агента · Enter начать проверку (после подтверждения)",
+                " ← → select agent · Enter start check (after confirmation)",
                 th::muted_style().bg(th::PANEL),
             ),
             Line::styled(
-                "Расходует квоту: один короткий запрос в режиме read-only.",
+                "Consumes quota: one short request in read-only mode.",
                 Style::default().fg(th::AMBER).bg(th::PANEL),
             ),
         ])
@@ -1291,7 +1318,7 @@ fn draw_access(frame: &mut Frame, app: &App, area: Rect) {
         inner,
     );
 
-    let res_block = rounded_block("Результат проверки".into(), false);
+    let res_block = rounded_block("Check result".into(), false);
     let res_inner = res_block.inner(rows[1]);
     frame.render_widget(res_block, rows[1]);
     let mut lines = Vec::new();
@@ -1302,7 +1329,7 @@ fn draw_access(frame: &mut Frame, app: &App, area: Rect) {
     {
         lines.push(Line::styled(
             format!(
-                "{} Проверяю доступ… {:.0} с (Esc — отменить)",
+                "{} Checking access… {:.0}s (Esc — cancel)",
                 th::spinner_frame(app.tick),
                 run.started.elapsed().as_secs_f64()
             ),
@@ -1325,7 +1352,7 @@ fn draw_access(frame: &mut Frame, app: &App, area: Rect) {
         if !response.is_empty() {
             lines.push(Line::raw(""));
             lines.push(Line::styled(
-                "Ответ агента:",
+                "Agent response:",
                 th::accent_style().bg(th::PANEL),
             ));
             for raw in response.lines().take(10) {
@@ -1337,11 +1364,11 @@ fn draw_access(frame: &mut Frame, app: &App, area: Rect) {
         }
     } else {
         lines.push(Line::styled(
-            "Проверка ещё не запускалась в этом проекте.",
+            "No access check has been run in this project yet.",
             th::muted_style().bg(th::PANEL),
         ));
         lines.push(Line::styled(
-            "Успешный doctor ≠ вход в аккаунт: этот пункт отправляет настоящий запрос.",
+            "Passing doctor ≠ signed in: this check sends a real request.",
             th::muted_style().bg(th::PANEL),
         ));
     }
@@ -1354,7 +1381,7 @@ fn draw_access(frame: &mut Frame, app: &App, area: Rect) {
 }
 
 fn draw_project_switch(frame: &mut Frame, app: &App, area: Rect) {
-    let block = rounded_block("Смена проекта".into(), app.focus == Focus::Content);
+    let block = rounded_block("Switch project".into(), app.focus == Focus::Content);
     let inner = block.inner(area);
     frame.render_widget(block, area);
     let chunks = Layout::default()
@@ -1367,13 +1394,13 @@ fn draw_project_switch(frame: &mut Frame, app: &App, area: Rect) {
         .split(inner);
     frame.render_widget(
         Paragraph::new(vec![
-            Line::styled("Текущий проект:", th::muted_style().bg(th::PANEL)),
+            Line::styled("Current project:", th::muted_style().bg(th::PANEL)),
             Line::styled(
                 app.project_display(),
                 Style::default().fg(th::CYAN).add_modifier(Modifier::BOLD),
             ),
             Line::styled(
-                "Введите путь к другой папке проекта и нажмите Enter.",
+                "Enter the path to another project directory and press Enter.",
                 th::panel_style(),
             ),
         ])
@@ -1383,16 +1410,16 @@ fn draw_project_switch(frame: &mut Frame, app: &App, area: Rect) {
     draw_input_box(
         frame,
         chunks[1],
-        "Путь к проекту · Enter — открыть".into(),
+        "Project path · Enter — open".into(),
         &app.project_input,
         app.focus == Focus::Content,
         app.focus == Focus::Content,
     );
     frame.render_widget(
         Paragraph::new(vec![
-            Line::styled("• Ввод пути: абсолютный или относительный к текущему каталогу VYNX.", th::muted_style().bg(th::PANEL)),
-            Line::styled("• Доверие к новому проекту проверяется отдельно (пункт 6) — автоматически не выдаётся.", th::muted_style().bg(th::PANEL)),
-            Line::styled("• Файл настроек: <проект>/.vynx/config.json", th::muted_style().bg(th::PANEL)),
+            Line::styled("• Path input: absolute or relative to the current VYNX working directory.", th::muted_style().bg(th::PANEL)),
+            Line::styled("• Trust for the new project is checked separately (tab 6) — never granted automatically.", th::muted_style().bg(th::PANEL)),
+            Line::styled("• Config file: <project>/.vynx/config.json", th::muted_style().bg(th::PANEL)),
         ])
         .style(th::panel_style())
         .wrap(Wrap { trim: true }),
@@ -1423,9 +1450,9 @@ fn draw_toast_bar(frame: &mut Frame, app: &App, area: Rect) {
                 " {} · {}",
                 display_path(&app.project),
                 if app.active_run.is_some() {
-                    "агент работает — Esc остановить"
+                    "agent running — Esc to stop"
                 } else {
-                    "готов"
+                    "ready"
                 }
             ),
             th::muted_style(),
@@ -1437,24 +1464,20 @@ fn draw_toast_bar(frame: &mut Frame, app: &App, area: Rect) {
 fn draw_hotkey_bar(frame: &mut Frame, app: &App, area: Rect) {
     let text = match app.selected {
         0 => {
-            " Enter отправить  Tab агент  F2 модель  Ctrl+I worktree  /access режим  ↑↓ история  PgUp чат  Esc меню  Alt+1..9 разделы  ? помощь"
+            " Enter send  Tab agent  F2 model  Ctrl+I worktree  /access mode  ↑↓ history  PgUp chat  Esc menu  Alt+1..9 tabs  ? help"
         }
         1 => {
-            " Enter команда  Ctrl+P параллельно  Ctrl+M сведение  Ctrl+X стоп шага  Ctrl+D diff  ↑↓ шаг  Esc стоп все  ? помощь"
+            " Enter team  Ctrl+P parallel  Ctrl+M merge  Ctrl+X stop step  Ctrl+D diff  ↑↓ step  Esc stop all  ? help"
         }
-        2 => {
-            " r проверить версии заново  8 (в меню) проверка доступа  F5 обновить всё  Esc меню  ? помощь"
-        }
-        3 => {
-            " ↑↓ поле  ←→ значение  Enter список моделей  s сохранить  g доверие  Esc меню  ? помощь"
-        }
+        2 => " r re-check versions  8 (in menu) access check  F5 refresh all  Esc menu  ? help",
+        3 => " ↑↓ field  ←→ value  Enter model picker  s save  g trust  Esc menu  ? help",
         4 => {
-            " ↑↓ выбор запуска  d/Enter diff  PgUp/PgDn текст  p все проекты  r обновить  Esc меню  ? помощь"
+            " ↑↓ select run  d/Enter diff  PgUp/PgDn scroll  p all projects  r refresh  Esc menu  ? help"
         }
-        5 => " g подтвердить доверие  x отозвать доверие  Esc меню  ? помощь",
-        6 => " r обновить историю  Esc меню  F5 перепроверить агентов  ? помощь",
-        7 => " ←→ выбрать агента  Enter проверить доступ (квота)  Esc меню  ? помощь",
-        8 => " Enter открыть путь  Esc меню  Alt+1..9 разделы  ? помощь",
+        5 => " g grant trust  x revoke trust  Esc menu  ? help",
+        6 => " r refresh history  Esc menu  F5 re-check agents  ? help",
+        7 => " ←→ select agent  Enter test access (quota)  Esc menu  ? help",
+        8 => " Enter open path  Esc menu  Alt+1..9 tabs  ? help",
         _ => "",
     };
     frame.render_widget(
@@ -1470,66 +1493,56 @@ fn draw_modal(frame: &mut Frame, _app: &App, modal: &Modal, area: Rect) {
         Modal::Help => {
             let rect = centered_rect(78, 84, area);
             frame.render_widget(Clear, rect);
-            let block = rounded_block("Горячие клавиши и возможности VYNX 0.4.0".into(), true);
+            let block = rounded_block("Hotkeys & features — VYNX 0.4.0".into(), true);
             let inner = block.inner(rect);
             frame.render_widget(block, rect);
             let lines = vec![
-                Line::styled("Навигация", th::accent_style().bg(th::PANEL)),
-                Line::raw("  ↑ / ↓ в боковом меню — выбор пункта · Enter или → — перейти в раздел"),
-                Line::raw("  Esc — вернуться в боковое меню, а из меню — выйти (q тоже выход)"),
-                Line::raw("  Alt+1..Alt+9 — мгновенный переход к разделу из любого поля ввода"),
+                Line::styled("Navigation", th::accent_style().bg(th::PANEL)),
+                Line::raw("  ↑ / ↓ in sidebar — select item · Enter or → — focus section"),
+                Line::raw("  Esc — return to sidebar, or quit from sidebar (q also quits)"),
+                Line::raw("  Alt+1..Alt+9 — jump to any tab from any text input"),
                 Line::raw(
-                    "  1..9 — переход к разделу, когда курсор не в поле текста · F1 или ? — помощь",
+                    "  1..9 — jump to tab when cursor is not in a text field · F1 or ? — help",
+                ),
+                Line::raw("  F5 — refresh agent statuses, trust, and history · Ctrl+C — stop/quit"),
+                Line::raw(""),
+                Line::styled(
+                    "Chat (tab 1) — live runs inside the TUI",
+                    th::accent_style().bg(th::PANEL),
+                ),
+                Line::raw("  Enter send task · ↑↓ prompt history · PgUp/PgDn scroll"),
+                Line::raw(
+                    "  Tab — switch agent (Codex → Antigravity → OpenCode) · F2 — pick model",
                 ),
                 Line::raw(
-                    "  F5 — обновить статусы агентов, доверие и историю · Ctrl+C — стоп/выход",
+                    "  Ctrl+I — isolated worktree · /isolated [on|off]  /access  /team  /clear",
+                ),
+                Line::raw(
+                    "  While an agent is running, Esc stops it (terminates the process tree).",
                 ),
                 Line::raw(""),
                 Line::styled(
-                    "Чат (пункт 1) — живые запуски внутри TUI",
+                    "Team (tab 2) — role pipeline & parallel worktrees",
+                    th::accent_style().bg(th::PANEL),
+                ),
+                Line::raw("  Enter — start steps · Ctrl+P — toggle sequential / parallel"),
+                Line::raw("  Ctrl+M — merge auto → manual → none (conflicting branches are kept)"),
+                Line::raw("  ↑↓ — select step · Ctrl+X — cancel selected step · Esc — cancel all"),
+                Line::raw("  Ctrl+D — view diff / conflicts of the last run"),
+                Line::raw(""),
+                Line::styled(
+                    "History (tab 5) & Settings (tab 4)",
                     th::accent_style().bg(th::PANEL),
                 ),
                 Line::raw(
-                    "  Enter отправить задачу · ↑↓ история введённых задач · PgUp/PgDn прокрутка",
+                    "  d or Enter — diff, branches, and conflicts of selected run · PgUp/PgDn scroll",
                 ),
                 Line::raw(
-                    "  Tab — сменить агента (Codex → Gemini → OpenCode) · F2 — выбрать модель",
-                ),
-                Line::raw(
-                    "  Ctrl+I — изолированный worktree · /isolated [on|off]  /access  /team  /clear",
-                ),
-                Line::raw(
-                    "  Во время работы агента Esc останавливает его (дерево процессов гасится).",
+                    "  Pick models from the list with arrows; change step agents/access with ← →, [s] to save.",
                 ),
                 Line::raw(""),
                 Line::styled(
-                    "Команда (пункт 2) — конвейер и параллельные worktree",
-                    th::accent_style().bg(th::PANEL),
-                ),
-                Line::raw(
-                    "  Enter — запустить шаги · Ctrl+P — переключить последовательно / параллельно",
-                ),
-                Line::raw(
-                    "  Ctrl+M — сведение auto → manual → none (ветки с конфликтом сохраняются)",
-                ),
-                Line::raw(
-                    "  ↑↓ — выбрать шаг · Ctrl+X — отменить выбранный шаг · Esc — отменить все",
-                ),
-                Line::raw("  Ctrl+D — просмотр diff / конфликтов последнего запуска"),
-                Line::raw(""),
-                Line::styled(
-                    "История (пункт 5) и настройки (пункт 4)",
-                    th::accent_style().bg(th::PANEL),
-                ),
-                Line::raw(
-                    "  d или Enter — diff, ветки и конфликты выбранного запуска · PgUp/PgDn прокрутка",
-                ),
-                Line::raw(
-                    "  Модель выбирается из списка стрелками; агенты/доступы шагов меняются ← →, [s] сохранить.",
-                ),
-                Line::raw(""),
-                Line::styled(
-                    "  Нажмите Esc или Enter, чтобы вернуться.",
+                    "  Press Esc or Enter to return.",
                     Style::default().fg(th::AMBER),
                 ),
             ];
@@ -1544,7 +1557,7 @@ fn draw_modal(frame: &mut Frame, _app: &App, modal: &Modal, area: Rect) {
             let rect = centered_rect(72, 74, area);
             frame.render_widget(Clear, rect);
             let block = rounded_block(
-                format!("Модели · {} ({})", picker.provider.title(), picker.hint()),
+                format!("Models · {} ({})", picker.provider.title(), picker.hint()),
                 true,
             );
             let inner = block.inner(rect);
@@ -1561,7 +1574,7 @@ fn draw_modal(frame: &mut Frame, _app: &App, modal: &Modal, area: Rect) {
                 frame.render_widget(
                     Paragraph::new(vec![
                         Line::styled(
-                            "Введите точное имя модели в формате CLI:",
+                            "Enter exact model name in CLI format:",
                             Style::default().fg(th::TEXT),
                         ),
                         Line::styled(picker.hint(), th::muted_style().bg(th::PANEL)),
@@ -1572,13 +1585,13 @@ fn draw_modal(frame: &mut Frame, _app: &App, modal: &Modal, area: Rect) {
                 draw_input_box(
                     frame,
                     chunks[1],
-                    "ID модели".into(),
+                    "Model ID".into(),
                     &picker.manual_input,
                     true,
                     true,
                 );
                 frame.render_widget(
-                    Paragraph::new("Enter — применить · Esc — вернуться к списку")
+                    Paragraph::new("Enter — apply · Esc — back to list")
                         .style(th::muted_style().bg(th::PANEL)),
                     chunks[2],
                 );
@@ -1595,7 +1608,7 @@ fn draw_modal(frame: &mut Frame, _app: &App, modal: &Modal, area: Rect) {
                 let filter_block = Block::bordered()
                     .border_type(BorderType::Rounded)
                     .border_style(Style::default().fg(th::BORDER))
-                    .title(" Поиск / ввод названия ")
+                    .title(" Search / filter by name ")
                     .style(th::panel_style());
                 let fi = filter_block.inner(chunks[0]);
                 frame.render_widget(filter_block, chunks[0]);
@@ -1628,7 +1641,7 @@ fn draw_modal(frame: &mut Frame, _app: &App, modal: &Modal, area: Rect) {
                 frame.render_widget(
                     Paragraph::new(vec![
                         Line::styled(
-                            "↑↓ выбор · Enter подтвердить · печатайте для фильтра · Esc закрыть",
+                            "↑↓ select · Enter confirm · type to filter · Esc close",
                             th::muted_style().bg(th::PANEL),
                         ),
                         Line::styled(picker.hint(), th::muted_style().bg(th::PANEL)),
@@ -1653,14 +1666,14 @@ fn draw_modal(frame: &mut Frame, _app: &App, modal: &Modal, area: Rect) {
             text.push(Line::raw(""));
             text.push(Line::from(vec![
                 Span::styled(
-                    " [Enter / y] Да   ",
+                    " [Enter / y] Yes   ",
                     Style::default()
                         .fg(th::GREEN)
                         .bg(th::PANEL)
                         .add_modifier(Modifier::BOLD),
                 ),
                 Span::styled(
-                    " [Esc / n] Отмена ",
+                    " [Esc / n] Cancel ",
                     Style::default().fg(th::MUTED).bg(th::PANEL),
                 ),
             ]));
@@ -1678,16 +1691,19 @@ fn draw_modal(frame: &mut Frame, _app: &App, modal: &Modal, area: Rect) {
             frame.render_widget(block, rect);
             let mut content: Vec<Line> = if lines.is_empty() {
                 vec![Line::styled(
-                    "Изменений и конфликтов в этом запуске нет.",
+                    "No changes or conflicts in this run.",
                     th::muted_style().bg(th::PANEL),
                 )]
             } else {
                 lines
                     .iter()
                     .map(|l| {
-                        let color = if l.contains("конфликт") || l.starts_with('!') {
+                        let color = if l.contains("conflict") || l.starts_with('!') {
                             th::RED
-                        } else if l.contains("Сведение") || l.contains("ветка ") {
+                        } else if l.contains("Merge")
+                            || l.contains("branch ")
+                            || l.contains("branch:")
+                        {
                             th::CYAN
                         } else if l.starts_with("---") || l.starts_with("+++") {
                             th::AMBER
@@ -1704,7 +1720,7 @@ fn draw_modal(frame: &mut Frame, _app: &App, modal: &Modal, area: Rect) {
             };
             content.push(Line::raw(""));
             content.push(Line::styled(
-                " ↑↓ / PgUp PgDn / Home End — прокрутка · Esc / Enter / q — закрыть",
+                " ↑↓ / PgUp PgDn / Home End — scroll · Esc / Enter / q — close",
                 Style::default().fg(th::AMBER).bg(th::PANEL),
             ));
             frame.render_widget(
@@ -1771,7 +1787,7 @@ mod tests {
             app.modal = Some(Modal::Help);
             terminal.draw(|f| draw(f, &app)).unwrap();
             app.modal = Some(Modal::Model(crate::tui::app::ModelPicker::new(
-                ProviderId::Gemini,
+                ProviderId::Antigravity,
                 crate::tui::app::ModelTarget::Session,
             )));
             terminal.draw(|f| draw(f, &app)).unwrap();
@@ -1782,14 +1798,14 @@ mod tests {
             });
             terminal.draw(|f| draw(f, &app)).unwrap();
             app.modal = Some(Modal::Diff {
-                title: "Diff / конфликты".into(),
+                title: "Diff / conflicts".into(),
                 lines: vec![
-                    "Сведение результатов: конфликт (стратегия auto)".into(),
-                    "  конфликт: src/main.rs".into(),
+                    "Merge results: conflict (strategy auto)".into(),
+                    "  conflict: src/main.rs".into(),
                     "--- a/src/main.rs".into(),
                     "+++ b/src/main.rs".into(),
-                    "+ новая строка".into(),
-                    "- старая строка".into(),
+                    "+ new line".into(),
+                    "- old line".into(),
                 ],
                 scroll: 0,
             });

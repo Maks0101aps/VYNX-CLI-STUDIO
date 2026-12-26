@@ -1,8 +1,8 @@
-//! Асинхронный UI-независимый контроллер с каналами `Command` → `AppEvent`.
+//! Async UI-agnostic controller with `Command` → `AppEvent` channels.
 //!
-//! UI-поток (TUI или Slint event loop) отправляет команды через `mpsc` и читает
-//! события; `Controller` управляет `RunStore`, хранилищем доверия, движком
-//! `Execution` и `watch`-отменой запусков и отдельных шагов.
+//! The UI thread (TUI or Slint event loop) sends commands over `mpsc` and reads
+//! events; `Controller` manages `RunStore`, the trust store, the `Execution`
+//! engine, and `watch`-based cancellation for runs and individual steps.
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
@@ -12,10 +12,10 @@ use vynx_core::config::load_project_config;
 use vynx_core::trust;
 
 use crate::ops;
-use crate::runner::{execute_run, spawn_probes};
+use crate::runner::{execute_run, spawn_probes, spawn_quotas};
 use crate::types::{AppEvent, Command, RunControl};
 
-/// Общий контекст состояния, разделяемый контроллером и задачами запусков.
+/// Shared state context used by the controller and run tasks.
 #[derive(Debug, Clone)]
 pub struct ControllerContext {
     pub store: RunStore,
@@ -30,7 +30,7 @@ impl ControllerContext {
         }
     }
 
-    /// Стандартные пути из окружения (`$VYNX_HOME` или `~/.vynx`).
+    /// Default paths from environment (`$VYNX_HOME` or `~/.vynx`).
     pub fn from_env() -> Self {
         Self {
             store: RunStore::from_env(),
@@ -39,24 +39,24 @@ impl ControllerContext {
     }
 }
 
-/// Точки входа UI в контроллер: отправитель команд и приёмник событий.
+/// UI entry points into the controller: command sender and event receiver.
 pub struct ControllerHandle {
     pub commands: mpsc::UnboundedSender<Command>,
     pub events: mpsc::UnboundedReceiver<AppEvent>,
 }
 
 impl ControllerHandle {
-    /// Отправить команду. Возвращает `false`, если цикл контроллера уже остановлен.
+    /// Send a command. Returns `false` if the controller loop has already stopped.
     pub fn send(&self, command: Command) -> bool {
         self.commands.send(command).is_ok()
     }
 
-    /// Ждать следующего события от контроллера.
+    /// Wait for the next event from the controller.
     pub async fn next_event(&mut self) -> Option<AppEvent> {
         self.events.recv().await
     }
 
-    /// Остановить цикл контроллера и отправить сигнал отмены активным запускам.
+    /// Stop the controller loop and signal cancellation to active runs.
     pub fn shutdown(&self) {
         let _ = self.send(Command::Shutdown);
     }
@@ -73,16 +73,16 @@ impl ActiveHandles {
     }
 }
 
-/// Фабрика и асинхронный цикл контроллера.
+/// Factory and async loop for the controller.
 pub struct Controller;
 
 impl Controller {
-    /// Запустить цикл контроллера как фоновую `tokio`-задачу.
+    /// Spawn the controller loop as a background `tokio` task.
     ///
-    /// Цикл завершается по `Command::Shutdown` или когда все отправители команд
-    /// (`ControllerHandle.commands` и их клоны) закрыты; в обоих случаях
-    /// активные запуски получают сигнал отмены, а уже запущенные задачи успевают
-    /// сохранить `RunRecord` и отправить `RunCompleted` в ещё открытый `events`.
+    /// The loop exits on `Command::Shutdown` or when all command senders
+    /// (`ControllerHandle.commands` and clones) are dropped; in both cases
+    /// active runs receive a cancellation signal, and already-started tasks
+    /// finish saving their `RunRecord` and sending `RunCompleted` to `events`.
     pub fn spawn(ctx: ControllerContext) -> ControllerHandle {
         let (cmd_tx, mut cmd_rx) = mpsc::unbounded_channel::<Command>();
         let (event_tx, event_rx) = mpsc::unbounded_channel::<AppEvent>();
@@ -145,6 +145,9 @@ impl Controller {
                             }
                             Command::RefreshProbes { configs } => {
                                 spawn_probes(configs, event_tx.clone());
+                            }
+                            Command::RefreshQuotas { configs } => {
+                                spawn_quotas(configs, event_tx.clone());
                             }
                             Command::GrantTrust { project, config } => {
                                 let trust_path = ctx.trust_store_path.clone();
@@ -233,8 +236,8 @@ mod tests {
     async fn next_with_timeout(handle: &mut ControllerHandle) -> AppEvent {
         tokio::time::timeout(Duration::from_secs(20), handle.next_event())
             .await
-            .expect("контроллер должен прислать событие до таймаута")
-            .expect("канал событий не должен закрываться раньше времени")
+            .expect("controller should emit an event before timeout")
+            .expect("event channel should not close prematurely")
     }
 
     #[tokio::test]
@@ -244,7 +247,7 @@ mod tests {
             fx.store.clone(),
             fx.trust_path.clone(),
         ));
-        let spec = single_spec(&fx, "Проверь проект через контроллер");
+        let spec = single_spec(&fx, "Inspect project via controller");
         let run_id = spec.id.clone();
         assert!(ctrl.send(Command::StartRun(spec)));
 
@@ -281,7 +284,7 @@ mod tests {
     #[tokio::test]
     async fn controller_cancels_run_by_command() {
         let fx = fixture("ctrl-cancel");
-        let mut spec = single_spec(&fx, "Долгая задача через контроллер");
+        let mut spec = single_spec(&fx, "Long task via controller");
         spec.configs.get_mut(&ProviderId::Codex).unwrap().extra_args =
             vec!["--vynx-fake-sleep".into()];
         let run_id = spec.id.clone();
@@ -291,7 +294,7 @@ mod tests {
         ));
         assert!(ctrl.send(Command::StartRun(spec)));
 
-        // Ждём начала шага, затем отменяем запуск командой контроллера.
+        // Wait for the step to start, then cancel the run via controller command.
         loop {
             if let AppEvent::StepStarted { run_id: id, .. } = next_with_timeout(&mut ctrl).await
                 && id == run_id
@@ -325,7 +328,7 @@ mod tests {
 
         let mut fx = fixture("ctrl-cancel-step");
         fx.configs.insert(
-            ProviderId::Gemini,
+            ProviderId::Antigravity,
             vynx_core::config::ProviderConfig {
                 binary: Some(
                     crate::runner::test_support::fake_agent_bin()
@@ -355,9 +358,13 @@ mod tests {
 
         let team = vec![
             TeamStepConfig::new(RoleKind::Reviewer, ProviderId::Codex, AccessMode::ReadOnly),
-            TeamStepConfig::new(RoleKind::Reviewer, ProviderId::Gemini, AccessMode::ReadOnly),
+            TeamStepConfig::new(
+                RoleKind::Reviewer,
+                ProviderId::Antigravity,
+                AccessMode::ReadOnly,
+            ),
         ];
-        let mut spec = single_spec(&fx, "Параллельная задача с отменой первого шага");
+        let mut spec = single_spec(&fx, "Parallel task cancelling the first step");
         spec.team = team;
         spec.provider = ProviderId::Codex;
         spec.isolated = true;
@@ -383,7 +390,7 @@ mod tests {
         started_steps.sort_unstable();
         assert_eq!(started_steps, vec![0, 1]);
 
-        // Шаг в Command::CancelStep — номер с 1 (как StepRecord.index).
+        // Step in Command::CancelStep is 1-based (matching StepRecord.index).
         assert!(ctrl.send(Command::CancelStep {
             run_id: run_id.clone(),
             step: 1,
@@ -423,7 +430,7 @@ mod tests {
         let saved_cfg = loop {
             if let AppEvent::ConfigSaved { project, outcome } = next_with_timeout(&mut ctrl).await {
                 assert_eq!(project, fx.project);
-                let saved = outcome.expect("конфиг должен сохраниться");
+                let saved = outcome.expect("config should save");
                 assert!(!saved.trust_state.allowed());
                 break saved.config;
             }
@@ -437,7 +444,7 @@ mod tests {
             if let AppEvent::TrustUpdated { project, outcome } = next_with_timeout(&mut ctrl).await
             {
                 assert_eq!(project, fx.project);
-                assert!(outcome.expect("доверие выдаётся").state.allowed());
+                assert!(outcome.expect("trust should be granted").state.allowed());
                 break;
             }
         }
@@ -448,7 +455,7 @@ mod tests {
         }));
         loop {
             if let AppEvent::HistoryLoaded { outcome, .. } = next_with_timeout(&mut ctrl).await {
-                assert!(outcome.expect("история читается").is_empty());
+                assert!(outcome.expect("history should load").is_empty());
                 break;
             }
         }
@@ -458,7 +465,7 @@ mod tests {
         }));
         loop {
             if let AppEvent::TrustUpdated { outcome, .. } = next_with_timeout(&mut ctrl).await {
-                assert!(outcome.expect("доверие отзывается").removed);
+                assert!(outcome.expect("trust should be revoked").removed);
                 break;
             }
         }

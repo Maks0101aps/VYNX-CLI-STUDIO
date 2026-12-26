@@ -26,16 +26,16 @@ export component Conversation inherits Rectangle {
         }
         Label {
             height: 48px;
-            text: root.team ? "Задача для команды" : "С чего начнём?";
+            text: root.team ? "Task for the team" : "Where shall we start?";
             font-size: 22px;
             font-weight: 500;
             horizontal-alignment: center;
         }
         Rectangle { height: 12px; }
         for item in [
-            { glyph: Icons.layers, title: "Разобрать структуру проекта", prompt: "Изучи структуру проекта и объясни, как связаны его основные части." },
-            { glyph: Icons.code, title: "Проверить изменения в коде", prompt: "Проверь текущий git diff. Найди возможные ошибки и предложи исправления." },
-            { glyph: Icons.list, title: "Составить план реализации", prompt: "Составь пошаговый план реализации следующей задачи: " }
+            { glyph: Icons.layers, title: "Explore project structure", prompt: "Examine the project structure and explain how its main parts connect." },
+            { glyph: Icons.code, title: "Review code changes", prompt: "Review the current git diff. Find potential bugs and suggest fixes." },
+            { glyph: Icons.list, title: "Create implementation plan", prompt: "Create a step-by-step implementation plan for the following task: " }
         ] : Rectangle {
             height: 39px; border-radius: 7px;
             background: over.has-hover ? #222226 : transparent;
@@ -50,7 +50,7 @@ export component Conversation inherits Rectangle {
                 Label { text: item.title; horizontal-stretch: 1; color: over.has-hover ? #fff : #d3d3d3; }
                 Icon { glyph: Icons.arrow; size: 15px; tint: over.has-hover ? Theme.accent : #888; }
             }
-            over := Hit { hint: "Вставить в поле ввода"; enabled: !root.busy; clicked => { root.suggest(item.prompt); } }
+            over := Hit { hint: "Insert into input"; enabled: !root.busy; clicked => { root.suggest(item.prompt); } }
         }
     }
     if root.messages.length > 0 : ScrollView {
@@ -123,7 +123,7 @@ export component Composer inherits Panel {
                 x: 5px; y: 0px; width: parent.width - 10px;
                 vertical-alignment: top;
                 color: #979797; font-size: 14px;
-                text: root.team ? "Опишите задачу для команды…" : "Спросите о проекте или опишите задачу…";
+                text: root.team ? "Describe a task for the team…" : "Ask about the project or describe a task…";
             }
             scroll := ScrollView {
                 x: 5px; width: parent.width - 5px;
@@ -131,7 +131,7 @@ export component Composer inherits Panel {
                 viewport-height: max(self.visible-height, input.preferred-height);
                 input := TextInput {
                     text <=> root.text;
-                    accessible-label: "Задача";
+                    accessible-label: "Task";
                     color: Theme.text; font-size: 14px;
                     single-line: false; wrap: word-wrap;
                     vertical-alignment: top;
@@ -164,7 +164,7 @@ export component Composer inherits Panel {
                     Icon { glyph: Icons.branch; size: 16px; tint: (root.team ? root.parallel : root.isolated) ? Theme.accent : Theme.muted; }
                     Note {
                         horizontal-stretch: 1;
-                        text: root.team ? (root.parallel ? "Параллельно" : "Цепочка ролей") : "Worktree";
+                        text: root.team ? (root.parallel ? "Parallel" : "Role chain") : "Worktree";
                         color: (root.team ? root.parallel : root.isolated) ? Theme.accent : Theme.muted;
                     }
                     if !root.team : Rectangle {
@@ -183,7 +183,7 @@ export component Composer inherits Panel {
                 }
                 mode := Hit {
                     enabled: !root.busy;
-                    hint: root.team ? "Сменить режим команды" : "Изолированная рабочая копия Git";
+                    hint: root.team ? "Switch team mode" : "Isolated Git worktree";
                     clicked => { root.toggle(); }
                 }
             }
@@ -197,7 +197,7 @@ export component Composer inherits Panel {
                     Text { text: root.agent; font-size: 13px; font-weight: 600; color: Theme.text; vertical-alignment: center; }
                     Icon { glyph: Icons.down; size: 12px; }
                 }
-                provider := Hit { hint: "Выбрать агента"; enabled: !root.busy; clicked => { menu.show(); } }
+                provider := Hit { hint: "Select agent"; enabled: !root.busy; clicked => { menu.show(); } }
                 menu := PopupWindow {
                     x: 0px; y: -122px;
                     width: 154px; height: 118px;
@@ -220,14 +220,14 @@ export component Composer inherits Panel {
                     }
                 }
             }
-            if root.team : Note { text: "Команда"; font-weight: 600; }
+            if root.team : Note { text: "Team"; font-weight: 600; }
             Rectangle {
                 width: 34px; height: 34px; border-radius: 17px;
                 background: !send.enabled ? #34343a : send.has-hover ? #fff1ce : Theme.accent;
                 if !root.busy : Icon { glyph: Icons.send; size: 19px; tint: send.enabled ? #171717 : #acacac; }
                 if root.busy : Rectangle { width: 11px; height: 11px; border-radius: 2px; background: #171717; }
                 send := Hit {
-                    hint: root.busy ? "Остановить запуск" : "Enter — отправить, Shift+Enter — новая строка";
+                    hint: root.busy ? "Stop run" : "Enter to send, Shift+Enter for new line";
                     enabled: root.busy || (!root.installing && root.text != "");
                     clicked => { if (root.busy) { root.stop(); } else { root.submit(); } }
                 }

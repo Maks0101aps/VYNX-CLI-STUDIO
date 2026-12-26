@@ -2,16 +2,16 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use vynx_core::Usage;
 
-/// Нормализованное событие хода работы агента.
+/// Normalized agent progress event.
 ///
-/// Провайдеры сообщают о ходе работы по-разному (JSONL-события Codex и
-/// OpenCode, stderr Gemini), но интерфейс VYNX получает единый поток событий.
+/// Providers report progress differently (Codex and OpenCode JSONL events,
+/// Antigravity stderr), while VYNX consumes a single unified event stream.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum AgentEvent {
-    /// Этап работы: команда, инструмент, изменённые файлы и т.п.
+    /// Progress milestone: command, tool call, modified files, etc.
     Progress { message: String },
-    /// Ошибка или предупреждение от агента (не всегда фатальна).
+    /// Error or warning from the agent (not always fatal).
     Error { message: String },
 }
 
@@ -29,33 +29,33 @@ impl AgentEvent {
     }
 }
 
-/// Итог разбора вывода одного запуска агента.
+/// Outcome of parsing a single agent run's output.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ParseOutcome {
-    /// Итоговый текстовый ответ агента, если его удалось извлечь.
+    /// Final text response from the agent, if extracted.
     pub final_text: Option<String>,
-    /// Ошибка, о которой сообщил сам агент в структурированном выводе.
+    /// Error reported by the agent itself in structured output.
     pub error: Option<String>,
-    /// Токены/стоимость, если CLI их вернул. VYNX ничего не досчитывает.
+    /// Tokens/cost if returned by the CLI. VYNX never estimates them.
     pub usage: Option<Usage>,
-    /// Был ли в выводе структурированный формат (JSON/JSONL).
+    /// Whether structured output (JSON/JSONL) was observed.
     pub saw_structured: bool,
-    /// Причина, по которой структурированный ответ некорректен или неполон:
-    /// битый JSON, отсутствие обязательного поля ответа. В строгом режиме
-    /// такой шаг получает `FailureKind::InvalidResponse`.
+    /// Reason the structured response is malformed or incomplete: broken JSON,
+    /// missing required response field. In strict mode, such a step gets
+    /// `FailureKind::InvalidResponse`.
     pub invalid: Option<String>,
 }
 
-/// Потоковый разбор stdout агента: строки подаются по мере поступления.
+/// Streaming parser for agent stdout: lines are fed as they arrive.
 pub trait OutputParser: Send {
-    /// Обработать очередную строку stdout (без завершающего перевода строки).
+    /// Process the next stdout line (without the trailing newline).
     fn feed_line(&mut self, line: &str) -> Vec<AgentEvent>;
 
-    /// Завершить разбор, когда процесс уже завершился.
+    /// Finalize parsing after the process has exited.
     fn finish(self: Box<Self>, exit_code: Option<i32>, stdout_raw: &str) -> ParseOutcome;
 }
 
-/// Разобрать строку как JSON-объект. Не-JSON строки (логи, баннеры) игнорируются.
+/// Parse a line as a JSON object. Non-JSON lines (logs, banners) are ignored.
 pub fn parse_json_line(line: &str) -> Option<Value> {
     let trimmed = line.trim();
     if !trimmed.starts_with('{') {
@@ -66,7 +66,7 @@ pub fn parse_json_line(line: &str) -> Option<Value> {
         .filter(Value::is_object)
 }
 
-/// Непустой обрезанный текст или `None`.
+/// Non-empty trimmed text or `None`.
 pub fn clean_text(text: &str) -> Option<String> {
     let trimmed = text.trim();
     if trimmed.is_empty() {
@@ -76,7 +76,7 @@ pub fn clean_text(text: &str) -> Option<String> {
     }
 }
 
-/// Число из JSON: поддерживает число и числовую строку.
+/// Number from JSON: supports numbers and numeric strings.
 pub fn json_u64(value: &Value) -> Option<u64> {
     value
         .as_u64()
@@ -93,7 +93,7 @@ pub fn json_u64(value: &Value) -> Option<u64> {
         })
 }
 
-/// Значение поля `error` из события: строка или объект с `message`/`type`/`code`.
+/// Value of an event's `error` field: string or object with `message`/`type`/`code`.
 pub fn extract_error(value: &Value) -> Option<String> {
     match value {
         Value::Null => None,
@@ -129,7 +129,7 @@ pub fn extract_error(value: &Value) -> Option<String> {
     }
 }
 
-/// Ошибка из события верхнего уровня: `error` (объект/строка) или `message`.
+/// Error from a top-level event: `error` (object/string) or `message`.
 pub fn event_error(value: &Value) -> Option<String> {
     if let Some(error) = value.get("error")
         && let Some(message) = extract_error(error)
@@ -142,7 +142,7 @@ pub fn event_error(value: &Value) -> Option<String> {
         .and_then(clean_text)
 }
 
-/// Схлопнуть пробелы и обрезать строку до `max_chars` символов.
+/// Collapse whitespace and truncate a string to `max_chars` characters.
 pub fn shorten(text: &str, max_chars: usize) -> String {
     let single = text.split_whitespace().collect::<Vec<_>>().join(" ");
     let count = single.chars().count();
@@ -153,14 +153,14 @@ pub fn shorten(text: &str, max_chars: usize) -> String {
     format!("{head}…")
 }
 
-/// Убрать ANSI-последовательности (цвета, заголовки терминала) из строки.
+/// Strip ANSI escape sequences (colors, terminal titles) from a string.
 pub fn strip_ansi(input: &str) -> String {
     let mut output = String::with_capacity(input.len());
     let mut chars = input.chars().peekable();
     while let Some(ch) = chars.next() {
         if ch == '\u{1b}' {
             match chars.peek().copied() {
-                // CSI: ESC [ ... финальный байт в диапазоне @..~
+                // CSI: ESC [ ... final byte in range @..~
                 Some('[') => {
                     chars.next();
                     for next in chars.by_ref() {
@@ -169,7 +169,7 @@ pub fn strip_ansi(input: &str) -> String {
                         }
                     }
                 }
-                // OSC: ESC ] ... BEL или ESC \
+                // OSC: ESC ] ... BEL or ESC \
                 Some(']') => {
                     chars.next();
                     while let Some(next) = chars.next() {
@@ -196,7 +196,7 @@ pub fn strip_ansi(input: &str) -> String {
     output
 }
 
-/// Сложить два необязательных числа (для суммирования токенов по шагам).
+/// Add two optional numbers (for summing tokens across steps).
 pub(crate) fn add_opt(target: &mut Option<u64>, value: Option<u64>) {
     if let Some(value) = value {
         *target = Some(target.unwrap_or(0).saturating_add(value));
@@ -230,18 +230,18 @@ mod tests {
 
     #[test]
     fn strip_ansi_removes_colors_and_osc() {
-        let colored = "\u{1b}[31mОшибка\u{1b}[0m: тест";
-        assert_eq!(strip_ansi(colored), "Ошибка: тест");
-        let title = "\u{1b}]0;заголовок\u{07}текст";
-        assert_eq!(strip_ansi(title), "текст");
-        let osc_st = "\u{1b}]8;;https://example.com\u{1b}\\ссылка\u{1b}]8;;\u{1b}\\";
-        assert_eq!(strip_ansi(osc_st), "ссылка");
+        let colored = "\u{1b}[31mError\u{1b}[0m: test";
+        assert_eq!(strip_ansi(colored), "Error: test");
+        let title = "\u{1b}]0;title\u{07}text";
+        assert_eq!(strip_ansi(title), "text");
+        let osc_st = "\u{1b}]8;;https://example.com\u{1b}\\link\u{1b}]8;;\u{1b}\\";
+        assert_eq!(strip_ansi(osc_st), "link");
     }
 
     #[test]
     fn shorten_collapses_whitespace_and_limits_chars() {
         assert_eq!(shorten("  a\n  b  ", 20), "a b");
-        let text = "я".repeat(20);
+        let text = "é".repeat(20);
         let shortened = shorten(&text, 10);
         assert_eq!(shortened.chars().count(), 10);
         assert!(shortened.ends_with('…'));
@@ -249,7 +249,7 @@ mod tests {
 
     #[test]
     fn parse_json_line_ignores_non_json_and_non_objects() {
-        assert!(parse_json_line("обычная строка").is_none());
+        assert!(parse_json_line("plain line").is_none());
         assert!(parse_json_line("[1,2,3]").is_none());
         assert!(parse_json_line("{\"a\":1}").is_some());
         assert!(parse_json_line("  {\"a\":1}  ").is_some());

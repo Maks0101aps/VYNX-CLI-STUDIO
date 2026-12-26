@@ -1,19 +1,19 @@
-//! Мост между потоком UI (Slint) и асинхронным `Controller` из `vynx-app`.
+//! Bridge between the UI thread (Slint) and the async `Controller` from `vynx-app`.
 //!
-//! UI никогда не блокируется на tokio: команды уходят через безблокирующий
-//! `mpsc::UnboundedSender<Command>` в выделенный фоновый поток с tokio runtime.
-//! События `AppEvent` передаются в переданный замыканием колбэк (в приложении он
-//! перекидывает их в главный поток через `Weak::upgrade_in_event_loop`).
+//! The UI never blocks on tokio: commands are sent via a non-blocking
+//! `mpsc::UnboundedSender<Command>` to a dedicated background thread running a tokio runtime.
+//! `AppEvent` items are forwarded to the supplied callback closure (in the app, this
+//! dispatches them to the main thread via `Weak::upgrade_in_event_loop`).
 use std::thread::JoinHandle;
 use std::time::Duration;
 
 use tokio::sync::mpsc;
 use vynx_app::{AppEvent, Command, Controller, ControllerContext, ControllerHandle};
 
-/// Сколько ждать корректной остановки отменённых процессов при закрытии окна.
+/// How long to wait for cancelled processes to stop cleanly when closing the window.
 const SHUTDOWN_DRAIN_TIMEOUT: Duration = Duration::from_secs(3);
 
-/// Клонируемый отправитель команд для колбэков окна Slint (не держит фоновый поток).
+/// Cloneable command sender for Slint window callbacks (does not own the background thread).
 #[derive(Clone)]
 pub struct BridgeSender {
     cmd_tx: mpsc::UnboundedSender<Command>,
@@ -32,10 +32,10 @@ pub struct StudioBridge {
 }
 
 impl StudioBridge {
-    /// Запустить фоновый поток с tokio runtime и циклом [`Controller`].
+    /// Start the background thread with a tokio runtime and the [`Controller`] loop.
     ///
-    /// Колбэк `on_event` вызывается на фоновом потоке: внутри него нужно лишь
-    /// поставить обновление UI в очередь главного потока, не выполняя долгую работу.
+    /// The `on_event` callback runs on the background thread: it should only enqueue
+    /// a UI update onto the main thread without doing heavy work.
     pub fn spawn<F>(ctx: ControllerContext, on_event: F) -> Result<Self, String>
     where
         F: Fn(AppEvent) + Send + 'static,
@@ -52,15 +52,14 @@ impl StudioBridge {
                 {
                     Ok(rt) => rt,
                     Err(err) => {
-                        let _ = ready_tx
-                            .send(Err(format!("Не удалось запустить tokio runtime: {err}")));
+                        let _ = ready_tx.send(Err(format!("Failed to start tokio runtime: {err}")));
                         return;
                     }
                 };
 
                 runtime.block_on(async move {
-                    // Не храним лишний ControllerHandle внутри block_on, чтобы закрытие
-                    // всех внешних отправителей само останавливало цикл контроллера.
+                    // Do not hold an extra ControllerHandle inside block_on so dropping
+                    // all external senders stops the controller loop automatically.
                     let ControllerHandle {
                         commands,
                         mut events,
@@ -77,21 +76,21 @@ impl StudioBridge {
                         .send(Ok((out_tx, tokio::runtime::Handle::current())))
                         .is_err()
                     {
-                        // Вызывающая сторона уже не ждёт мост — гасим сразу.
+                        // Caller is no longer waiting for the bridge — shut down immediately.
                         let _ = commands.send(Command::Shutdown);
                     }
                     let _ = pump.await;
                 });
 
-                // Запущенные задачи запусков успевают убить деревья процессов и
-                // дописать RunRecord на диск (отправка событий в закрытый канал безопасна).
+                // In-flight run tasks have time to kill process trees and flush
+                // RunRecord to disk (sending events to a closed channel is safe).
                 runtime.shutdown_timeout(SHUTDOWN_DRAIN_TIMEOUT);
             })
-            .map_err(|err| format!("Не удалось создать поток моста: {err}"))?;
+            .map_err(|err| format!("Failed to spawn bridge thread: {err}"))?;
 
         let (cmd_tx, runtime) = ready_rx
             .recv()
-            .map_err(|_| "Поток моста завершился до инициализации".to_string())??;
+            .map_err(|_| "Bridge thread exited before initialization".to_string())??;
         Ok(Self {
             runtime,
             cmd_tx: Some(cmd_tx),
@@ -99,21 +98,21 @@ impl StudioBridge {
         })
     }
 
-    /// Отправить команду в контроллер (`false`, если мост уже остановлен).
+    /// Send a command to the controller (`false` if the bridge has already stopped).
     pub fn send(&self, command: Command) -> bool {
         self.cmd_tx
             .as_ref()
             .is_some_and(|tx| tx.send(command).is_ok())
     }
 
-    /// Клонируемая точка отправки команд для замыканий UI-колбэков.
+    /// Cloneable command sender for UI callback closures.
     pub fn sender(&self) -> BridgeSender {
         BridgeSender {
             cmd_tx: self.cmd_tx.clone().expect("bridge sender already taken"),
         }
     }
 
-    /// Мягко остановить мост: отменить активные запуски и дождаться потока.
+    /// Gracefully stop the bridge: cancel active runs and join the worker thread.
     pub fn stop(&mut self) {
         if let Some(tx) = self.cmd_tx.take() {
             let _ = tx.send(Command::Shutdown);
@@ -162,7 +161,7 @@ mod tests {
         })
         .unwrap();
 
-        // Несуществующий бинарник возвращает ProbeFinished безопасно и быстро.
+        // A nonexistent binary returns ProbeFinished safely and quickly.
         let mut configs = BTreeMap::new();
         let cfg = vynx_core::config::ProviderConfig {
             binary: Some("vynx-definitely-missing-cli-xyz".to_string()),
@@ -188,7 +187,7 @@ mod tests {
         let seen = events.lock().unwrap();
         assert!(
             seen.iter().any(|e| e == "probe:codex"),
-            "ожидался probe:codex, получено {seen:?}"
+            "expected probe:codex, got {seen:?}"
         );
         assert!(seen.contains(&"pruned".to_string()));
         drop(bridge);

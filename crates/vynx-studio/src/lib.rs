@@ -1,10 +1,10 @@
-//! VYNX Studio — графическая оболочка VYNX на Slint (релиз 0.4.0).
+//! VYNX Studio — Slint GUI for VYNX (release 0.4.0).
 //!
-//! Девять экранов (чат, команда, диагностика, модели и роли, история, доверие,
-//! статистика токенов, проверка доступа, смена проекта) работают через общий
-//! [`vynx_app::Controller`].Вся доменная логика вынесена в [`state`] и проверяется
-//! без окна; этот модуль лишь связывает Slint-свойства и колбэки с моделью и
-//! фоновым мостом [`bridge`].
+//! Nine views (chat, team, diagnostics, models & roles, history, trust,
+//! token usage, access check, switch project) run through the shared
+//! [`vynx_app::Controller`]. All domain logic lives in [`state`] and is tested
+//! without a window; this module only wires Slint properties and callbacks to
+//! the view model and background [`bridge`].
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -22,10 +22,10 @@ pub mod bridge;
 pub mod state;
 
 thread_local! {
-    /// Состояние живёт строго в UI-потоке Slint; фоновый поток получает к нему
-    /// доступ только через замыкания, поставленные в очередь главного потока.
+    /// State lives strictly on the Slint UI thread; background threads access it
+    /// only through closures queued onto the main event loop.
     static UI_STATE: RefCell<Option<Rc<RefCell<StudioViewState>>>> = const { RefCell::new(None) };
-    /// Клонируемая точка отправки команд для замыканий, поставленных в UI-поток.
+    /// Cloneable command sender for closures queued onto the UI thread.
     static BRIDGE_SENDER: RefCell<Option<BridgeSender>> = const { RefCell::new(None) };
 }
 
@@ -99,12 +99,12 @@ fn sync_search(window: &MainWindow, state: &StudioViewState) {
     window.set_results(ModelRc::new(VecModel::from(results)));
 }
 
-/// Синхронизировать только читаемые (`in`) свойства Slint из модели.
+/// Sync read-only (`in`) Slint properties from the view model.
 ///
-/// Редакторские `in-out` поля (`prompt-text`, `team-task`, `model-*`) не
-/// перезаписываются при каждом событии, чтобы не стирать ввод пользователя
-/// во время фоновых probe/прогресса. Они обновляются в [`sync_editors`] и в
-/// отдельных колбэках после успешной отправки.
+/// Editable `in-out` fields (`prompt-text`, `team-task`, `model-*`) are not
+/// overwritten on every event so background probe/progress updates never clobber
+/// user input. They are updated in [`sync_editors`] and in individual callbacks
+/// after a successful submission.
 fn sync_window(window: &MainWindow, state: &StudioViewState) {
     let badge = state.trust_badge();
     window.set_project_path(SharedString::from(state.project.display().to_string()));
@@ -231,9 +231,22 @@ fn sync_window(window: &MainWindow, state: &StudioViewState) {
         })
         .collect();
     window.set_usage_rows(ModelRc::new(VecModel::from(usage)));
+
+    let quotas: Vec<QuotaCard> = state
+        .quota_rows
+        .iter()
+        .map(|q| QuotaCard {
+            provider: SharedString::from(q.title.clone()),
+            state_label: SharedString::from(q.state_label.clone()),
+            state_color: color(q.state_rgb),
+            summary: SharedString::from(q.summary.clone()),
+            detail: SharedString::from(q.detail.clone()),
+        })
+        .collect();
+    window.set_quota_rows(ModelRc::new(VecModel::from(quotas)));
 }
 
-/// Первичное заполнение редакторских полей из модели (старт и смена проекта).
+/// Populate editable fields from the model (on startup and project switch).
 fn sync_editors(window: &MainWindow, state: &StudioViewState) {
     window.set_search_text(SharedString::default());
     window.set_tab(state.tab as i32);
@@ -242,7 +255,7 @@ fn sync_editors(window: &MainWindow, state: &StudioViewState) {
     window.set_project_input(SharedString::from(state.project_input.clone()));
     let models = state.model_rows();
     window.set_model_codex(SharedString::from(models[0].model.clone()));
-    window.set_model_gemini(SharedString::from(models[1].model.clone()));
+    window.set_model_antigravity(SharedString::from(models[1].model.clone()));
     window.set_model_opencode(SharedString::from(models[2].model.clone()));
 }
 
@@ -254,11 +267,11 @@ fn sync_from_storage(window: &MainWindow) {
     });
 }
 
-/// Запустить окно VYNX Studio с фоновым `Controller` из `vynx-app`.
+/// Launch the VYNX Studio window backed by [`vynx_app::Controller`].
 ///
-/// При закрытии окна посылается `Shutdown` в контроллер: активные запуски
-/// отменяются, а мост ждёт (до 3 с) корректной остановки деревьев процессов
-/// и записи итогов в историю.
+/// Closing the window sends `Shutdown` to the controller: active runs are
+/// cancelled and the bridge waits (up to 3s) for process trees to exit cleanly
+/// and flush results to history.
 pub fn run(project_arg: Option<PathBuf>) -> Result<(), slint::PlatformError> {
     let initial_project = project_arg
         .or_else(|| std::env::current_dir().ok())
@@ -276,15 +289,15 @@ pub fn run(project_arg: Option<PathBuf>) -> Result<(), slint::PlatformError> {
     let weak = window.as_weak();
     let owner = StudioBridge::spawn(ctx, move |event| {
         let weak_for_ui = weak.clone();
-        // События приходят из фоновых потоков контроллера — перекладываем их
-        // обработку на главный поток Slint.
+        // Events arrive from background controller threads — dispatch handling
+        // onto the main Slint thread.
         let _ = slint::invoke_from_event_loop(move || {
             let reload_history = matches!(event, AppEvent::RunCompleted { .. });
             with_ui_state(|st| st.apply_event(&event));
             if let Some(window) = weak_for_ui.upgrade() {
                 sync_from_storage(&window);
             }
-            // История и статистика токенов — источник правды для экранов 4 и 6.
+            // History and token usage are the source of truth for tabs 4 and 6.
             if reload_history {
                 let command = with_ui_state(|st| st.history_request());
                 if let Some(command) = command {
@@ -301,7 +314,7 @@ pub fn run(project_arg: Option<PathBuf>) -> Result<(), slint::PlatformError> {
     } else {
         with_ui_state(|st| {
             st.status_text =
-                "Не удалось запустить фоновый контроллер — запуски недоступны".to_string();
+                "Failed to start background controller — runs are unavailable".to_string();
         });
     }
     let sender: Option<BridgeSender> = owner.as_ref().map(|b| b.sender());
@@ -322,7 +335,7 @@ pub fn run(project_arg: Option<PathBuf>) -> Result<(), slint::PlatformError> {
                     st.chat_lines.clear();
                     st.answer_text.clear();
                     st.active_run_label.clear();
-                    st.status_text = "Новый чат".into();
+                    st.status_text = "New chat".into();
                     window.set_prompt_text(SharedString::default());
                 }
             });
@@ -330,7 +343,7 @@ pub fn run(project_arg: Option<PathBuf>) -> Result<(), slint::PlatformError> {
         }
     });
 
-    // Навигация по 9 разделам.
+    // Navigation across the 9 sections.
     {
         let weak_for_tab = window.as_weak();
         window.on_select_tab(move |index| {
@@ -351,7 +364,7 @@ pub fn run(project_arg: Option<PathBuf>) -> Result<(), slint::PlatformError> {
             return;
         };
         let Some(runtime) = runtime.as_ref() else {
-            set_status("Установка недоступна. Перезапустите Studio.".into());
+            set_status("Installation unavailable. Restart Studio.".into());
             sync_from_storage(&window);
             return;
         };
@@ -368,7 +381,7 @@ pub fn run(project_arg: Option<PathBuf>) -> Result<(), slint::PlatformError> {
                 let progress = weak.clone();
                 let _ = slint::invoke_from_event_loop(move || {
                     if let Some(window) = progress.upgrade() {
-                        set_status(format!("Скачиваю {} CLI из npm…", provider.title()));
+                        set_status(format!("Installing {} CLI…", provider.title()));
                         sync_from_storage(&window);
                     }
                 });
@@ -392,7 +405,7 @@ pub fn run(project_arg: Option<PathBuf>) -> Result<(), slint::PlatformError> {
         });
     });
 
-    // Перепроверка CLI по кнопке.
+    // Re-check CLI probes on button click.
     {
         let weak_for_probe = window.as_weak();
         let sender = sender.clone();
@@ -401,7 +414,7 @@ pub fn run(project_arg: Option<PathBuf>) -> Result<(), slint::PlatformError> {
             if let Some(cmd) = cmd
                 && !send_command(&sender, cmd)
             {
-                set_status("Контроллер недоступен — проверка не запущена".to_string());
+                set_status("Controller unavailable — probe not started".to_string());
             }
             if let Some(window) = weak_for_probe.upgrade() {
                 sync_from_storage(&window);
@@ -409,7 +422,24 @@ pub fn run(project_arg: Option<PathBuf>) -> Result<(), slint::PlatformError> {
         });
     }
 
-    // Выбор агента для чата и проверки доступа.
+    // Refresh account quotas via official CLIs.
+    {
+        let weak_for_quota = window.as_weak();
+        let sender = sender.clone();
+        window.on_refresh_quotas(move || {
+            let cmd = with_ui_state(|st| st.mark_quotas_checking());
+            if let Some(cmd) = cmd
+                && !send_command(&sender, cmd)
+            {
+                set_status("Controller unavailable — quota check not started".to_string());
+            }
+            if let Some(window) = weak_for_quota.upgrade() {
+                sync_from_storage(&window);
+            }
+        });
+    }
+
+    // Select agent for chat and access check.
     {
         let weak_for_agent = window.as_weak();
         window.on_select_agent(move |index| {
@@ -424,7 +454,7 @@ pub fn run(project_arg: Option<PathBuf>) -> Result<(), slint::PlatformError> {
         });
     }
 
-    // Отправка задачи выбранному агенту.
+    // Send task to the selected agent.
     {
         let weak_for_send = window.as_weak();
         let sender = sender.clone();
@@ -441,8 +471,7 @@ pub fn run(project_arg: Option<PathBuf>) -> Result<(), slint::PlatformError> {
                         with_ui_state(|st| {
                             st.busy = false;
                             st.active_run_id = None;
-                            st.status_text =
-                                "Контроллер недоступен — запуск не выполнен".to_string();
+                            st.status_text = "Controller unavailable — run not started".to_string();
                         });
                     }
                 }
@@ -453,7 +482,7 @@ pub fn run(project_arg: Option<PathBuf>) -> Result<(), slint::PlatformError> {
         });
     }
 
-    // Отмена активного запуска.
+    // Cancel active run.
     {
         let weak_for_cancel = window.as_weak();
         let sender = sender.clone();
@@ -468,7 +497,7 @@ pub fn run(project_arg: Option<PathBuf>) -> Result<(), slint::PlatformError> {
         });
     }
 
-    // Изолированный worktree для одиночного запуска.
+    // Isolated worktree for a single run.
     {
         let weak_for_isolated = window.as_weak();
         window.on_toggle_isolated(move || {
@@ -479,7 +508,7 @@ pub fn run(project_arg: Option<PathBuf>) -> Result<(), slint::PlatformError> {
         });
     }
 
-    // Запуск команды ролей.
+    // Start role team run.
     {
         let weak_for_team = window.as_weak();
         let sender = sender.clone();
@@ -496,8 +525,7 @@ pub fn run(project_arg: Option<PathBuf>) -> Result<(), slint::PlatformError> {
                         with_ui_state(|st| {
                             st.busy = false;
                             st.active_run_id = None;
-                            st.status_text =
-                                "Контроллер недоступен — запуск не выполнен".to_string();
+                            st.status_text = "Controller unavailable — run not started".to_string();
                         });
                     }
                 }
@@ -508,7 +536,7 @@ pub fn run(project_arg: Option<PathBuf>) -> Result<(), slint::PlatformError> {
         });
     }
 
-    // Отмена одного шага команды.
+    // Cancel a single team step.
     {
         let weak_for_cancel_step = window.as_weak();
         let sender = sender.clone();
@@ -523,7 +551,7 @@ pub fn run(project_arg: Option<PathBuf>) -> Result<(), slint::PlatformError> {
         });
     }
 
-    // Выбор шага команды.
+    // Select a team step.
     {
         let weak_for_step = window.as_weak();
         window.on_select_step(move |index| {
@@ -535,7 +563,7 @@ pub fn run(project_arg: Option<PathBuf>) -> Result<(), slint::PlatformError> {
         });
     }
 
-    // Режимы команды: параллельность и сведение.
+    // Team modes: parallelism and merge strategy.
     {
         let weak_for_parallel = window.as_weak();
         window.on_toggle_parallel(move || {
@@ -555,7 +583,7 @@ pub fn run(project_arg: Option<PathBuf>) -> Result<(), slint::PlatformError> {
         });
     }
 
-    // Редактор настроек: цикл доступа и сохранение с проверкой конфликта.
+    // Settings editor: cycle default access and save with conflict detection.
     {
         let weak_for_access = window.as_weak();
         window.on_cycle_access(move || {
@@ -574,7 +602,7 @@ pub fn run(project_arg: Option<PathBuf>) -> Result<(), slint::PlatformError> {
             };
             let models = [
                 window.get_model_codex().to_string(),
-                window.get_model_gemini().to_string(),
+                window.get_model_antigravity().to_string(),
                 window.get_model_opencode().to_string(),
             ];
             let cmd = with_ui_state(|st| {
@@ -588,7 +616,7 @@ pub fn run(project_arg: Option<PathBuf>) -> Result<(), slint::PlatformError> {
         });
     }
 
-    // Доверие проекту.
+    // Project trust.
     {
         let weak_for_grant = window.as_weak();
         let sender = sender.clone();
@@ -616,7 +644,7 @@ pub fn run(project_arg: Option<PathBuf>) -> Result<(), slint::PlatformError> {
         });
     }
 
-    // История: обновление, область, выбор записи.
+    // History: refresh, scope, record selection.
     {
         let weak_for_history = window.as_weak();
         let sender = sender.clone();
@@ -654,7 +682,7 @@ pub fn run(project_arg: Option<PathBuf>) -> Result<(), slint::PlatformError> {
         });
     }
 
-    // Очистка осиротевших worktree.
+    // Prune orphaned worktrees.
     {
         let sender = sender.clone();
         window.on_prune_worktrees(move || {
@@ -665,7 +693,7 @@ pub fn run(project_arg: Option<PathBuf>) -> Result<(), slint::PlatformError> {
         });
     }
 
-    // Проверка реального доступа к выбранному агенту (read-only, расход квоты).
+    // Live access check for the selected agent (read-only, uses quota).
     {
         let weak_for_access = window.as_weak();
         let sender = sender.clone();
@@ -684,7 +712,7 @@ pub fn run(project_arg: Option<PathBuf>) -> Result<(), slint::PlatformError> {
         });
     }
 
-    // Смена проекта только в простое запусков.
+    // Switch project only while idle.
     {
         let weak_for_switch = window.as_weak();
         let sender = sender.clone();
@@ -695,14 +723,14 @@ pub fn run(project_arg: Option<PathBuf>) -> Result<(), slint::PlatformError> {
             let input = window.get_project_input().to_string();
             let trimmed = input.trim();
             if trimmed.is_empty() {
-                with_ui_state(|st| st.status_text = "Укажите каталог проекта".to_string());
+                with_ui_state(|st| st.status_text = "Specify a project directory".to_string());
                 sync_from_storage(&window);
                 return;
             }
             let busy = with_ui_state(|st| st.busy || st.installing()).unwrap_or(true);
             if busy {
                 with_ui_state(|st| {
-                    st.status_text = "Смена проекта доступна только в простое запусков".to_string();
+                    st.status_text = "Switching projects is only available while idle".to_string();
                 });
                 sync_from_storage(&window);
                 return;

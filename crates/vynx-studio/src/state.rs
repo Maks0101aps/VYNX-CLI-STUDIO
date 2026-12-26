@@ -1,8 +1,8 @@
-//! UI-независимое состояние всех экранов VYNX Studio (9 разделов, как в TUI).
+//! UI-independent state for all VYNX Studio views (9 sections, matching the TUI).
 //!
-//! Модель не знает про Slint и tokio-рантайм: методы возвращают команды
-//! [`vynx_app::Command`], а [`AppEvent`] обновляют поля. Это позволяет тестировать
-//! логику экранов без открытия окна и без фоновых потоков.
+//! The model knows nothing about Slint or the tokio runtime: methods return
+//! [`vynx_app::Command`] values, and [`AppEvent`] updates fields. This lets view
+//! logic be tested without opening a window or spawning background threads.
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -16,15 +16,15 @@ use vynx_core::{
 };
 
 pub const MENU_LABELS: [&str; 9] = [
-    "Чат",
-    "Команда агентов",
-    "Диагностика",
-    "Модели и роли",
-    "История задач",
-    "Доверие проекту",
-    "Статистика токенов",
-    "Проверка доступа",
-    "Смена проекта",
+    "Chat",
+    "Agent Team",
+    "Diagnostics",
+    "Models & Roles",
+    "Task History",
+    "Project Trust",
+    "Token Usage",
+    "Access Check",
+    "Switch Project",
 ];
 
 pub const TAB_CHAT: usize = 0;
@@ -37,7 +37,7 @@ pub const TAB_USAGE: usize = 6;
 pub const TAB_ACCESS: usize = 7;
 pub const TAB_PROJECT: usize = 8;
 
-/// Параметры представления одной карточки агента.
+/// Presentation parameters for a single agent card.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentView {
     pub provider: ProviderId,
@@ -53,7 +53,7 @@ pub struct AgentView {
     pub install_error: String,
 }
 
-/// Визуальное описание плашки доверия: текст, RGB-цвет и доступность кнопок.
+/// Visual representation of the trust badge: label, RGB color, and button availability.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TrustBadge {
     pub label: String,
@@ -94,6 +94,16 @@ pub struct UsageRow {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QuotaRow {
+    pub provider: ProviderId,
+    pub title: String,
+    pub state_label: String,
+    pub state_rgb: (u8, u8, u8),
+    pub summary: String,
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModelRow {
     pub provider: String,
     pub title: String,
@@ -113,8 +123,8 @@ const CYAN: (u8, u8, u8) = (34, 211, 238);
 const AMBER: (u8, u8, u8) = (251, 191, 36);
 const RED: (u8, u8, u8) = (248, 113, 113);
 const MUTED: (u8, u8, u8) = (139, 147, 167);
-const CHECKING_AGENTS: &str = "Проверяю установленные CLI агентов…";
-const LOADING_HISTORY: &str = "Загружаю историю запусков…";
+const CHECKING_AGENTS: &str = "Checking installed agent CLIs…";
+const LOADING_HISTORY: &str = "Loading run history…";
 
 fn status_rgb(status: RunStatus) -> (u8, u8, u8) {
     match status {
@@ -154,7 +164,7 @@ pub struct StudioViewState {
     pub active_purpose: Option<RunPurpose>,
     pub active_run_label: String,
 
-    // Команда агентов
+    // Agent team
     pub team_task: String,
     pub parallel: bool,
     pub jobs: usize,
@@ -164,22 +174,23 @@ pub struct StudioViewState {
     pub team_steps: Vec<StepRow>,
     pub selected_step: usize,
 
-    // История и статистика
+    // History and usage
     pub history: Vec<RunRecord>,
     pub history_all_projects: bool,
     pub history_selected: usize,
     pub usage_rows: Vec<UsageRow>,
+    pub quota_rows: Vec<QuotaRow>,
 
-    // Проверка доступа
+    // Access check
     pub access_provider: usize,
     pub access_result: String,
 
-    // Смена проекта
+    // Switch project
     pub project_input: String,
 }
 
 impl StudioViewState {
-    /// Загрузить проект; при ошибке окно всё равно открывается с дефолтным конфигом.
+    /// Load a project; on error the window still opens with the default config.
     pub fn load_or_fallback(project: &Path, trust_store_path: PathBuf) -> Self {
         match load_bundle(project, &trust_store_path) {
             Ok(state) => state,
@@ -195,7 +206,7 @@ impl StudioViewState {
                         TrustState::NotRequired,
                     ),
                 );
-                state.status_text = format!("Не удалось прочитать конфиг проекта: {err}");
+                state.status_text = format!("Failed to read project config: {err}");
                 state
             }
         }
@@ -221,9 +232,9 @@ impl StudioViewState {
                 provider,
                 key: provider.as_str().to_string(),
                 title: provider.title().to_string(),
-                state_label: "проверка…".to_string(),
+                state_label: "checking…".to_string(),
                 state_rgb: CYAN,
-                detail: "Ожидание проверки версии CLI".to_string(),
+                detail: "Waiting for CLI version check".to_string(),
                 login_hint: String::new(),
                 available: false,
                 checking: true,
@@ -266,12 +277,13 @@ impl StudioViewState {
             history_all_projects: false,
             history_selected: 0,
             usage_rows: Vec::new(),
+            quota_rows: default_quota_rows(),
             access_provider: 0,
             access_result: String::new(),
         }
     }
 
-    /// Перезагрузить состояние для другого каталога проекта (в простое запусков).
+    /// Reload state for another project directory (while idle).
     pub fn reload_project(&self, project: &Path) -> Self {
         let mut next = Self::load_or_fallback(project, self.trust_store_path.clone());
         next.tab = self.tab;
@@ -288,44 +300,44 @@ impl StudioViewState {
     pub fn trust_badge(&self) -> TrustBadge {
         let (label, rgb, can_grant, can_revoke, detail): (&str, _, bool, bool, String) = match &self.trust {
             TrustState::NotRequired => (
-                "Доверие не требуется (безопасные права)",
+                "Trust not required (safe permissions)",
                 GREEN,
                 false,
                 false,
-                "Текущие разрешения проекта не требуют подтверждения. Запускать агентов можно сразу."
+                "Current project permissions do not require approval. You can run agents right away."
                     .to_string(),
             ),
             TrustState::Trusted { record } => (
-                "Доверие к проекту подтверждено",
+                "Project trust approved",
                 GREEN,
                 false,
                 true,
                 format!(
-                    "Подтверждены разрешения: {}.\nПри изменении настроек доверие нужно подтвердить повторно.",
+                    "Approved permissions: {}.\nChanging settings requires re-approving trust.",
                     record.permissions.join(", ")
                 ),
             ),
             TrustState::Untrusted => (
-                "Проект не подтверждён — подтвердите доступ перед записью",
+                "Project not trusted — approve access before writing",
                 AMBER,
                 true,
                 false,
-                "В конфиге проекта есть разрешения на изменения. Доверие выдаётся до запуска и хранится локально в $VYNX_HOME/trusted_projects.json.".to_string(),
+                "Project config includes write permissions. Trust is granted before running and stored locally in $VYNX_HOME/trusted_projects.json.".to_string(),
             ),
             TrustState::Changed { added, removed, .. } => (
-                "Разрешения изменились — требуется повторное подтверждение",
+                "Permissions changed — re-approval required",
                 RED,
                 true,
                 true,
                 format!(
-                    "Добавлено: {}\nУдалено: {}\nПроверьте новые разрешения и подтвердите доступ.",
+                    "Added: {}\nRemoved: {}\nReview the new permissions and approve access.",
                     if added.is_empty() {
-                        "нет".to_string()
+                        "none".to_string()
                     } else {
                         added.join(", ")
                     },
                     if removed.is_empty() {
-                        "нет".to_string()
+                        "none".to_string()
                     } else {
                         removed.join(", ")
                     }
@@ -369,7 +381,7 @@ impl StudioViewState {
         {
             agent.installing = false;
             self.status_text = match result {
-                Ok(version) => format!("{} CLI установлен · {version}", agent.title),
+                Ok(version) => format!("{} CLI installed · {version}", agent.title),
                 Err(message) => {
                     agent.install_error.clone_from(&message);
                     format!("{} · {message}", agent.title)
@@ -382,11 +394,24 @@ impl StudioViewState {
     pub fn mark_probing(&mut self) -> Command {
         for agent in &mut self.agents {
             agent.checking = true;
-            agent.state_label = "проверка…".to_string();
+            agent.state_label = "checking…".to_string();
             agent.state_rgb = CYAN;
         }
         self.status_text = CHECKING_AGENTS.to_string();
         Command::RefreshProbes {
+            configs: self.configs.clone(),
+        }
+    }
+
+    pub fn mark_quotas_checking(&mut self) -> Command {
+        for row in &mut self.quota_rows {
+            row.state_label = "checking…".to_string();
+            row.state_rgb = CYAN;
+            row.summary.clear();
+            row.detail = "Querying remaining quota via official CLI…".to_string();
+        }
+        self.status_text = "Checking account quotas…".to_string();
+        Command::RefreshQuotas {
             configs: self.configs.clone(),
         }
     }
@@ -417,9 +442,9 @@ impl StudioViewState {
             .iter()
             .map(|record| {
                 let mode = if record.parallel {
-                    "параллельно · worktree".to_string()
+                    "parallel · worktree".to_string()
                 } else if record.isolated {
-                    "изолированный worktree".to_string()
+                    "isolated worktree".to_string()
                 } else {
                     record.kind.label_ru().to_string()
                 };
@@ -438,7 +463,7 @@ impl StudioViewState {
             .collect()
     }
 
-    /// Сводка по токенам из загруженной истории (только реальные данные CLI).
+    /// Token usage summary from loaded history (real CLI data only).
     pub fn recompute_usage(&mut self) {
         let mut rows: BTreeMap<ProviderId, (usize, u64, u64, f64)> = BTreeMap::new();
         for record in &self.history {
@@ -464,19 +489,18 @@ impl StudioViewState {
             .collect();
     }
 
-    /// Подготовить одиночный чат-запуск и вернуть команду контроллеру.
+    /// Prepare a single chat run and return the controller command.
     pub fn begin_prompt(&mut self, prompt: &str) -> Result<Command, String> {
         if self.installing() {
-            return Err("Дождитесь окончания установки CLI".into());
+            return Err("Wait for CLI installation to finish".into());
         }
         let task = prompt.trim();
         if task.is_empty() {
-            return Err("Введите задачу перед отправкой".to_string());
+            return Err("Enter a task before sending".to_string());
         }
         if self.busy {
             return Err(
-                "Уже есть активный запуск — дождитесь завершения или нажмите «Остановить»"
-                    .to_string(),
+                "A run is already active — wait for it to finish or click Stop".to_string(),
             );
         }
         let provider = self.selected_provider();
@@ -503,7 +527,7 @@ impl StudioViewState {
         self.active_run_label = format!("{} · {}", provider.title(), short_id(&spec.id));
         self.chat_lines.push(ChatLine {
             from_user: true,
-            title: format!("Вы → {}", provider.title()),
+            title: format!("You → {}", provider.title()),
             body: task.to_string(),
             meta: format!(
                 "{} · {} · {}",
@@ -511,30 +535,31 @@ impl StudioViewState {
                 if self.isolated {
                     "worktree"
                 } else {
-                    "рабочая копия"
+                    "working tree"
                 },
-                spec.model.as_deref().unwrap_or("модель по умолчанию")
+                spec.model.as_deref().unwrap_or("default model")
             ),
         });
-        self.status_text = "Предпроверка доверия, доступности CLI и рабочей копии…".to_string();
+        self.status_text =
+            "Preflight check: trust, CLI availability, and working tree…".to_string();
         Ok(Command::StartRun(spec))
     }
 
-    /// Подготовить запуск цепочки ролей (последовательно или параллельно в worktree).
+    /// Prepare a role-chain run (sequential or parallel in worktrees).
     pub fn begin_team(&mut self, task: &str) -> Result<Command, String> {
         if self.installing() {
-            return Err("Дождитесь окончания установки CLI".into());
+            return Err("Wait for CLI installation to finish".into());
         }
         let task = task.trim();
         if task.is_empty() {
-            return Err("Введите задачу для команды".to_string());
+            return Err("Enter a task for the team".to_string());
         }
         if self.busy {
-            return Err("Дождитесь завершения или остановите текущий запуск".to_string());
+            return Err("Wait for the current run to finish or stop it".to_string());
         }
         let team = self.project_config.effective_team();
         let Some(first) = team.first() else {
-            return Err("Команда пуста — проверьте настройки ролей".to_string());
+            return Err("Team is empty — check role settings".to_string());
         };
         let provider = first.agent;
         let first_access = first.effective_access();
@@ -560,42 +585,38 @@ impl StudioViewState {
         self.active_purpose = Some(RunPurpose::Team);
         self.active_run_id = Some(spec.id.clone());
         self.active_run_label = format!(
-            "Команда · {} · {}",
+            "Team · {} · {}",
             short_id(&spec.id),
-            if parallel {
-                "параллельно"
-            } else {
-                "цепочка"
-            }
+            if parallel { "parallel" } else { "chain" }
         );
         self.team_steps = team_rows(&self.project_config);
         self.selected_step = 0;
         self.team_lines.clear();
         self.team_lines.push(ChatLine {
             from_user: true,
-            title: "Вы · задача команде".to_string(),
+            title: "You · team task".to_string(),
             body: task.to_string(),
             meta: format!(
-                "{} шагов{}",
+                "{} steps{}",
                 spec.team.len(),
                 if parallel {
-                    format!(" · параллельно · сведение {}", self.merge.as_str())
+                    format!(" · parallel · merge {}", self.merge.as_str())
                 } else {
                     String::new()
                 }
             ),
         });
-        self.status_text = "Предпроверка команды и рабочей копии…".to_string();
+        self.status_text = "Preflight check: team and working tree…".to_string();
         Ok(Command::StartRun(spec))
     }
 
-    /// Проверка реального доступа к агенту (read-only, один короткий запрос).
+    /// Live access check for an agent (read-only, one short request).
     pub fn begin_access_check(&mut self, provider: ProviderId) -> Result<Command, String> {
         if self.installing() {
-            return Err("Дождитесь окончания установки CLI".into());
+            return Err("Wait for CLI installation to finish".into());
         }
         if self.busy {
-            return Err("Уже выполняется запуск — подождите".to_string());
+            return Err("A run is already in progress — please wait".to_string());
         }
         let spec = RunSpec {
             id: new_run_id(),
@@ -617,37 +638,34 @@ impl StudioViewState {
         self.active_purpose = Some(RunPurpose::AccessCheck(provider));
         self.active_run_id = Some(spec.id.clone());
         self.active_run_label = format!(
-            "Проверка доступа · {} · {}",
+            "Access check · {} · {}",
             provider.title(),
             short_id(&spec.id)
         );
-        self.access_result = format!("Отправляю запрос к {} (расход квоты)…", provider.title());
-        self.status_text = "Выполняется проверка доступа…".to_string();
+        self.access_result = format!("Sending request to {} (uses quota)…", provider.title());
+        self.status_text = "Running access check…".to_string();
         Ok(Command::StartRun(spec))
     }
 
     pub fn cancel_run(&mut self) -> Option<Command> {
         let run_id = self.active_run_id.clone()?;
-        self.status_text = format!(
-            "Останавливаю запуск {} и дерево его процессов…",
-            short_id(&run_id)
-        );
+        self.status_text = format!("Stopping run {} and its process tree…", short_id(&run_id));
         Some(Command::CancelRun { run_id })
     }
 
-    /// Отмена одного шага (`step` — номер с 1).
+    /// Cancel a single step (`step` is 1-based).
     pub fn cancel_step(&mut self, step: usize) -> Option<Command> {
         let run_id = self.active_run_id.clone()?;
-        self.status_text = format!("Останавливаю шаг {} запуска {}…", step, short_id(&run_id));
+        self.status_text = format!("Stopping step {} of run {}…", step, short_id(&run_id));
         Some(Command::CancelStep { run_id, step })
     }
 
     pub fn toggle_parallel(&mut self) {
         self.parallel = !self.parallel;
         self.status_text = if self.parallel {
-            "Параллельный режим: независимые шаги в отдельных worktree".to_string()
+            "Parallel mode: independent steps in separate worktrees".to_string()
         } else {
-            "Последовательная цепочка ролей с передачей контекста".to_string()
+            "Sequential role chain passing context forward".to_string()
         };
     }
 
@@ -655,19 +673,19 @@ impl StudioViewState {
         let all = MergeStrategy::ALL;
         let idx = all.iter().position(|m| *m == self.merge).unwrap_or(0);
         self.merge = all[(idx + 1) % all.len()];
-        self.status_text = format!("Сведение worktree: {}", self.merge.label_ru());
+        self.status_text = format!("Worktree merge: {}", self.merge.label_ru());
     }
 
     pub fn toggle_isolated(&mut self) {
         self.isolated = !self.isolated;
         self.status_text = if self.isolated {
-            "Одиночный запуск в изолированном worktree".to_string()
+            "Single run in an isolated worktree".to_string()
         } else {
-            "Одиночный запуск в рабочей копии проекта".to_string()
+            "Single run in the project working tree".to_string()
         };
     }
 
-    /// Собрать команду сохранения настроек из текущих полей редактора.
+    /// Build a save-settings command from current editor fields.
     pub fn save_settings(&mut self, models: [String; 3], default_access: AccessMode) -> Command {
         for (provider, model) in ProviderId::ALL.into_iter().zip(models) {
             let trimmed = model.trim().to_string();
@@ -680,7 +698,7 @@ impl StudioViewState {
         }
         self.project_config.default_access = Some(default_access);
         self.dirty_config = true;
-        self.status_text = "Сохраняю настройки и проверяю доверие…".to_string();
+        self.status_text = "Saving settings and checking trust…".to_string();
         Command::SaveConfig {
             project: self.project.clone(),
             config: self.project_config.clone(),
@@ -689,7 +707,7 @@ impl StudioViewState {
     }
 
     pub fn grant_trust(&mut self) -> Command {
-        self.status_text = "Сохраняю подтверждение доверия…".to_string();
+        self.status_text = "Saving trust approval…".to_string();
         Command::GrantTrust {
             project: self.project.clone(),
             config: self.project_config.clone(),
@@ -697,19 +715,19 @@ impl StudioViewState {
     }
 
     pub fn revoke_trust(&mut self) -> Command {
-        self.status_text = "Отзываю доверие к проекту…".to_string();
+        self.status_text = "Revoking project trust…".to_string();
         Command::RevokeTrust {
             project: self.project.clone(),
         }
     }
 
-    /// Переключить область истории (текущий проект ↔ все проекты) и перечитать.
+    /// Toggle history scope (current project ↔ all projects) and reload.
     pub fn toggle_history_scope(&mut self) -> Command {
         self.history_all_projects = !self.history_all_projects;
         self.load_history()
     }
 
-    /// Цикл доступов по умолчанию в редакторе настроек (без записи на диск).
+    /// Cycle default access mode in the settings editor (without writing to disk).
     pub fn cycle_default_access(&mut self) -> AccessMode {
         let all = AccessMode::ALL;
         let current = self.selected_default_access();
@@ -717,7 +735,7 @@ impl StudioViewState {
         let next = all[(idx + 1) % all.len()];
         self.project_config.default_access = Some(next);
         self.dirty_config = true;
-        self.status_text = format!("Доступ по умолчанию: {}", next.label_ru());
+        self.status_text = format!("Default access: {}", next.label_ru());
         next
     }
 
@@ -726,7 +744,7 @@ impl StudioViewState {
         self.history_request()
     }
 
-    /// Фоновая загрузка не должна затирать статус запуска или ошибку проекта.
+    /// Background reload should not overwrite an active run status or project error.
     pub fn history_request(&self) -> Command {
         let project = if self.history_all_projects {
             None
@@ -745,10 +763,10 @@ impl StudioViewState {
 
     pub fn history_detail_text(&self) -> String {
         let Some(record) = self.history.get(self.history_selected) else {
-            return "История пуста. Запустите задачу в разделе «Чат» или «Команда».".to_string();
+            return "History is empty. Run a task in Chat or Team.".to_string();
         };
         let mut out = format!(
-            "ID: {}\nСтатус: {} · {}\nПроект: {}\nЗадача: {}\nЗапуск: {}\nДлительность: {}\n",
+            "ID: {}\nStatus: {} · {}\nProject: {}\nTask: {}\nStarted: {}\nDuration: {}\n",
             record.id,
             record.status.label_ru(),
             record.kind.label_ru(),
@@ -761,7 +779,7 @@ impl StudioViewState {
                 .unwrap_or_else(|| "—".to_string()),
         );
         if let Some(err) = &record.error {
-            out.push_str(&format!("Ошибка: {err}\n"));
+            out.push_str(&format!("Error: {err}\n"));
         }
         for step in &record.steps {
             out.push_str(&format!(
@@ -775,15 +793,15 @@ impl StudioViewState {
                 out.push_str(&format!("{resp}\n"));
             }
             if let Some(err) = &step.error {
-                out.push_str(&format!("Ошибка: {err}\n"));
+                out.push_str(&format!("Error: {err}\n"));
             }
             if let Some(hint) = &step.hint {
-                out.push_str(&format!("Подсказка: {hint}\n"));
+                out.push_str(&format!("Hint: {hint}\n"));
             }
             if let Some(files) = &step.changes
                 && !files.is_empty()
             {
-                out.push_str("Изменённые файлы: ");
+                out.push_str("Modified files: ");
                 out.push_str(
                     &files
                         .iter()
@@ -796,12 +814,12 @@ impl StudioViewState {
         }
         if let Some(merge) = &record.merge {
             out.push_str(&format!(
-                "\nСведение: {} · {}\n",
+                "\nMerge: {} · {}\n",
                 merge.strategy.label_ru(),
                 merge.status.label_ru()
             ));
             if !merge.conflicts.is_empty() {
-                out.push_str(&format!("Конфликты: {}\n", merge.conflicts.join(", ")));
+                out.push_str(&format!("Conflicts: {}\n", merge.conflicts.join(", ")));
             }
             if let Some(msg) = &merge.message {
                 out.push_str(&format!("{msg}\n"));
@@ -810,7 +828,7 @@ impl StudioViewState {
         if let Some(changes) = &record.changes
             && !changes.is_empty()
         {
-            out.push_str("\nИзменения в рабочей копии:\n");
+            out.push_str("\nWorking tree changes:\n");
             for change in changes {
                 out.push_str(&format!("  {} {}\n", change.status, change.path));
             }
@@ -818,7 +836,7 @@ impl StudioViewState {
         out
     }
 
-    /// Применить событие контроллера к модели экранов.
+    /// Apply a controller event to the view model.
     pub fn apply_event(&mut self, event: &AppEvent) {
         let previous = self.status_text.clone();
         match event {
@@ -840,11 +858,11 @@ impl StudioViewState {
                     }
                     agent.state_label = if status.available {
                         format!(
-                            "готов · {}",
-                            status.version.as_deref().unwrap_or("версия ?")
+                            "ready · {}",
+                            status.version.as_deref().unwrap_or("version ?")
                         )
                     } else {
-                        "недоступен".to_string()
+                        "unavailable".to_string()
                     };
                     agent.state_rgb = if status.available { GREEN } else { RED };
                     agent.detail = if let Some(err) = status.error.clone() {
@@ -852,7 +870,7 @@ impl StudioViewState {
                     } else if let Some(warning) = status.warning.clone() {
                         warning
                     } else {
-                        format!("Команда: {}", status.requested)
+                        format!("Command: {}", status.requested)
                     };
                     let entry = format!("{} · {}", agent.title, agent.state_label);
                     self.record_activity(entry);
@@ -861,19 +879,19 @@ impl StudioViewState {
                     {
                         let ready = self.agents.iter().filter(|a| a.available).count();
                         self.status_text =
-                            format!("Доступно агентов: {ready} из {}", self.agents.len());
+                            format!("Available agents: {ready} of {}", self.agents.len());
                     }
                 }
             }
             AppEvent::RunPrepared { run_id } if self.is_active(run_id) => {
-                self.status_text = "Запуск подготовлен, агент начинает работу…".to_string();
+                self.status_text = "Run prepared, agent starting…".to_string();
             }
             AppEvent::StepStarted { run_id, index } if self.is_active(run_id) => {
-                self.status_text = format!("Выполняется шаг {}…", index + 1);
+                self.status_text = format!("Running step {}…", index + 1);
                 if self.active_purpose == Some(RunPurpose::Team)
                     && let Some(step) = self.team_steps.get_mut(*index)
                 {
-                    step.status = "выполняется".to_string();
+                    step.status = "running".to_string();
                     step.status_rgb = CYAN;
                 }
             }
@@ -887,7 +905,7 @@ impl StudioViewState {
                         event: AgentEvent::Error { message },
                         ..
                     } => {
-                        format!("Предупреждение: {}", message.trim())
+                        format!("Warning: {}", message.trim())
                     }
                     RunEvent::Stderr { line, .. } => line.trim().to_string(),
                 };
@@ -960,7 +978,7 @@ impl StudioViewState {
                                 .steps
                                 .last()
                                 .map(|s| s.agent.title())
-                                .unwrap_or("Ответ агента")
+                                .unwrap_or("Agent response")
                                 .to_string(),
                             body,
                             meta: record
@@ -988,7 +1006,7 @@ impl StudioViewState {
                         if let Some(err) = exec_error.as_ref().or(record.error.as_ref()) {
                             self.team_lines.push(ChatLine {
                                 from_user: false,
-                                title: "Ошибка запуска".to_string(),
+                                title: "Run error".to_string(),
                                 body: err.clone(),
                                 meta: String::new(),
                             });
@@ -1003,7 +1021,7 @@ impl StudioViewState {
                         self.trust = change.state.clone();
                         self.status_text = change.message.clone();
                     }
-                    Err(err) => self.status_text = format!("Ошибка изменения доверия: {err}"),
+                    Err(err) => self.status_text = format!("Failed to update trust: {err}"),
                 }
             }
             AppEvent::ConfigSaved { project, outcome } if project == &self.project => match outcome
@@ -1016,13 +1034,13 @@ impl StudioViewState {
                     self.dirty_config = false;
                     self.team_steps = team_rows(&self.project_config);
                     self.status_text = if self.trust.allowed() {
-                        "Настройки сохранены в .vynx/config.json".to_string()
+                        "Settings saved to .vynx/config.json".to_string()
                     } else {
-                        "Настройки сохранены. Новые разрешения требуют доверия — подтвердите доступ в разделе «Доверие проекту»."
+                        "Settings saved. New permissions require trust — approve access in Project Trust."
                             .to_string()
                     };
                 }
-                Err(err) => self.status_text = format!("Не удалось сохранить настройки: {err}"),
+                Err(err) => self.status_text = format!("Failed to save settings: {err}"),
             },
             AppEvent::HistoryLoaded { project, outcome } => {
                 let matches_scope = match project {
@@ -1039,25 +1057,58 @@ impl StudioViewState {
                             self.recompute_usage();
                             if self.status_text == LOADING_HISTORY {
                                 self.status_text =
-                                    format!("Запусков в истории: {}", self.history.len());
+                                    format!("Runs in history: {}", self.history.len());
                             }
                         }
-                        Err(err) => {
-                            self.status_text = format!("Не удалось прочитать историю: {err}")
-                        }
+                        Err(err) => self.status_text = format!("Failed to read history: {err}"),
                     }
                 }
             }
             AppEvent::WorktreesPruned { outcome } => match outcome {
                 Ok(report) => {
                     self.status_text = format!(
-                        "Очистка worktree: удалено {} копий, {} веток",
+                        "Pruned worktrees: removed {} worktrees, {} branches",
                         report.removed.len(),
                         report.removed_branches.len()
                     );
                 }
-                Err(err) => self.status_text = format!("Ошибка очистки worktree: {err}"),
+                Err(err) => self.status_text = format!("Failed to prune worktrees: {err}"),
             },
+            AppEvent::QuotaUpdated { provider, outcome } => {
+                if let Some(row) = self
+                    .quota_rows
+                    .iter_mut()
+                    .find(|row| row.provider == *provider)
+                {
+                    match outcome {
+                        Ok(report) => {
+                            row.state_label =
+                                report.plan.clone().unwrap_or_else(|| "loaded".to_string());
+                            row.state_rgb = GREEN;
+                            row.summary = report
+                                .windows
+                                .iter()
+                                .map(|w| {
+                                    format!(
+                                        "{} · {}: {:.0}% left",
+                                        w.group,
+                                        w.label,
+                                        w.remaining_percent()
+                                    )
+                                })
+                                .collect::<Vec<_>>()
+                                .join("   |   ");
+                            row.detail = report.note.clone().unwrap_or_default();
+                        }
+                        Err(err) => {
+                            row.state_label = "unavailable".to_string();
+                            row.state_rgb = AMBER;
+                            row.summary.clear();
+                            row.detail = err.clone();
+                        }
+                    }
+                }
+            }
             _ => {}
         }
         if previous != self.status_text && !matches!(event, AppEvent::ProbeFinished(_)) {
@@ -1076,7 +1127,7 @@ impl StudioViewState {
         self.activity.push(text);
     }
 
-    /// Текст ленты чата для отображения в `Text` (с разделителями).
+    /// Plain-text chat transcript for `Text` rendering (with dividers).
     pub fn chat_log_text(&self) -> String {
         render_lines(&self.chat_lines)
     }
@@ -1092,7 +1143,7 @@ impl StudioViewState {
 
 fn render_lines(lines: &[ChatLine]) -> String {
     if lines.is_empty() {
-        return "Пока нет сообщений.".to_string();
+        return "No messages yet.".to_string();
     }
     lines
         .iter()
@@ -1108,6 +1159,20 @@ fn render_lines(lines: &[ChatLine]) -> String {
         .join("\n\n────────────────────\n\n")
 }
 
+fn default_quota_rows() -> Vec<QuotaRow> {
+    [ProviderId::Codex, ProviderId::Antigravity]
+        .into_iter()
+        .map(|provider| QuotaRow {
+            provider,
+            title: provider.title().to_string(),
+            state_label: "not checked".to_string(),
+            state_rgb: MUTED,
+            summary: String::new(),
+            detail: "Click Refresh quotas to query remaining quota via CLI.".to_string(),
+        })
+        .collect()
+}
+
 fn team_rows(config: &ProjectConfig) -> Vec<StepRow> {
     config
         .effective_team()
@@ -1118,7 +1183,7 @@ fn team_rows(config: &ProjectConfig) -> Vec<StepRow> {
             name: step.effective_name(),
             agent: step.agent.title().to_string(),
             access: step.effective_access().label_ru().to_string(),
-            status: "ожидает".to_string(),
+            status: "pending".to_string(),
             status_rgb: MUTED,
             answer: String::new(),
         })
@@ -1177,59 +1242,59 @@ mod tests {
         assert!(state.begin_install(20).is_empty());
         assert_eq!(
             state.begin_install(-1),
-            [ProviderId::Gemini, ProviderId::Opencode]
+            [ProviderId::Antigravity, ProviderId::Opencode]
         );
         assert!(state.begin_install(1).is_empty());
-        assert!(state.begin_prompt("тест").is_err());
-        state.finish_install(ProviderId::Gemini, Err("ошибка сети".into()));
+        assert!(state.begin_prompt("test").is_err());
+        state.finish_install(ProviderId::Antigravity, Err("network error".into()));
         assert!(state.installing());
-        assert_eq!(state.agents[1].install_error, "ошибка сети");
+        assert_eq!(state.agents[1].install_error, "network error");
         state.finish_install(ProviderId::Opencode, Ok("2.0.0".into()));
         assert!(!state.installing());
         assert_eq!(state.begin_install(0), [ProviderId::Codex]);
-        state.finish_install(ProviderId::Codex, Err("обновление прервано".into()));
+        state.finish_install(ProviderId::Codex, Err("update interrupted".into()));
         assert!(state.agents[0].available);
-        state.begin_prompt("тест").unwrap();
+        state.begin_prompt("test").unwrap();
         assert!(state.begin_install(2).is_empty());
     }
 
     #[test]
     fn background_history_preserves_status_and_ignores_stale_scope() {
         let mut state = empty_state();
-        state.status_text = "Задача завершена".into();
+        state.status_text = "Task finished".into();
         let Command::LoadHistory { project, .. } = state.history_request() else {
-            panic!("ожидалась загрузка истории");
+            panic!("expected LoadHistory");
         };
         assert_eq!(project.as_ref(), Some(&state.project));
-        assert_eq!(state.status_text, "Задача завершена");
+        assert_eq!(state.status_text, "Task finished");
         state.toggle_history_scope();
         state.apply_event(&AppEvent::HistoryLoaded {
             project,
-            outcome: Err("Ответ из предыдущей области".into()),
+            outcome: Err("Response from previous scope".into()),
         });
         assert_eq!(state.status_text, LOADING_HISTORY);
         state.apply_event(&AppEvent::HistoryLoaded {
             project: None,
             outcome: Ok(vec![]),
         });
-        assert_eq!(state.status_text, "Запусков в истории: 0");
+        assert_eq!(state.status_text, "Runs in history: 0");
     }
 
     #[test]
     fn activity_limits_entries_and_chat_keeps_sender() {
         let mut state = empty_state();
         assert!(state.chat_lines.is_empty());
-        state.answer_text = "Старый ответ".into();
-        state.begin_prompt("Изучи проект").unwrap();
+        state.answer_text = "Old answer".into();
+        state.begin_prompt("Inspect project").unwrap();
         assert!(state.chat_lines[0].from_user);
         assert!(state.answer_text.is_empty());
         for i in 0..45 {
-            state.record_activity(format!("Шаг {i}"));
+            state.record_activity(format!("Step {i}"));
         }
-        state.record_activity("Шаг 44".into());
+        state.record_activity("Step 44".into());
         assert_eq!(state.activity.len(), 40);
-        assert_eq!(state.activity[0], "Шаг 5");
-        state.record_activity("я".repeat(600));
+        assert_eq!(state.activity[0], "Step 5");
+        state.record_activity("é".repeat(600));
         assert_eq!(state.activity.last().unwrap().chars().count(), 512);
     }
 
@@ -1240,7 +1305,7 @@ mod tests {
         let file_path = root.join("not-a-dir");
         std::fs::write(&file_path, b"file").unwrap();
         let state = StudioViewState::load_or_fallback(&file_path, root.join("trust.json"));
-        assert!(state.status_text.contains("Не удалось прочитать конфиг"));
+        assert!(state.status_text.contains("Failed to read project config"));
         assert_eq!(state.agents.len(), 3);
         assert_eq!(state.team_steps.len(), 3);
         std::fs::remove_dir_all(&root).unwrap();
@@ -1251,40 +1316,42 @@ mod tests {
         let mut state = empty_state();
         assert_eq!(state.selected_provider(), ProviderId::Codex);
         state.selected_agent = 1;
-        assert_eq!(state.selected_provider(), ProviderId::Gemini);
+        assert_eq!(state.selected_provider(), ProviderId::Antigravity);
         assert!(state.begin_prompt("   ").is_err());
 
-        let cmd = state.begin_prompt("  Опиши структуру проекта  ").unwrap();
+        let cmd = state
+            .begin_prompt("  Describe project structure  ")
+            .unwrap();
         let Command::StartRun(spec) = cmd else {
-            panic!("ожидался StartRun");
+            panic!("expected StartRun");
         };
         assert_eq!(spec.purpose, RunPurpose::Chat);
-        assert_eq!(spec.provider, ProviderId::Gemini);
-        assert_eq!(spec.task, "Опиши структуру проекта");
+        assert_eq!(spec.provider, ProviderId::Antigravity);
+        assert_eq!(spec.task, "Describe project structure");
         assert!(state.busy);
         assert!(state.prompt_text.is_empty());
-        assert!(state.begin_prompt("вторая").is_err());
+        assert!(state.begin_prompt("second").is_err());
 
         state.apply_event(&AppEvent::RunEvent {
             run_id: spec.id.clone(),
             event: RunEvent::Agent {
-                provider: ProviderId::Gemini,
-                event: AgentEvent::progress("читаю Cargo.toml"),
+                provider: ProviderId::Antigravity,
+                event: AgentEvent::progress("reading Cargo.toml"),
             },
         });
-        assert_eq!(state.status_text, "читаю Cargo.toml");
+        assert_eq!(state.status_text, "reading Cargo.toml");
 
         state.apply_event(&AppEvent::RunPrepared {
             run_id: "other".to_string(),
         });
-        assert_eq!(state.status_text, "читаю Cargo.toml");
+        assert_eq!(state.status_text, "reading Cargo.toml");
 
         state.apply_event(&AppEvent::RunCompleted {
             run_id: spec.id.clone(),
             record: Box::new(RunRecord::new_pending(
                 spec.id.clone(),
                 RunKind::Single,
-                "Опиши структуру проекта".to_string(),
+                "Describe project structure".to_string(),
                 vynx_core::ProjectRef {
                     path: state.project.display().to_string(),
                     name: "demo".to_string(),
@@ -1303,9 +1370,9 @@ mod tests {
         assert!(state.parallel);
         state.cycle_merge();
         assert_eq!(state.merge, MergeStrategy::Manual);
-        let cmd = state.begin_team("Сделать ревью").unwrap();
+        let cmd = state.begin_team("Run code review").unwrap();
         let Command::StartRun(spec) = cmd else {
-            panic!("ожидался StartRun")
+            panic!("expected StartRun")
         };
         assert_eq!(spec.purpose, RunPurpose::Team);
         assert!(spec.parallel && spec.isolated);
@@ -1315,7 +1382,7 @@ mod tests {
             run_id: spec.id.clone(),
             index: 0,
         });
-        assert_eq!(state.team_steps[0].status, "выполняется");
+        assert_eq!(state.team_steps[0].status, "running");
         assert!(matches!(
             state.cancel_step(1),
             Some(Command::CancelStep { step: 1, .. })
@@ -1325,7 +1392,7 @@ mod tests {
             record: Box::new(RunRecord::new_pending(
                 spec.id.clone(),
                 RunKind::Team,
-                "Сделать ревью".to_string(),
+                "Run code review".to_string(),
                 vynx_core::ProjectRef {
                     path: String::new(),
                     name: "demo".to_string(),
@@ -1338,7 +1405,7 @@ mod tests {
 
         let cmd = state.begin_access_check(ProviderId::Opencode).unwrap();
         let Command::StartRun(spec) = cmd else {
-            panic!("ожидался StartRun")
+            panic!("expected StartRun")
         };
         assert_eq!(spec.purpose, RunPurpose::AccessCheck(ProviderId::Opencode));
         assert_eq!(spec.access, AccessMode::ReadOnly);
@@ -1360,13 +1427,13 @@ mod tests {
             project: state.project.clone(),
             outcome: Ok(TrustChange {
                 state: TrustState::NotRequired,
-                message: "ОК".to_string(),
+                message: "OK".to_string(),
                 removed: false,
             }),
         });
         assert_eq!(
             state.trust_badge().label,
-            "Доверие не требуется (безопасные права)"
+            "Trust not required (safe permissions)"
         );
 
         let cmd = state.save_settings(
@@ -1374,7 +1441,7 @@ mod tests {
             AccessMode::WorkspaceWrite,
         );
         let Command::SaveConfig { config, .. } = cmd else {
-            panic!("ожидался SaveConfig")
+            panic!("expected SaveConfig")
         };
         assert_eq!(config.default_access, Some(AccessMode::WorkspaceWrite));
         assert_eq!(
@@ -1404,7 +1471,7 @@ mod tests {
         let mut record = RunRecord::new_pending(
             "run-1".to_string(),
             RunKind::Single,
-            "задача".to_string(),
+            "task".to_string(),
             vynx_core::ProjectRef {
                 path: String::new(),
                 name: "demo".to_string(),
@@ -1416,13 +1483,13 @@ mod tests {
         record.duration_ms = Some(1500);
         let mut step = vynx_core::StepRecord::new_pending(
             1,
-            "задача",
+            "task",
             ProviderId::Codex,
             AccessMode::ReadOnly,
             None,
         );
         step.status = RunStatus::Succeeded;
-        step.final_response = Some("готово".to_string());
+        step.final_response = Some("done".to_string());
         step.usage = Some(vynx_core::Usage {
             input_tokens: Some(100),
             output_tokens: Some(50),
@@ -1437,7 +1504,7 @@ mod tests {
         assert_eq!(state.run_rows().len(), 1);
         assert_eq!(state.usage_rows.len(), 1);
         assert_eq!(state.usage_rows[0].input, "100");
-        assert!(state.history_detail_text().contains("готово"));
+        assert!(state.history_detail_text().contains("done"));
 
         state.apply_event(&AppEvent::WorktreesPruned {
             outcome: Ok(PruneReport {
@@ -1447,21 +1514,21 @@ mod tests {
                 errors: Vec::new(),
             }),
         });
-        assert!(state.status_text.contains("удалено 1 копий"));
+        assert!(state.status_text.contains("removed 1 worktrees"));
         assert!(matches!(state.prune_worktrees(), Command::PruneWorktrees));
 
         let status = vynx_agents::ProviderStatus {
-            provider: ProviderId::Gemini,
-            requested: "gemini".to_string(),
-            binary: Some("gemini".to_string()),
+            provider: ProviderId::Antigravity,
+            requested: "agy".to_string(),
+            binary: Some("agy".to_string()),
             available: true,
-            version: Some("gemini 1.0".to_string()),
+            version: Some("agy 1.6.4".to_string()),
             error: None,
-            login_hint: "войти через Google".to_string(),
+            login_hint: "sign in with Google".to_string(),
             warning: None,
         };
         state.apply_event(&AppEvent::ProbeFinished(Box::new(status)));
-        assert_eq!(state.agents[1].state_label, "готов · gemini 1.0");
+        assert_eq!(state.agents[1].state_label, "ready · agy 1.6.4");
         assert!(state.agents[1].available);
     }
 
@@ -1478,10 +1545,10 @@ mod tests {
         let mut state = StudioViewState::load_or_fallback(&project, root.join("trust.json"));
         assert!(!state.trust.allowed());
         assert!(state.trust_badge().can_grant);
-        assert!(state.begin_prompt("тест").is_ok());
+        assert!(state.begin_prompt("test").is_ok());
         let cmd = state.grant_trust();
         let Command::GrantTrust { config, .. } = cmd else {
-            panic!("ожидался GrantTrust")
+            panic!("expected GrantTrust")
         };
         assert_eq!(config.default_access, Some(AccessMode::WorkspaceWrite));
         assert!(matches!(state.revoke_trust(), Command::RevokeTrust { .. }));
@@ -1513,7 +1580,7 @@ mod tests {
         let cmd = state.toggle_history_scope();
         assert!(state.history_all_projects);
         let Command::LoadHistory { project, limit } = cmd else {
-            panic!("ожидался LoadHistory");
+            panic!("expected LoadHistory");
         };
         assert!(project.is_none());
         assert_eq!(limit, 100);
@@ -1522,17 +1589,17 @@ mod tests {
             project: Some(p), ..
         } = cmd
         else {
-            panic!("ожидался LoadHistory своего проекта");
+            panic!("expected LoadHistory for current project");
         };
         assert_eq!(p, state.project);
 
-        // Событие из другой области истории не перезаписывает текущий список.
+        // An event from a different history scope must not overwrite the current list.
         state.apply_event(&AppEvent::HistoryLoaded {
             project: None,
             outcome: Ok(vec![RunRecord::new_pending(
                 "other".to_string(),
                 RunKind::Single,
-                "чужой проект".to_string(),
+                "other project".to_string(),
                 vynx_core::ProjectRef {
                     path: String::new(),
                     name: "other".to_string(),
@@ -1543,16 +1610,16 @@ mod tests {
         });
         assert!(state.run_rows().is_empty());
 
-        let cmd = state.begin_prompt("задача").unwrap();
+        let cmd = state.begin_prompt("task").unwrap();
         let Command::StartRun(spec) = cmd else {
-            panic!("ожидался StartRun")
+            panic!("expected StartRun")
         };
         assert!(spec.isolated);
         assert!(matches!(
             state.cancel_run(),
             Some(Command::CancelRun { .. })
         ));
-        assert!(state.status_text.contains("Останавливаю запуск"));
+        assert!(state.status_text.contains("Stopping run"));
 
         state.tab = TAB_HISTORY;
         let reloaded = state.reload_project(&project_b);
@@ -1570,7 +1637,7 @@ mod tests {
     fn event_paths_cover_chat_team_access_and_trust_badges() {
         let mut state = empty_state();
 
-        // Trusted / Changed плашки доверия.
+        // Trusted / Changed trust badges.
         state.trust = TrustState::Trusted {
             record: trust::TrustRecord {
                 trusted_at: "now".to_string(),
@@ -1593,32 +1660,32 @@ mod tests {
         };
         let badge = state.trust_badge();
         assert!(badge.can_grant && badge.can_revoke);
-        assert!(badge.detail.contains("Добавлено: full-access"));
-        assert!(badge.detail.contains("Удалено: нет"));
+        assert!(badge.detail.contains("Added: full-access"));
+        assert!(badge.detail.contains("Removed: none"));
 
-        // Успешный чат-запуск с ответом агента.
-        let cmd = state.begin_prompt("что в проекте").unwrap();
+        // Successful chat run with agent response.
+        let cmd = state.begin_prompt("what is in the project").unwrap();
         let Command::StartRun(spec) = cmd else {
-            panic!("ожидался StartRun")
+            panic!("expected StartRun")
         };
         let mut step = vynx_core::StepRecord::new_pending(
             1,
-            "что в проекте",
+            "what is in the project",
             ProviderId::Codex,
             AccessMode::ReadOnly,
             None,
         );
         step.status = RunStatus::Succeeded;
-        step.final_response = Some("три крейта".to_string());
+        step.final_response = Some("three crates".to_string());
         state.apply_event(&AppEvent::StepFinished {
             run_id: spec.id.clone(),
             step: Box::new(step.clone()),
         });
-        assert_eq!(state.answer_text, "три крейта");
+        assert_eq!(state.answer_text, "three crates");
         let mut record = RunRecord::new_pending(
             spec.id.clone(),
             RunKind::Single,
-            "что в проекте".to_string(),
+            "what is in the project".to_string(),
             vynx_core::ProjectRef {
                 path: String::new(),
                 name: "demo".to_string(),
@@ -1633,18 +1700,18 @@ mod tests {
             exec_error: None,
         });
         assert!(!state.busy);
-        assert!(state.chat_log_text().contains("три крейта"));
-        assert!(state.status_text.contains("успешно"));
+        assert!(state.chat_log_text().contains("three crates"));
+        assert!(state.status_text.contains("succeeded"));
 
-        // Проверка доступа завершается текстом ответа.
-        let cmd = state.begin_access_check(ProviderId::Gemini).unwrap();
+        // Access check finishes with response text.
+        let cmd = state.begin_access_check(ProviderId::Antigravity).unwrap();
         let Command::StartRun(spec) = cmd else {
-            panic!("ожидался StartRun")
+            panic!("expected StartRun")
         };
         let mut step = vynx_core::StepRecord::new_pending(
             1,
             "access",
-            ProviderId::Gemini,
+            ProviderId::Antigravity,
             AccessMode::ReadOnly,
             None,
         );
@@ -1666,7 +1733,7 @@ mod tests {
             record: Box::new(record),
             exec_error: None,
         });
-        assert!(state.access_result.contains("Gemini"));
+        assert!(state.access_result.contains("Antigravity"));
         assert!(state.access_result.contains("OK"));
     }
 }

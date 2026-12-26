@@ -1,4 +1,4 @@
-# При разрешении версий зависимостей предпочитать релизы, совместимые
-# с rust-version воркспейса (1.88), а не только самые свежие.
+# When resolving dependency versions, prefer releases compatible with
+# the workspace rust-version (1.88) rather than only the very latest.
 [resolver]
 incompatible-rust-versions = "fallback"

@@ -3,12 +3,12 @@ use std::path::PathBuf;
 fn main() {
     let project_arg = parse_project_arg();
     if let Err(err) = vynx_studio::run(project_arg) {
-        eprintln!("Ошибка запуска VYNX Studio: {err}");
+        eprintln!("Failed to launch VYNX Studio: {err}");
         std::process::exit(1);
     }
 }
 
-/// Необязательный аргумент: `vynx-studio [путь-к-проекту]` или `--project <путь>`.
+/// Optional argument: `vynx-studio [project-path]` or `--project <path>`.
 fn parse_project_arg() -> Option<PathBuf> {
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {

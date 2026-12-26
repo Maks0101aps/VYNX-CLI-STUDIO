@@ -3,10 +3,11 @@ name = "vynx-agents"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "Адаптеры VYNX для официальных CLI: Codex, Gemini и OpenCode"
+description = "VYNX adapters for official CLIs: Codex, Antigravity, and OpenCode"
 
 [dependencies]
 vynx-core.workspace = true
+chrono.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

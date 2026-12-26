@@ -1,11 +1,11 @@
-//! Изолированные git worktree для параллельных и `--isolated` запусков.
+//! Isolated git worktrees for parallel and `--isolated` runs.
 //!
-//! Каждый шаг получает собственную рабочую копию в
-//! `$VYNX_HOME/worktrees/<run-id>/<step>` и временную ветку
-//! `vynx-<run-id>-<step>`. Изменения шага фиксируются коммитом в этой ветке,
-//! после чего стратегия сведения (`auto` / `manual` / `none`) решает, что с
-//! ними делать. VYNX никогда не работает с грязной рабочей копией проекта:
-//! перед созданием worktree требуется чистый git-репозиторий с коммитом.
+//! Each step gets its own working tree at
+//! `$VYNX_HOME/worktrees/<run-id>/<step>` and a temporary branch
+//! `vynx-<run-id>-<step>`. Step changes are committed to that branch, after
+//! which the merge strategy (`auto` / `manual` / `none`) decides what to do
+//! with them. VYNX never operates on a dirty project working tree: a clean git
+//! repository with at least one commit is required before creating worktrees.
 
 use std::fs;
 use std::path::{Component, Path, PathBuf};
@@ -17,15 +17,15 @@ use crate::model::MergeStatus;
 use crate::run::{FileChange, MergeReport};
 use crate::store::{RunStore, state_home, validate_run_id};
 
-/// Максимальный объём сохраняемого diff одного шага (в символах).
+/// Maximum size of a saved diff per step (in characters).
 pub const MAX_DIFF_CHARS: usize = 32_768;
 
-/// Корень всех worktree: `$VYNX_HOME/worktrees` или `~/.vynx/worktrees`.
+/// Root directory for all worktrees: `$VYNX_HOME/worktrees` or `~/.vynx/worktrees`.
 pub fn worktrees_root() -> PathBuf {
     state_home().join("worktrees")
 }
 
-/// Безопасный фрагмент имени для папки/ветки шага.
+/// Safe name fragment for a step directory or branch.
 pub fn safe_slug(text: &str) -> String {
     let slug: String = text
         .chars()
@@ -55,13 +55,12 @@ fn run_tail(run_id: &str) -> String {
     chars[chars.len().saturating_sub(6)..].iter().collect()
 }
 
-/// Имя папки шага внутри каталога запуска: `01-task-abc123`.
+/// Step directory name inside a run directory: `01-task-abc123`.
 ///
-/// Хвост из `run_id` добавляется, чтобы базовое имя каталога worktree было
-/// уникальным между запусками: git выводит имя своего служебного каталога
-/// `.git/worktrees/<basename>` из имени папки, и одинаковые basename у двух
-/// живых worktree приводят к конфликту (на Windows git при удалении одного
-/// такого worktree теряет служебные данные остальных).
+/// The tail of `run_id` is appended so the worktree basename is unique across
+/// runs: git derives its admin directory `.git/worktrees/<basename>` from the
+/// folder name, and duplicate basenames across live worktrees cause collisions
+/// (on Windows, removing one such worktree breaks the admin metadata of others).
 pub fn step_dir_name(run_id: &str, step_index: usize, role: &str) -> String {
     let tail = run_tail(run_id);
     if tail.is_empty() {
@@ -71,24 +70,24 @@ pub fn step_dir_name(run_id: &str, step_index: usize, role: &str) -> String {
     }
 }
 
-/// Путь worktree шага внутри заданного корня.
+/// Worktree path for a step inside the given root.
 pub fn worktree_path_in(root: &Path, run_id: &str, step_index: usize, role: &str) -> PathBuf {
     root.join(run_id)
         .join(step_dir_name(run_id, step_index, role))
 }
 
-/// Путь worktree шага в стандартном `$VYNX_HOME/worktrees`.
+/// Worktree path for a step inside the default `$VYNX_HOME/worktrees`.
 pub fn worktree_path(run_id: &str, step_index: usize, role: &str) -> PathBuf {
     worktree_path_in(&worktrees_root(), run_id, step_index, role)
 }
 
-/// Имя временной ветки шага: `vynx-<run-id>-<NN>-<slug>`.
+/// Temporary branch name for a step: `vynx-<run-id>-<NN>-<slug>`.
 pub fn worktree_branch(run_id: &str, step_index: usize, role: &str) -> String {
     format!("vynx-{run_id}-{:02}-{}", step_index, safe_slug(role))
 }
 
-/// Восстановить имя ветки по имени папки шага (для осиротевших worktree без
-/// записи в истории).
+/// Reconstruct branch name from a step directory name (for orphaned worktrees
+/// without a history record).
 fn branch_from_dir_name(run_id: &str, dir_name: &str) -> String {
     let tail = run_tail(run_id);
     let step_part = if tail.is_empty() {
@@ -102,10 +101,10 @@ fn branch_from_dir_name(run_id: &str, dir_name: &str) -> String {
     format!("vynx-{run_id}-{step_part}")
 }
 
-/// Путь в виде, который git гарантированно понимает одинаково на всех
-/// платформах: с прямыми слешами. На Windows `git worktree add` с обратными
-/// слешами создаёт worktree, который потом `git worktree prune` считает
-/// устаревшим и удаляет служебные каталоги всех worktree репозитория.
+/// Format a path consistently for git on all platforms using forward slashes.
+/// On Windows, `git worktree add` with backslashes creates a worktree that
+/// `git worktree prune` later treats as stale and wipes admin directories for
+/// all worktrees in the repo.
 fn git_path(path: &Path) -> String {
     let text = path.to_string_lossy();
     if cfg!(windows) {
@@ -142,26 +141,26 @@ fn first_stderr(output: &Output) -> String {
         .lines()
         .map(str::trim)
         .find(|line| !line.is_empty())
-        .unwrap_or("git завершился с ошибкой")
+        .unwrap_or("git command failed")
         .to_string()
 }
 
-/// Пути из `git status`, которые VYNX считает «своими» и не принимает за
-/// грязь пользователя (`.vynx/config.json` и остальные файлы `.vynx/`).
+/// Paths from `git status` that VYNX owns and ignores when checking for a dirty
+/// working tree (`.vynx/config.json` and other files under `.vynx/`).
 fn is_vynx_metadata(path: &str) -> bool {
     path == ".vynx" || path.starts_with(".vynx/") || path.starts_with(".vynx\\")
 }
 
-/// Проверить, что проект — git-репозиторий с коммитом и чистым рабочим
-/// деревом (кроме `.vynx/`), и вернуть базовый коммит `HEAD`.
+/// Verify that the project is a git repository with a commit and a clean
+/// working tree (excluding `.vynx/`), and return the base commit `HEAD`.
 pub fn ensure_clean_for_worktree(project: &Path) -> Result<String, VynxError> {
     let snapshot = git::snapshot(project);
     if !snapshot.is_repo {
         let reason = snapshot
             .error
-            .unwrap_or_else(|| "папка не является git-репозиторием".into());
+            .unwrap_or_else(|| "directory is not a git repository".into());
         return Err(VynxError::message(format!(
-            "изолированный запуск требует git-репозиторий с хотя бы одним коммитом: {reason}"
+            "isolated run requires a git repository with at least one commit: {reason}"
         )));
     }
     let dirty: Vec<&str> = snapshot
@@ -173,31 +172,29 @@ pub fn ensure_clean_for_worktree(project: &Path) -> Result<String, VynxError> {
     if !dirty.is_empty() {
         let shown: Vec<&str> = dirty.iter().take(5).copied().collect();
         let suffix = if dirty.len() > shown.len() {
-            format!(" и ещё {}", dirty.len() - shown.len())
+            format!(" and {} more", dirty.len() - shown.len())
         } else {
             String::new()
         };
         return Err(VynxError::message(format!(
-            "рабочая копия git содержит незакоммиченные изменения: {}{suffix}. \
-             Закоммитьте их или спрячьте (`git stash`), затем повторите запуск в worktree.",
+            "git working tree has uncommitted changes: {}{suffix}. \
+             Commit or stash them (`git stash`), then retry the worktree run.",
             shown.join(", ")
         )));
     }
     let output = git_cmd(project, &["rev-parse", "--verify", "HEAD"]).map_err(|err| {
-        VynxError::message(format!(
-            "не удалось запустить git для проверки базового коммита: {err}"
-        ))
+        VynxError::message(format!("failed to run git to resolve base commit: {err}"))
     })?;
     if !output.status.success() {
         return Err(VynxError::message(format!(
-            "в git-репозитории нет коммитов (HEAD не найден): {}",
+            "git repository has no commits (HEAD not found): {}",
             first_stderr(&output)
         )));
     }
     let head = String::from_utf8_lossy(&output.stdout).trim().to_string();
     if head.is_empty() {
         return Err(VynxError::message(
-            "не удалось определить базовый коммит HEAD в git-репозитории",
+            "failed to determine base commit HEAD in git repository",
         ));
     }
     Ok(head)
@@ -209,7 +206,7 @@ fn validate_base_commit(base_commit: &str) -> Result<(), VynxError> {
         || !base_commit.chars().all(|ch| ch.is_ascii_hexdigit())
     {
         return Err(VynxError::message(format!(
-            "некорректный базовый коммит worktree: {base_commit:?}"
+            "invalid worktree base commit: {base_commit:?}"
         )));
     }
     Ok(())
@@ -223,7 +220,7 @@ fn validate_contained_path(root: &Path, path: &Path) -> Result<(), VynxError> {
             .any(|component| matches!(component, Component::ParentDir));
     if !safe {
         return Err(VynxError::message(format!(
-            "небезопасный путь worktree вне {}: {}",
+            "unsafe worktree path outside {}: {}",
             root.display(),
             path.display()
         )));
@@ -231,7 +228,7 @@ fn validate_contained_path(root: &Path, path: &Path) -> Result<(), VynxError> {
     Ok(())
 }
 
-/// Созданный worktree шага.
+/// Created worktree for a step.
 #[derive(Debug, Clone)]
 pub struct CreatedWorktree {
     pub path: PathBuf,
@@ -239,7 +236,7 @@ pub struct CreatedWorktree {
     pub base_commit: String,
 }
 
-/// Создать worktree и ветку шага от базового коммита.
+/// Create a worktree and branch for a step from the base commit.
 pub fn create_worktree(
     project: &Path,
     root: &Path,
@@ -254,7 +251,7 @@ pub fn create_worktree(
     validate_contained_path(root, &path)?;
     if path.exists() {
         return Err(VynxError::message(format!(
-            "worktree уже существует: {}",
+            "worktree already exists: {}",
             path.display()
         )));
     }
@@ -267,11 +264,11 @@ pub fn create_worktree(
         project,
         &["worktree", "add", "-b", &branch, &path_arg, base_commit],
     )
-    .map_err(|err| VynxError::message(format!("не удалось запустить git worktree add: {err}")))?;
+    .map_err(|err| VynxError::message(format!("failed to run git worktree add: {err}")))?;
     if !output.status.success() {
         let _ = fs::remove_dir_all(&path);
         return Err(VynxError::message(format!(
-            "не удалось создать worktree {path_arg}: {}",
+            "failed to create worktree {path_arg}: {}",
             first_stderr(&output)
         )));
     }
@@ -282,8 +279,8 @@ pub fn create_worktree(
     })
 }
 
-/// Найти служебный каталог worktree в `.git/worktrees/<id>` по файлу `.git`
-/// внутри самой рабочей копии.
+/// Locate the worktree admin directory in `.git/worktrees/<id>` from the
+/// `.git` file inside the working tree.
 fn admin_dir_from_worktree(worktree: &Path) -> Option<PathBuf> {
     let text = fs::read_to_string(worktree.join(".git")).ok()?;
     let gitdir = text.trim().strip_prefix("gitdir:")?.trim();
@@ -297,8 +294,8 @@ fn admin_dir_from_worktree(worktree: &Path) -> Option<PathBuf> {
     is_worktree_admin_dir(&admin).then_some(admin)
 }
 
-/// Проверить, что путь похож на служебный каталог worktree:
-/// `<что-то>/.git/worktrees/<id>` с файлом `gitdir` или `commondir`.
+/// Check that a path looks like a worktree admin directory:
+/// `<repo>/.git/worktrees/<id>` containing a `gitdir` or `commondir` file.
 fn is_worktree_admin_dir(admin: &Path) -> bool {
     if !admin.is_dir() {
         return false;
@@ -321,7 +318,7 @@ fn is_worktree_admin_dir(admin: &Path) -> bool {
     admin.join("gitdir").is_file() || admin.join("commondir").is_file()
 }
 
-/// Служебный каталог worktree по общему каталогу git и имени папки worktree.
+/// Locate the worktree admin directory from the common git dir and worktree folder name.
 fn admin_dir_for(project: &Path, path: &Path) -> Option<PathBuf> {
     let name = path.file_name()?;
     let output = git_cmd(
@@ -338,13 +335,12 @@ fn admin_dir_for(project: &Path, path: &Path) -> Option<PathBuf> {
     is_worktree_admin_dir(&admin).then_some(admin)
 }
 
-/// Удалить worktree (и при необходимости его временную ветку).
+/// Remove a worktree (and optionally its temporary branch).
 ///
-/// Папка worktree всегда должна находиться внутри `root` — это защищает от
-/// удаления произвольных путей при повреждённой истории. Служебный каталог
-/// `.git/worktrees/<id>` удаляется напрямую: `git worktree prune` на Windows
-/// в некоторых сборках git ошибочно считает валидные worktree устаревшими и
-/// удаляет их все.
+/// The worktree path must always reside under `root` to prevent deleting
+/// arbitrary paths if history is corrupted. The admin directory
+/// `.git/worktrees/<id>` is removed directly because some Windows git builds
+/// mistakenly prune valid worktrees during `git worktree prune`.
 pub fn remove_worktree(
     project: &Path,
     root: &Path,
@@ -358,7 +354,7 @@ pub fn remove_worktree(
         && let Err(err) = fs::remove_dir_all(path)
     {
         return Err(VynxError::message(format!(
-            "не удалось удалить worktree {}: {err}",
+            "failed to remove worktree {}: {err}",
             path.display()
         )));
     }
@@ -376,8 +372,8 @@ pub fn remove_worktree(
     Ok(())
 }
 
-/// Удалить каталог, только если он пуст (некоторые внешние обработчики
-/// удаления на Windows могут рекурсивно снести непустой каталог).
+/// Remove a directory only if it is empty (some external deletion handlers on
+/// Windows may recursively delete non-empty directories).
 fn remove_dir_if_empty(dir: &Path) {
     let empty = fs::read_dir(dir)
         .map(|mut entries| entries.next().is_none())
@@ -387,7 +383,7 @@ fn remove_dir_if_empty(dir: &Path) {
     }
 }
 
-/// Зафиксировать изменения шага в его ветке и вернуть коммит, список файлов и diff.
+/// Commit step changes on its branch and return the commit hash, file list, and diff.
 #[derive(Debug, Clone)]
 pub struct WorktreeCommit {
     pub commit: Option<String>,
@@ -395,7 +391,7 @@ pub struct WorktreeCommit {
     pub diff: Option<String>,
 }
 
-/// Закоммитить все изменения в worktree (если они есть).
+/// Commit all changes in a worktree (if any).
 pub fn commit_worktree_changes(
     worktree: &Path,
     base_commit: &str,
@@ -404,7 +400,7 @@ pub fn commit_worktree_changes(
     let after = git::snapshot(worktree);
     if !after.is_repo {
         return Err(VynxError::message(format!(
-            "worktree не является git-репозиторием: {}",
+            "worktree is not a git repository: {}",
             after.error.unwrap_or_default()
         )));
     }
@@ -422,10 +418,10 @@ pub fn commit_worktree_changes(
     }
 
     let add = git_cmd_no_optional_locks(worktree, &["add", "-A"])
-        .map_err(|err| VynxError::message(format!("git add в worktree не запустился: {err}")))?;
+        .map_err(|err| VynxError::message(format!("failed to run git add in worktree: {err}")))?;
     if !add.status.success() {
         return Err(VynxError::message(format!(
-            "не удалось подготовить изменения worktree к коммиту: {}",
+            "failed to stage worktree changes: {}",
             first_stderr(&add)
         )));
     }
@@ -444,18 +440,18 @@ pub fn commit_worktree_changes(
             message,
         ],
     )
-    .map_err(|err| VynxError::message(format!("git commit в worktree не запустился: {err}")))?;
+    .map_err(|err| VynxError::message(format!("failed to run git commit in worktree: {err}")))?;
     if !commit.status.success() {
         return Err(VynxError::message(format!(
-            "не удалось закоммитить изменения worktree: {}",
+            "failed to commit worktree changes: {}",
             first_stderr(&commit)
         )));
     }
     let head = git_cmd_no_optional_locks(worktree, &["rev-parse", "HEAD"])
-        .map_err(|err| VynxError::message(format!("git rev-parse не запустился: {err}")))?;
+        .map_err(|err| VynxError::message(format!("failed to run git rev-parse: {err}")))?;
     if !head.status.success() {
         return Err(VynxError::message(format!(
-            "не удалось получить коммит worktree: {}",
+            "failed to get worktree commit: {}",
             first_stderr(&head)
         )));
     }
@@ -496,11 +492,11 @@ fn truncate_diff(text: &str) -> Option<String> {
     }
     let head: String = text.chars().take(MAX_DIFF_CHARS).collect();
     Some(format!(
-        "{head}\n…[diff сокращён: показано {MAX_DIFF_CHARS} символов]"
+        "{head}\n…[diff truncated: showing {MAX_DIFF_CHARS} chars]"
     ))
 }
 
-/// Результат слияния ветки шага в основной проект.
+/// Outcome of merging a step branch into the main project.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MergeBranchOutcome {
     Merged { commit: String },
@@ -523,26 +519,25 @@ fn dirty_project_paths(project: &Path) -> Option<Vec<String>> {
     )
 }
 
-/// Влить ветку шага в текущую ветку проекта через `git merge --no-ff`.
+/// Merge a step branch into the project's current branch via `git merge --no-ff`.
 ///
-/// `expected_head` — коммит, который сейчас должен быть `HEAD` проекта:
-/// обычно базовый коммит запуска, а для нескольких последовательных слияний —
-/// результат предыдущего слияния. Если `HEAD` изменился со стороны (например,
-/// пользователь закоммитил что-то во время работы агентов), слияние не
-/// выполняется, чтобы не затереть чужие изменения.
+/// `expected_head` is the commit that must currently be the project's `HEAD`:
+/// typically the run's base commit, or the previous merge commit for sequential
+/// merges. If `HEAD` changed externally (e.g. the user made a commit while
+/// agents were running), the merge is aborted to avoid overwriting their work.
 ///
-/// При конфликте слияние отменяется (`git merge --abort`), а список
-/// конфликтных файлов возвращается вызывающему коду. Ветка шага не удаляется.
+/// On conflict, the merge is aborted (`git merge --abort`), conflicting files
+/// are returned to the caller, and the step branch is preserved.
 pub fn merge_branch(project: &Path, branch: &str, expected_head: &str) -> MergeBranchOutcome {
     let Some(dirty) = dirty_project_paths(project) else {
         return MergeBranchOutcome::Failed {
-            message: "проект не является git-репозиторием".into(),
+            message: "project is not a git repository".into(),
         };
     };
     if !dirty.is_empty() {
         return MergeBranchOutcome::Failed {
             message: format!(
-                "рабочая копия проекта содержит незакоммиченные изменения: {}",
+                "project working tree has uncommitted changes: {}",
                 dirty.iter().take(5).cloned().collect::<Vec<_>>().join(", ")
             ),
         };
@@ -554,21 +549,21 @@ pub fn merge_branch(project: &Path, branch: &str, expected_head: &str) -> MergeB
         Ok(output) => {
             return MergeBranchOutcome::Failed {
                 message: format!(
-                    "не удалось определить HEAD проекта: {}",
+                    "failed to determine project HEAD: {}",
                     first_stderr(&output)
                 ),
             };
         }
         Err(err) => {
             return MergeBranchOutcome::Failed {
-                message: format!("git недоступен: {err}"),
+                message: format!("git unavailable: {err}"),
             };
         }
     };
     if head != expected_head {
         return MergeBranchOutcome::Failed {
             message: format!(
-                "ветка проекта изменилась во время запуска (HEAD {}, ожидался {}); слияние отложено",
+                "project branch changed during the run (HEAD {}, expected {}); merge deferred",
                 short_commit(&head),
                 short_commit(expected_head)
             ),
@@ -594,7 +589,7 @@ pub fn merge_branch(project: &Path, branch: &str, expected_head: &str) -> MergeB
         Ok(output) => output,
         Err(err) => {
             return MergeBranchOutcome::Failed {
-                message: format!("git merge не запустился: {err}"),
+                message: format!("failed to run git merge: {err}"),
             };
         }
     };
@@ -607,7 +602,7 @@ pub fn merge_branch(project: &Path, branch: &str, expected_head: &str) -> MergeB
         return match commit {
             Some(commit) => MergeBranchOutcome::Merged { commit },
             None => MergeBranchOutcome::Failed {
-                message: "git merge выполнен, но не удалось определить новый HEAD проекта".into(),
+                message: "git merge succeeded, but failed to determine the new project HEAD".into(),
             },
         };
     }
@@ -627,19 +622,19 @@ pub fn merge_branch(project: &Path, branch: &str, expected_head: &str) -> MergeB
     let _ = git_cmd_no_optional_locks(project, &["merge", "--abort"]);
     if conflicts.is_empty() {
         MergeBranchOutcome::Failed {
-            message: format!("git merge завершился с ошибкой: {}", first_stderr(&merge)),
+            message: format!("git merge failed: {}", first_stderr(&merge)),
         }
     } else {
         MergeBranchOutcome::Conflict { files: conflicts }
     }
 }
 
-/// Короткий хеш для вывода.
+/// Short commit hash for display.
 pub fn short_commit(commit: &str) -> String {
     commit.chars().take(12).collect()
 }
 
-/// Итог очистки осиротевших worktree.
+/// Summary of pruning orphaned worktrees.
 #[derive(Debug, Clone, Default)]
 pub struct PruneReport {
     pub removed: Vec<PathBuf>,
@@ -648,8 +643,8 @@ pub struct PruneReport {
     pub errors: Vec<String>,
 }
 
-/// Убрать Windows-префикс `\\?\`, который возвращает `canonicalize` и который
-/// не все версии git понимают в `-C`.
+/// Strip the Windows `\\?\` verbatim prefix returned by `canonicalize`, which
+/// not all git versions accept in `-C`.
 pub fn strip_verbatim_prefix(path: &Path) -> PathBuf {
     let text = path.to_string_lossy();
     if let Some(rest) = text.strip_prefix(r"\\?\") {
@@ -659,7 +654,7 @@ pub fn strip_verbatim_prefix(path: &Path) -> PathBuf {
     }
 }
 
-/// Попытаться определить основной репозиторий по файлу `.git` внутри worktree.
+/// Try to locate the main repository from the `.git` file inside a worktree.
 fn repo_root_from_worktree(worktree: &Path) -> Option<PathBuf> {
     let text = fs::read_to_string(worktree.join(".git")).ok()?;
     let gitdir = text.trim().strip_prefix("gitdir:")?.trim();
@@ -691,11 +686,11 @@ fn branch_is_preserved(record: &crate::run::RunRecord, step_index: usize) -> boo
         .is_some_and(|step| !matches!(step.status, MergeStatus::Merged | MergeStatus::Skipped))
 }
 
-/// Удалить worktree, оставшиеся от завершённых или пропавших запусков.
+/// Remove worktrees left behind by finished or missing runs.
 ///
-/// Активные запуски (запись есть и статус не терминальный) не трогаются;
-/// `keep_run_id` дополнительно защищает текущий запуск. Ветки, намеренно
-/// сохранённые стратегией `manual` или из-за конфликта, не удаляются.
+/// Active runs (record exists with a non-terminal status) are untouched;
+/// `keep_run_id` additionally protects the current run. Branches intentionally
+/// preserved by `manual` strategy or merge conflicts are not deleted.
 pub fn prune_orphans(
     store: &RunStore,
     root: &Path,
@@ -707,8 +702,8 @@ pub fn prune_orphans(
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(report),
         Err(err) => return Err(err.into()),
     };
-    // Сначала собираем список: на Windows удаление папок прямо во время
-    // обхода `read_dir` может оборвать итерацию.
+    // Collect entries first: on Windows, deleting directories during `read_dir`
+    // iteration can terminate the traversal early.
     let run_dirs: Vec<(String, PathBuf)> = entries
         .flatten()
         .filter(|entry| entry.file_type().map(|t| t.is_dir()).unwrap_or(false))
@@ -783,7 +778,7 @@ pub fn prune_orphans(
                 }
             } else if let Err(err) = fs::remove_dir_all(&path) {
                 report.errors.push(format!(
-                    "не удалось удалить осиротевший worktree {}: {err}",
+                    "failed to remove orphaned worktree {}: {err}",
                     path.display()
                 ));
             } else {
@@ -795,24 +790,24 @@ pub fn prune_orphans(
     Ok(report)
 }
 
-/// Человекочитаемые строки отчёта о сведении (для CLI и TUI).
+/// Human-readable merge report lines (for CLI and TUI).
 pub fn merge_report_lines(report: &MergeReport) -> Vec<String> {
     let mut lines = vec![format!(
-        "Сведение результатов: {} (стратегия {}) · база {}",
+        "Merge results: {} (strategy {}) · base {}",
         report.status.label_ru(),
         report.strategy.as_str(),
         short_commit(&report.base_commit)
     )];
     for step in &report.steps {
         let mut line = format!(
-            "  {} шаг {}. {} · {} · ветка {}",
+            "  {} step {}. {} · {} · branch {}",
             step.status.label_ru(),
             step.step_index,
             step.role,
             step.branch,
             match &step.commit {
-                Some(commit) => format!("коммит {}", short_commit(commit)),
-                None => "без изменений".into(),
+                Some(commit) => format!("commit {}", short_commit(commit)),
+                None => "no changes".into(),
             }
         );
         if let Some(message) = &step.message {
@@ -820,7 +815,7 @@ pub fn merge_report_lines(report: &MergeReport) -> Vec<String> {
         }
         lines.push(line);
         for conflict in &step.conflicts {
-            lines.push(format!("      конфликт: {conflict}"));
+            lines.push(format!("      conflict: {conflict}"));
         }
     }
     if let Some(message) = &report.message {
@@ -941,17 +936,17 @@ mod tests {
         let project = root.join("project");
         fs::create_dir_all(&project).unwrap();
         let err = ensure_clean_for_worktree(&project).unwrap_err().to_string();
-        assert!(err.contains("git-репозиторий"), "{err}");
+        assert!(err.contains("git repository"), "{err}");
 
         init_repo(&project);
-        // Файлы VYNX не считаются грязью пользователя.
+        // VYNX metadata files are not treated as user dirt.
         fs::create_dir_all(project.join(".vynx")).unwrap();
         fs::write(project.join(".vynx").join("config.json"), "{}\n").unwrap();
         assert!(ensure_clean_for_worktree(&project).is_ok());
 
         fs::write(project.join("a.txt"), "dirty\n").unwrap();
         let err = ensure_clean_for_worktree(&project).unwrap_err().to_string();
-        assert!(err.contains("незакоммиченные"), "{err}");
+        assert!(err.contains("uncommitted"), "{err}");
         assert!(err.contains("a.txt"), "{err}");
 
         assert!(git(&project, &["checkout", "--", "a.txt"]).status.success());
@@ -990,7 +985,7 @@ mod tests {
             MergeBranchOutcome::Conflict { files } => {
                 assert!(files.iter().any(|f| f == "a.txt"), "{files:?}");
             }
-            other => panic!("ожидался конфликт, получено {other:?}"),
+            other => panic!("expected conflict, got {other:?}"),
         }
         assert_eq!(
             fs::read_to_string(project.join("a.txt")).unwrap(),
@@ -1000,7 +995,7 @@ mod tests {
             String::from_utf8_lossy(&git(&project, &["status", "--porcelain"]).stdout).into_owned();
         assert!(
             status.trim().is_empty(),
-            "после abort рабочая копия должна быть чистой: {status}"
+            "working tree must be clean after abort: {status}"
         );
 
         remove_worktree(&project, &worktrees, &first.path, &first.branch, true).unwrap();
@@ -1035,7 +1030,7 @@ mod tests {
         assert_eq!(
             base.len(),
             64,
-            "SHA-256 репозиторий должен дать 64-символьный хеш"
+            "SHA-256 repository should produce a 64-character hash"
         );
         let created = create_worktree(&project, &worktrees, "run-sha", 1, "task", &base).unwrap();
         fs::write(created.path.join("crlf.txt"), "line1\r\nchanged\r\n").unwrap();
@@ -1063,7 +1058,7 @@ mod tests {
         init_repo(&project);
         let base = ensure_clean_for_worktree(&project).unwrap();
 
-        // Завершённый запуск, у которого остался worktree.
+        // Finished run that still has a leftover worktree.
         let terminal = create_worktree(&project, &worktrees, "run-done", 1, "task", &base).unwrap();
         let mut record = crate::run::RunRecord::new_pending(
             "run-done".into(),
@@ -1088,10 +1083,10 @@ mod tests {
         record.finished_at = Some(crate::run::now_rfc3339());
         store.create(&record).unwrap();
 
-        // Пропавший запуск (записи в истории нет).
+        // Missing run (no history record).
         let missing = create_worktree(&project, &worktrees, "run-gone", 1, "task", &base).unwrap();
 
-        // Активный запуск не должен трогаться.
+        // Active run must not be touched.
         let active = create_worktree(&project, &worktrees, "run-live", 1, "task", &base).unwrap();
         let mut live_record = record.clone();
         live_record.id = "run-live".into();
@@ -1105,7 +1100,7 @@ mod tests {
         assert!(report.errors.is_empty(), "{:?}", report.errors);
         assert!(!terminal.path.exists());
         assert!(!missing.path.exists());
-        assert!(active.path.exists(), "активный worktree трогать нельзя");
+        assert!(active.path.exists(), "active worktree must not be removed");
         let branches =
             String::from_utf8_lossy(&git(&project, &["branch", "--list"]).stdout).into_owned();
         assert!(!branches.contains("vynx-run-done-01-task"), "{branches}");

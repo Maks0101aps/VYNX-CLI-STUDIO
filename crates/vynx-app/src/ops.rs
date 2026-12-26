@@ -1,7 +1,7 @@
-//! Доменные операции с конфигурацией, доверием, историей и worktree.
+//! Domain operations for configuration, trust, history, and worktrees.
 //!
-//! Функции синхронные и быстрые (локальные JSON/git), не зависят от каналов —
-//! их вызывают и синхронные модели UI (TUI), и асинхронный `Controller` (Studio).
+//! Functions are synchronous and fast (local JSON/git) with no channel dependencies —
+//! called by both synchronous UI models (TUI) and the async `Controller` (Studio).
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -15,7 +15,7 @@ use vynx_core::{ProviderId, RunRecord, RunStore, VynxError};
 
 use crate::types::{SavedConfig, TrustChange};
 
-/// Загруженный снимок проекта: конфиг, сведённые провайдеры, сырые байты файла конфига и состояние доверия.
+/// Loaded project snapshot: config, merged providers, raw config bytes, and trust state.
 pub type ProjectBundle = (
     ProjectConfig,
     BTreeMap<ProviderId, ProviderConfig>,
@@ -23,7 +23,7 @@ pub type ProjectBundle = (
     TrustState,
 );
 
-/// Загрузить конфиг проекта, свести с глобальным и оценить доверие.
+/// Load project config, merge with global config, and evaluate trust.
 pub fn load_project_bundle(
     project: &Path,
     trust_store_path: &Path,
@@ -37,7 +37,7 @@ pub fn load_project_bundle(
     Ok((project_cfg, configs, config_original, trust_state))
 }
 
-/// Оценить доверие проекту по хранилищу доверия (битый/пустой файл не паникует).
+/// Evaluate project trust against the trust store (corrupt/empty files do not panic).
 pub fn evaluate_trust_at(
     project: &Path,
     config: &ProjectConfig,
@@ -47,7 +47,7 @@ pub fn evaluate_trust_at(
     trust::evaluate_trust(project, config, &store)
 }
 
-/// Проверить, разрешён ли запуск агентов в проекте по правилам доверия.
+/// Check whether running agents in the project is permitted by trust rules.
 pub fn ensure_trusted(
     project: &Path,
     config: &ProjectConfig,
@@ -59,13 +59,13 @@ pub fn ensure_trusted(
         Ok(())
     } else {
         Err(format!(
-            "Проект не подтверждён ({}). Проверьте разрешения в разделе «Доверие проекту» и подтвердите доступ.",
+            "Project is not trusted ({}). Review permissions under \"Project Trust\" and confirm access.",
             state.as_str()
         ))
     }
 }
 
-/// Выдать доверие текущим разрешениям проекта и сохранить хранилище.
+/// Grant trust to the project's current permissions and persist the store.
 pub fn grant_trust(
     trust_store_path: &Path,
     project: &Path,
@@ -77,12 +77,12 @@ pub fn grant_trust(
     let state = trust::evaluate_trust(project, config, &store);
     Ok(TrustChange {
         state,
-        message: "Доверие к проекту подтверждено".to_string(),
+        message: "Project trust granted".to_string(),
         removed: false,
     })
 }
 
-/// Отозвать доверие проекта. `removed` в результате показывает, было ли оно выдано ранее.
+/// Revoke project trust. `removed` indicates whether trust had been previously granted.
 pub fn revoke_trust(
     trust_store_path: &Path,
     project: &Path,
@@ -95,9 +95,9 @@ pub fn revoke_trust(
     }
     let state = trust::evaluate_trust(project, config, &store);
     let message = if removed {
-        "Доверие отозвано"
+        "Trust revoked"
     } else {
-        "Проект не был в списке доверенных"
+        "Project was not in the trusted list"
     }
     .to_string();
     Ok(TrustChange {
@@ -107,10 +107,10 @@ pub fn revoke_trust(
     })
 }
 
-/// Сохранить `.vynx/config.json`, если с момента чтения его никто не менял снаружи.
+/// Save `.vynx/config.json` if it has not been modified externally since reading.
 ///
-/// Доверие пересчитывается по явному пути `trust_store_path` (не глобальному env).
-/// Возвращает человекочитаемое сообщение ошибки на русском (для тоста UI).
+/// Trust is recomputed using the explicit `trust_store_path` (not the global env).
+/// Returns a human-readable error message (for UI toast display).
 pub fn save_project_config_checked(
     project: &Path,
     config: &ProjectConfig,
@@ -121,14 +121,14 @@ pub fn save_project_config_checked(
     let current_bytes = std::fs::read(&file).ok();
     if current_bytes != expected_original {
         return Err(
-            "Файл .vynx/config.json изменился извне. Смените проект на него и обратно, чтобы перечитать."
+            "File .vynx/config.json was modified externally. Switch away and back to the project to reload."
                 .to_string(),
         );
     }
-    save_project_config(project, config).map_err(|err| format!("Ошибка сохранения: {err}"))?;
+    save_project_config(project, config).map_err(|err| format!("Failed to save config: {err}"))?;
     let original = std::fs::read(&file).ok();
     let global = load_global_config(&global_config_path())
-        .map_err(|err| format!("Не удалось прочитать глобальный конфиг: {err}"))?;
+        .map_err(|err| format!("Failed to read global config: {err}"))?;
     let configs = resolved_providers(config, &global);
     let trust_state = evaluate_trust_at(project, config, trust_store_path);
     Ok(SavedConfig {
@@ -139,7 +139,7 @@ pub fn save_project_config_checked(
     })
 }
 
-/// Список последних запусков (сначала новые); при `project = Some(p)` — только проекта `p`.
+/// List recent runs (newest first); when `project = Some(p)`, filter to project `p`.
 pub fn list_history(
     store: &RunStore,
     project: Option<&Path>,
@@ -154,17 +154,17 @@ pub fn list_history(
     Ok(records)
 }
 
-/// Удалить осиротевшие worktree и временные ветки.
+/// Remove orphaned worktrees and temporary branches.
 pub fn prune_worktrees(store: &RunStore) -> Result<PruneReport, VynxError> {
     worktree::prune_orphans(store, &worktree::worktrees_root(), None)
 }
 
-/// Тихий вариант очистки после изолированного запуска (ошибки не роняют завершение).
+/// Quiet cleanup after an isolated run (errors do not fail completion).
 pub fn prune_worktrees_quietly(store: &RunStore) {
     let _ = prune_worktrees(store);
 }
 
-/// Быстрая проверка: нужен ли путь помощника из `helpers` (используется в тестах).
+/// Smoke tests for helpers and domain operations.
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -176,7 +176,7 @@ mod tests {
             helpers::project_name(Path::new("/tmp/demo"), &ProjectConfig::default()),
             "demo"
         );
-        assert_eq!(helpers::log_slug("планировщик!"), "планировщик");
+        assert_eq!(helpers::log_slug("café!"), "café");
         assert_eq!(helpers::log_slug("!!!"), "step");
     }
 
@@ -199,7 +199,7 @@ mod tests {
         assert!(change.state.allowed());
         assert!(ensure_trusted(&project, &cfg, &trust_path).is_ok());
 
-        // Внешнее изменение файла блокирует сохранение.
+        // External file modification blocks saving.
         std::fs::write(project_config_path(&project), b"{\"version\":1}").unwrap();
         let current = std::fs::read(project_config_path(&project)).ok();
         assert!(save_project_config_checked(&project, &cfg, None, &trust_path).is_err());

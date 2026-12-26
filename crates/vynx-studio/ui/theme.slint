@@ -162,7 +162,7 @@ export component Field inherits Rectangle {
             }
         }
         if root.search && root.text != "" : Tool {
-            size: 22px; icon-size: 13px; glyph: Icons.close; hint: "Очистить поиск";
+            size: 22px; icon-size: 13px; glyph: Icons.close; hint: "Clear search";
             clicked => { root.text = ""; root.edited(); }
         }
     }
@@ -197,7 +197,7 @@ export component DownloadButton inherits Rectangle {
         alignment: center; spacing: 5px;
         Icon { glyph: root.update || root.working ? Icons.refresh : Icons.download; tint: Theme.accent; size: 14px; }
         Text {
-            text: root.working ? "Загрузка…" : root.update ? "Обновить" : "Скачать";
+            text: root.working ? "Installing…" : root.update ? "Update" : "Install";
             color: Theme.accent; font-size: 12px; vertical-alignment: center;
         }
     }

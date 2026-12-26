@@ -3,7 +3,7 @@ name = "vynx-cli"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "VYNX CLI — один терминал для Codex, Gemini и OpenCode"
+description = "VYNX CLI — one terminal for Codex, Antigravity, and OpenCode"
 
 [[bin]]
 name = "vynx"

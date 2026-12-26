@@ -22,7 +22,7 @@ jobs:
       - name: Verify checked out revision
         shell: bash
         run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-      # Slint (winit + FemtoVG + fontconfig) на Linux требует заголовки X11/Wayland/xcb/fontconfig.
+      # Slint (winit + FemtoVG + fontconfig) on Linux requires X11/Wayland/xcb/fontconfig headers.
       - name: Install Linux system dependencies (Slint)
         if: runner.os == 'Linux'
         run: |

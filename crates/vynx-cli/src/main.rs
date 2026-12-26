@@ -21,7 +21,7 @@ async fn main() {
     match commands::dispatch(cli).await {
         Ok(code) => std::process::exit(code),
         Err(error) => {
-            eprintln!("Ошибка: {error}");
+            eprintln!("Error: {error}");
             std::process::exit(1);
         }
     }

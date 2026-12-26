@@ -47,7 +47,7 @@ pub async fn dispatch(cli: Cli) -> Result<i32, VynxError> {
 }
 
 // ---------------------------------------------------------------------------
-// Общие помощники
+// Shared helpers
 // ---------------------------------------------------------------------------
 
 pub(crate) fn canonical_project(path: &Path) -> Result<PathBuf, VynxError> {
@@ -91,14 +91,14 @@ fn configs_for_optional_project(
 
 async fn probe_all(configs: &BTreeMap<ProviderId, ProviderConfig>) -> Vec<ProviderStatus> {
     let codex_cfg = provider_cfg(configs, ProviderId::Codex);
-    let gemini_cfg = provider_cfg(configs, ProviderId::Gemini);
+    let antigravity_cfg = provider_cfg(configs, ProviderId::Antigravity);
     let opencode_cfg = provider_cfg(configs, ProviderId::Opencode);
-    let (codex, gemini, opencode) = tokio::join!(
+    let (codex, antigravity, opencode) = tokio::join!(
         probe(ProviderId::Codex, &codex_cfg),
-        probe(ProviderId::Gemini, &gemini_cfg),
+        probe(ProviderId::Antigravity, &antigravity_cfg),
         probe(ProviderId::Opencode, &opencode_cfg),
     );
-    vec![codex, gemini, opencode]
+    vec![codex, antigravity, opencode]
 }
 
 async fn probe_providers(
@@ -113,7 +113,7 @@ async fn probe_providers(
     statuses
 }
 
-/// Достать текст задачи из аргумента, --prompt, --task-file или stdin.
+/// Extract task text from positional arg, --prompt, --task-file, or stdin.
 fn resolve_task(input: &TaskInput) -> Result<String, VynxError> {
     let raw = if let Some(task) = &input.task {
         task.clone()
@@ -122,7 +122,7 @@ fn resolve_task(input: &TaskInput) -> Result<String, VynxError> {
     } else if let Some(file) = &input.task_file {
         std::fs::read_to_string(file).map_err(|err| {
             VynxError::message(format!(
-                "не удалось прочитать файл задачи {}: {err}",
+                "failed to read task file {}: {err}",
                 display_path(file)
             ))
         })?
@@ -132,14 +132,14 @@ fn resolve_task(input: &TaskInput) -> Result<String, VynxError> {
         buffer
     } else {
         return Err(VynxError::message(
-            "не указана задача: передайте текст аргументом, через --prompt, --task-file или stdin (например: vynx run --agent codex \"исправь баг\")",
+            "no task specified: pass text as an argument, via --prompt, --task-file, or stdin (e.g. vynx run --agent codex \"fix bug\")",
         ));
     };
 
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return Err(VynxError::message(
-            "текст задачи пуст: передайте непустой текст задачи",
+            "task text is empty: provide a non-empty task description",
         ));
     }
     Ok(trimmed.to_string())
@@ -176,12 +176,12 @@ fn exit_code_for(status: RunStatus) -> i32 {
 fn print_access_warning(access: AccessMode, step_label: &str) {
     if access == AccessMode::FullAccess {
         eprintln!(
-            "Внимание: {step_label} работает в режиме full-access — агент может менять файлы и выполнять команды без подтверждений."
+            "Warning: {step_label} is running in full-access mode — the agent may modify files and run commands without confirmation."
         );
     }
 }
 
-/// Убрать осиротевшие worktree завершённых/пропавших запусков (не мешая итогу).
+/// Remove orphaned worktrees from finished or missing runs (silently).
 pub(crate) fn prune_worktrees_quietly(store: &RunStore) {
     vynx_app::ops::prune_worktrees_quietly(store);
 }
@@ -201,10 +201,10 @@ async fn cmd_doctor(args: DoctorArgs) -> Result<i32, VynxError> {
         return Ok(if any_available { 0 } else { 1 });
     }
 
-    println!("VYNX doctor — проверка агентов");
-    println!("Проверяется версия CLI. Для проверки доступа выберите пункт 8 в меню vynx.");
+    println!("VYNX doctor — agent diagnostics");
+    println!("Checks CLI version only. To test live access, choose option 8 in the vynx menu.");
     if let Some(project) = &project {
-        println!("Проект: {}", display_path(project));
+        println!("Project: {}", display_path(project));
     }
     println!();
 
@@ -214,17 +214,17 @@ async fn cmd_doctor(args: DoctorArgs) -> Result<i32, VynxError> {
                 "[ok]   {} ({}) — {}",
                 status.provider.title(),
                 status.provider,
-                status.version.as_deref().unwrap_or("версия неизвестна")
+                status.version.as_deref().unwrap_or("version unknown")
             );
             if let Some(binary) = &status.binary {
                 println!("       {binary}");
             }
             if let Some(warning) = &status.warning {
-                println!("       предупреждение: {warning}");
+                println!("       warning: {warning}");
             }
         } else if let Some(binary) = &status.binary {
             println!(
-                "[!!]   {} ({}) — найден, но не запускается: {binary}",
+                "[!!]   {} ({}) — found, but failed to start: {binary}",
                 status.provider.title(),
                 status.provider
             );
@@ -233,7 +233,7 @@ async fn cmd_doctor(args: DoctorArgs) -> Result<i32, VynxError> {
             }
         } else {
             println!(
-                "[--]   {} ({}) — не найден",
+                "[--]   {} ({}) — not found",
                 status.provider.title(),
                 status.provider
             );
@@ -245,12 +245,12 @@ async fn cmd_doctor(args: DoctorArgs) -> Result<i32, VynxError> {
 
     println!();
     if any_available {
-        println!("Можно работать: как минимум один агент готов.");
+        println!("Ready to work: at least one agent is available.");
     } else {
-        println!("Ни один агент не готов: установите хотя бы один официальный CLI.");
+        println!("No agents available: install at least one official CLI.");
     }
     println!();
-    println!("Вход выполняется в официальных CLI — VYNX не хранит логины и токены:");
+    println!("Sign in using the official CLIs — VYNX does not store credentials or tokens:");
     for status in &statuses {
         println!("  {}: {}", status.provider, status.login_hint);
     }
@@ -270,19 +270,19 @@ async fn cmd_providers(args: ProvidersArgs) -> Result<i32, VynxError> {
         for status in &statuses {
             if status.available {
                 println!(
-                    "[ok] {:<8} готов — {} ({})",
+                    "[ok] {:<8} ready — {} ({})",
                     status.provider.as_str(),
-                    status.version.as_deref().unwrap_or("версия неизвестна"),
+                    status.version.as_deref().unwrap_or("version unknown"),
                     status.binary.as_deref().unwrap_or(&status.requested)
                 );
                 if let Some(warning) = &status.warning {
-                    println!("     предупреждение: {warning}");
+                    println!("     warning: {warning}");
                 }
             } else {
                 println!(
-                    "[--] {:<8} недоступен — {}",
+                    "[--] {:<8} unavailable — {}",
                     status.provider.as_str(),
-                    status.error.as_deref().unwrap_or("не найден")
+                    status.error.as_deref().unwrap_or("not found")
                 );
             }
         }
@@ -297,7 +297,7 @@ fn cmd_init(args: InitArgs) -> Result<i32, VynxError> {
 
     if path.exists() && !args.force {
         return Err(VynxError::message(format!(
-            "настройки уже существуют: {}\nИспользуйте `vynx init --force`, чтобы перезаписать их.",
+            "settings already exist: {}\nUse `vynx init --force` to overwrite them.",
             display_path(&path)
         )));
     }
@@ -307,24 +307,24 @@ fn cmd_init(args: InitArgs) -> Result<i32, VynxError> {
     let name = project_name(&project, &config);
 
     println!(
-        "Созданы настройки проекта «{name}»: {}",
+        "Created project settings for \"{name}\": {}",
         display_path(&path)
     );
     println!(
-        "Команда по умолчанию: planner (Gemini, read-only) → builder (Codex, workspace-write) → reviewer (OpenCode, read-only)."
+        "Default team: planner (Antigravity, read-only) → builder (Codex, workspace-write) → reviewer (OpenCode, read-only)."
     );
     if let Some(hint) = trust::init_trust_hint(&project) {
         println!("{hint}");
     }
     println!(
-        "Проверьте агентов: vynx doctor --project \"{}\"",
+        "Check agents: vynx doctor --project \"{}\"",
         display_path(&project)
     );
     Ok(0)
 }
 
 // ---------------------------------------------------------------------------
-// run — один агент
+// run — single agent
 // ---------------------------------------------------------------------------
 
 async fn cmd_run(args: RunArgs) -> Result<i32, VynxError> {
@@ -342,22 +342,22 @@ async fn cmd_run(args: RunArgs) -> Result<i32, VynxError> {
 
     let model_override = match args.model.as_deref() {
         Some(value) => match value.trim() {
-            "" => return Err(VynxError::message("--model не может быть пустым")),
+            "" => return Err(VynxError::message("--model cannot be empty")),
             trimmed => Some(trimmed.to_string()),
         },
         None => None,
     };
     let model = model_override.clone().or_else(|| config.model.clone());
 
-    // Проверяем доступность до создания записи в истории.
+    // Check availability before creating a history record.
     let status = probe(provider, &config).await;
     if !status.available {
-        let mut message = format!("агент {} сейчас недоступен", provider.title());
+        let mut message = format!("agent {} is currently unavailable", provider.title());
         if let Some(error) = &status.error {
             message.push_str(&format!(": {error}"));
         }
         message.push_str(&format!(
-            "\nПроверьте установку: vynx doctor --project \"{}\"",
+            "\nCheck installation: vynx doctor --project \"{}\"",
             display_path(&project)
         ));
         return Err(VynxError::message(message));
@@ -369,8 +369,8 @@ async fn cmd_run(args: RunArgs) -> Result<i32, VynxError> {
         .merge
         .map(MergeStrategy::from)
         .unwrap_or(MergeStrategy::Auto);
-    // Изолированный запуск невозможен в не-git папке или с грязной рабочей копией:
-    // проверяем до создания записи в истории.
+    // Isolated runs require a clean git repository:
+    // validate before creating a history record.
     let base_commit = if args.isolated {
         Some(worktree::ensure_clean_for_worktree(&project)?)
     } else {
@@ -406,32 +406,32 @@ async fn cmd_run(args: RunArgs) -> Result<i32, VynxError> {
         let branch = git_before
             .branch
             .as_deref()
-            .map(|branch| format!(", ветка {branch}"))
+            .map(|branch| format!(", branch {branch}"))
             .unwrap_or_default();
         eprintln!(
-            "Проект: «{}» ({}){}",
+            "Project: \"{}\" ({}){}",
             record.project.name,
             display_path(&project),
             branch
         );
         eprintln!(
-            "Агент: {} · доступ: {} ({}) · модель: {} · лимит: {timeout_secs} с",
+            "Agent: {} · access: {} ({}) · model: {} · timeout: {timeout_secs}s",
             provider.title(),
             access.as_str(),
             access.label_ru(),
-            model.as_deref().unwrap_or("выбор CLI по умолчанию")
+            model.as_deref().unwrap_or("CLI default")
         );
         if let Some(base) = &base_commit {
             eprintln!(
-                "Режим: изолированный worktree (база {}) · сведение: {}",
+                "Mode: isolated worktree (base {}) · merge: {}",
                 worktree::short_commit(base),
                 merge_strategy.as_str()
             );
         }
-        eprintln!("Запуск: {run_id}");
+        eprintln!("Run: {run_id}");
     }
     if !args.json {
-        print_access_warning(access, "запуск агента");
+        print_access_warning(access, "agent run");
     }
 
     let (cancel, watcher) = spawn_ctrl_c_watcher();
@@ -478,7 +478,7 @@ async fn cmd_run(args: RunArgs) -> Result<i32, VynxError> {
 }
 
 // ---------------------------------------------------------------------------
-// team run — цепочка ролей
+// team run — role pipeline
 // ---------------------------------------------------------------------------
 
 pub(crate) fn safe_slug(text: &str) -> String {
@@ -499,7 +499,7 @@ async fn cmd_team_run(args: TeamRunArgs) -> Result<i32, VynxError> {
     }
     let statuses = probe_providers(&configs, &needed).await;
 
-    // --- режим --plan: показать план и доступность, ничего не запускать ---
+    // --- --plan mode: show plan and availability without running ---
     if args.plan {
         if args.json {
             let steps: Vec<serde_json::Value> = team
@@ -532,12 +532,12 @@ async fn cmd_team_run(args: TeamRunArgs) -> Result<i32, VynxError> {
         }
 
         println!(
-            "План команды · проект «{name}» ({})",
+            "Team plan · project \"{name}\" ({})",
             display_path(&project)
         );
         if args.parallel {
             println!(
-                "Режим: параллельно, до {} шагов одновременно, каждый в своём worktree · сведение: {}",
+                "Mode: parallel, up to {} concurrent steps, each in its own worktree · merge: {}",
                 args.jobs.unwrap_or(2),
                 args.merge
                     .map(MergeStrategy::from)
@@ -550,22 +550,22 @@ async fn cmd_team_run(args: TeamRunArgs) -> Result<i32, VynxError> {
             let cfg = provider_cfg(&configs, step.agent);
             let availability = if status.available {
                 format!(
-                    "готов ({})",
-                    status.version.as_deref().unwrap_or("версия неизвестна")
+                    "ready ({})",
+                    status.version.as_deref().unwrap_or("version unknown")
                 )
             } else {
                 format!(
-                    "недоступен: {}",
-                    status.error.as_deref().unwrap_or("не найден")
+                    "unavailable: {}",
+                    status.error.as_deref().unwrap_or("not found")
                 )
             };
             println!(
-                "  {}. {} · {} · {} · модель: {} · {}",
+                "  {}. {} · {} · {} · model: {} · {}",
                 index + 1,
                 step.effective_name(),
                 step.agent.title(),
                 step.effective_access(),
-                cfg.model.as_deref().unwrap_or("выбор CLI"),
+                cfg.model.as_deref().unwrap_or("CLI default"),
                 availability
             );
         }
@@ -577,12 +577,12 @@ async fn cmd_team_run(args: TeamRunArgs) -> Result<i32, VynxError> {
             .collect();
         if unavailable.is_empty() {
             println!(
-                "Все агенты доступны. Запуск: vynx team run --project \"{}\" \"текст задачи\"",
+                "All agents available. Run: vynx team run --project \"{}\" \"task text\"",
                 display_path(&project)
             );
         } else {
             println!(
-                "Недоступны: {}. Установите CLI или измените команду в .vynx/config.json.",
+                "Unavailable: {}. Install the CLI or update the team in .vynx/config.json.",
                 unavailable.join(", ")
             );
         }
@@ -591,23 +591,23 @@ async fn cmd_team_run(args: TeamRunArgs) -> Result<i32, VynxError> {
 
     let task = resolve_task(&args.input)?;
 
-    // Предварительная проверка: не запускаем цепочку, если кого-то из агентов нет.
+    // Preflight check: do not start the pipeline if any required agent is missing.
     let unavailable: Vec<&ProviderStatus> = needed
         .iter()
         .filter_map(|provider| statuses.get(provider))
         .filter(|status| !status.available)
         .collect();
     if !unavailable.is_empty() {
-        let mut lines = vec!["команда не запущена: часть агентов недоступна".to_string()];
+        let mut lines = vec!["team run aborted: some agents are unavailable".to_string()];
         for status in unavailable {
             lines.push(format!(
                 "  {}: {}",
                 status.provider.title(),
-                status.error.as_deref().unwrap_or("не найден")
+                status.error.as_deref().unwrap_or("not found")
             ));
         }
         lines.push(format!(
-            "Проверьте: vynx doctor --project \"{}\"",
+            "Check: vynx doctor --project \"{}\"",
             display_path(&project)
         ));
         return Err(VynxError::message(lines.join("\n")));
@@ -622,7 +622,7 @@ async fn cmd_team_run(args: TeamRunArgs) -> Result<i32, VynxError> {
         .merge
         .map(MergeStrategy::from)
         .unwrap_or(MergeStrategy::Auto);
-    // Параллельный запуск требует чистый git-репозиторий: проверяем до записи в историю.
+    // Parallel execution requires a clean git repository: validate before creating a history record.
     let base_commit = if parallel {
         Some(worktree::ensure_clean_for_worktree(&project)?)
     } else {
@@ -675,10 +675,10 @@ async fn cmd_team_run(args: TeamRunArgs) -> Result<i32, VynxError> {
         let branch = git_before
             .branch
             .as_deref()
-            .map(|branch| format!(", ветка {branch}"))
+            .map(|branch| format!(", branch {branch}"))
             .unwrap_or_default();
         eprintln!(
-            "Команда · проект «{}» ({}){} · шагов: {}",
+            "Team · project \"{}\" ({}){} · steps: {}",
             record.project.name,
             display_path(&project),
             branch,
@@ -686,12 +686,12 @@ async fn cmd_team_run(args: TeamRunArgs) -> Result<i32, VynxError> {
         );
         if let Some(base) = &base_commit {
             eprintln!(
-                "Режим: параллельно (до {jobs} шагов одновременно), worktree от {} · сведение: {}",
+                "Mode: parallel (up to {jobs} concurrent steps), worktree from {} · merge: {}",
                 worktree::short_commit(base),
                 merge_strategy.as_str()
             );
         }
-        eprintln!("Задача: {}", short_text(&task, 140));
+        eprintln!("Task: {}", short_text(&task, 140));
     }
 
     let (cancel, watcher) = spawn_ctrl_c_watcher();
@@ -723,7 +723,7 @@ async fn cmd_team_run(args: TeamRunArgs) -> Result<i32, VynxError> {
             |step| {
                 if show_progress {
                     eprintln!(
-                        "Шаг {}/{} · {} · {} · {}",
+                        "Step {}/{} · {} · {} · {}",
                         step.index,
                         total,
                         step.role,
@@ -734,7 +734,7 @@ async fn cmd_team_run(args: TeamRunArgs) -> Result<i32, VynxError> {
                 if !args.json {
                     print_access_warning(
                         step.access,
-                        &format!("шаг {}/{} ({})", step.index, total, step.role),
+                        &format!("step {}/{} ({})", step.index, total, step.role),
                     );
                 }
             },
@@ -791,17 +791,14 @@ fn cmd_history_list(args: HistoryListArgs) -> Result<i32, VynxError> {
 
     if records.is_empty() {
         if total_all == 0 {
-            println!("История запусков пуста.");
+            println!("Run history is empty.");
         } else {
-            println!("Запусков по фильтру не найдено.");
+            println!("No runs matched the filter.");
         }
         return Ok(0);
     }
 
-    println!(
-        "История запусков (показано {}, всего {total}):",
-        records.len()
-    );
+    println!("Run history (showing {}, total {total}):", records.len());
     for record in &records {
         println!(
             "{}  {}  {:<10}  {:<18}  {} — {}",
@@ -814,7 +811,7 @@ fn cmd_history_list(args: HistoryListArgs) -> Result<i32, VynxError> {
         );
     }
     println!();
-    println!("Подробнее: vynx history show <ID>");
+    println!("Details: vynx history show <ID>");
     Ok(0)
 }
 
@@ -838,20 +835,20 @@ fn cmd_history_show(args: HistoryShowArgs) -> Result<i32, VynxError> {
     let branch = record
         .git_branch
         .as_deref()
-        .map(|branch| format!(", ветка {branch}"))
+        .map(|branch| format!(", branch {branch}"))
         .unwrap_or_default();
     let duration = record
         .duration_ms
         .map(format_duration)
         .unwrap_or_else(|| "—".to_string());
 
-    println!("Запуск {}", record.id);
+    println!("Run {}", record.id);
     println!(
-        "Проект: «{}» ({}){}",
+        "Project: \"{}\" ({}){}",
         record.project.name, record.project.path, branch
     );
     println!(
-        "Тип: {} · статус: {} · длительность: {} · начат: {}",
+        "Kind: {} · status: {} · duration: {} · started: {}",
         run_mode_label(&record),
         record.status.label_ru(),
         duration,
@@ -859,31 +856,31 @@ fn cmd_history_show(args: HistoryShowArgs) -> Result<i32, VynxError> {
     );
     if let Some(base) = &record.base_commit {
         println!(
-            "Worktree: {} · база {}",
+            "Worktree: {} · base {}",
             if record.parallel {
-                "параллельные шаги в отдельных worktree"
+                "parallel steps in separate worktrees"
             } else {
-                "изолированная копия"
+                "isolated copy"
             },
             worktree::short_commit(base)
         );
     }
     if let Some(error) = &record.error {
-        println!("Причина: {}", short_text(error, 600));
+        println!("Reason: {}", short_text(error, 600));
     }
     println!();
-    println!("Задача:");
+    println!("Task:");
     for line in record.task.lines() {
         println!("  {line}");
     }
 
     println!();
-    println!("Шаги:");
+    println!("Steps:");
     for step in &record.steps {
         let model = step
             .model
             .as_deref()
-            .map(|model| format!(" · модель {model}"))
+            .map(|model| format!(" · model {model}"))
             .unwrap_or_default();
         let duration = step
             .duration_ms
@@ -902,18 +899,18 @@ fn cmd_history_show(args: HistoryShowArgs) -> Result<i32, VynxError> {
             usage_suffix(step.usage.as_ref())
         );
         if let Some(error) = &step.error {
-            println!("     ошибка: {}", short_text(error, 400));
+            println!("     error: {}", short_text(error, 400));
         }
         if let Some(hint) = &step.hint {
-            println!("     подсказка: {hint}");
+            println!("     hint: {hint}");
         }
         if let Some(branch) = &step.worktree_branch {
             let commit = step
                 .commit
                 .as_deref()
-                .map(|commit| format!(" · коммит {}", worktree::short_commit(commit)))
-                .unwrap_or_else(|| " · без изменений".to_string());
-            println!("     ветка: {branch}{commit}");
+                .map(|commit| format!(" · commit {}", worktree::short_commit(commit)))
+                .unwrap_or_else(|| " · no changes".to_string());
+            println!("     branch: {branch}{commit}");
         }
         if let Some(path) = &step.worktree_path {
             println!("     worktree: {path}");
@@ -925,7 +922,7 @@ fn cmd_history_show(args: HistoryShowArgs) -> Result<i32, VynxError> {
                 .iter()
                 .map(|change| format!("{} {}", change.status, change.path))
                 .collect();
-            println!("     изменения шага: {}", files.join(", "));
+            println!("     step changes: {}", files.join(", "));
         }
         if let Some(conflict) = record
             .merge
@@ -933,7 +930,7 @@ fn cmd_history_show(args: HistoryShowArgs) -> Result<i32, VynxError> {
             .and_then(|report| report.steps.iter().find(|s| s.step_index == step.index))
             && !conflict.conflicts.is_empty()
         {
-            println!("     конфликты: {}", conflict.conflicts.join(", "));
+            println!("     conflicts: {}", conflict.conflicts.join(", "));
         }
     }
 
@@ -957,12 +954,12 @@ fn cmd_history_show(args: HistoryShowArgs) -> Result<i32, VynxError> {
             };
             if !printed_diff {
                 println!();
-                println!("Diff шагов:");
+                println!("Step diffs:");
                 printed_diff = true;
             }
             println!();
             println!(
-                "### Шаг {} · {} · {}",
+                "### Step {} · {} · {}",
                 step.index,
                 step.role,
                 step.agent.title()
@@ -972,7 +969,7 @@ fn cmd_history_show(args: HistoryShowArgs) -> Result<i32, VynxError> {
         }
         if !printed_diff {
             println!();
-            println!("Сохранённых diff шагов нет.");
+            println!("No saved step diffs.");
         }
     }
 
@@ -988,12 +985,12 @@ fn cmd_history_show(args: HistoryShowArgs) -> Result<i32, VynxError> {
             continue;
         };
         if !printed_responses {
-            println!("Ответы:");
+            println!("Responses:");
             printed_responses = true;
         }
         println!();
         println!(
-            "### Шаг {} · {} · {}",
+            "### Step {} · {} · {}",
             step.index,
             step.role,
             step.agent.title()
@@ -1002,16 +999,16 @@ fn cmd_history_show(args: HistoryShowArgs) -> Result<i32, VynxError> {
         println!("{response}");
     }
     if !printed_responses {
-        println!("Ответов нет.");
+        println!("No responses.");
     }
 
     println!();
-    println!("Логи и запись запуска: {}", display_path(&run_dir));
+    println!("Logs and run record: {}", display_path(&run_dir));
     Ok(0)
 }
 
 // ---------------------------------------------------------------------------
-// worktrees — очистка осиротевших копий
+// worktrees — clean up orphaned copies
 // ---------------------------------------------------------------------------
 
 fn cmd_worktrees(args: WorktreesArgs) -> Result<i32, VynxError> {
@@ -1040,18 +1037,18 @@ fn cmd_worktrees(args: WorktreesArgs) -> Result<i32, VynxError> {
                     }))?
                 );
             } else {
-                println!("Корень worktree: {}", display_path(&root));
+                println!("Worktree root: {}", display_path(&root));
                 if report.removed.is_empty() && report.errors.is_empty() {
-                    println!("Осиротевших worktree нет.");
+                    println!("No orphaned worktrees.");
                 } else {
                     for path in &report.removed {
-                        println!("Удалён worktree: {}", display_path(path));
+                        println!("Removed worktree: {}", display_path(path));
                     }
                     for branch in &report.removed_branches {
-                        println!("Удалена ветка: {branch}");
+                        println!("Removed branch: {branch}");
                     }
                     for error in &report.errors {
-                        println!("Ошибка: {error}");
+                        println!("Error: {error}");
                     }
                 }
             }
@@ -1061,7 +1058,7 @@ fn cmd_worktrees(args: WorktreesArgs) -> Result<i32, VynxError> {
 }
 
 // ---------------------------------------------------------------------------
-// trust — доверие к локальной конфигурации проекта
+// trust — local project configuration trust
 // ---------------------------------------------------------------------------
 
 fn cmd_trust(args: TrustArgs) -> Result<i32, VynxError> {
@@ -1084,12 +1081,12 @@ fn cmd_trust(args: TrustArgs) -> Result<i32, VynxError> {
                 .collect();
             println!("{}", serde_json::to_string_pretty(&items)?);
         } else if store.projects.is_empty() {
-            println!("Список доверенных проектов пуст.");
+            println!("Trusted projects list is empty.");
         } else {
-            println!("Доверенные проекты ({}):", store.projects.len());
+            println!("Trusted projects ({}):", store.projects.len());
             for (path, record) in &store.projects {
                 println!("  {path}");
-                println!("    подтверждено: {}", record.trusted_at);
+                println!("    trusted at: {}", record.trusted_at);
                 for line in &record.permissions {
                     println!("    - {line}");
                 }
@@ -1119,9 +1116,9 @@ fn cmd_trust(args: TrustArgs) -> Result<i32, VynxError> {
                 }))?
             );
         } else if revoked {
-            println!("Доверие к проекту отозвано: {path_text}");
+            println!("Trust revoked for project: {path_text}");
         } else {
-            println!("Проект не был в списке доверенных: {path_text}");
+            println!("Project was not in the trusted list: {path_text}");
         }
         return Ok(0);
     }
@@ -1144,11 +1141,11 @@ fn cmd_trust(args: TrustArgs) -> Result<i32, VynxError> {
                 }))?
             );
         } else {
-            println!("Доверие подтверждено: {path_text}");
+            println!("Trust granted: {path_text}");
             if record.permissions.is_empty() {
-                println!("Опасных разрешений в локальном конфиге нет — доверие не требуется.");
+                println!("No elevated permissions in local config — trust is not required.");
             } else {
-                println!("Подтверждённые разрешения:");
+                println!("Approved permissions:");
                 for line in &record.permissions {
                     println!("  - {line}");
                 }
@@ -1178,22 +1175,22 @@ fn cmd_trust(args: TrustArgs) -> Result<i32, VynxError> {
         return Ok(0);
     }
 
-    println!("Проект: {path_text}");
-    println!("Конфигурация: {config_path}");
+    println!("Project: {path_text}");
+    println!("Config: {config_path}");
     let state_label = match &state {
-        trust::TrustState::NotRequired => "доверие не требуется (опасных разрешений нет)",
-        trust::TrustState::Trusted { .. } => "доверен",
-        trust::TrustState::Untrusted => "не доверен",
-        trust::TrustState::Changed { .. } => "разрешения изменились после подтверждения",
+        trust::TrustState::NotRequired => "trust not required (no elevated permissions)",
+        trust::TrustState::Trusted { .. } => "trusted",
+        trust::TrustState::Untrusted => "untrusted",
+        trust::TrustState::Changed { .. } => "permissions changed since approval",
     };
-    println!("Статус доверия: {state_label}");
+    println!("Trust status: {state_label}");
     if let Some(record) = state.record() {
-        println!("Подтверждено: {}", record.trusted_at);
+        println!("Approved at: {}", record.trusted_at);
     }
     if permissions.is_empty() {
-        println!("Разрешения из локального конфига: опасных нет.");
+        println!("Local config permissions: none elevated.");
     } else {
-        println!("Разрешения из локального конфига:");
+        println!("Local config permissions:");
         for line in &permissions {
             println!("  - {line}");
         }
@@ -1201,23 +1198,23 @@ fn cmd_trust(args: TrustArgs) -> Result<i32, VynxError> {
     match &state {
         trust::TrustState::NotRequired | trust::TrustState::Trusted { .. } => {}
         trust::TrustState::Untrusted => {
-            println!("Проект не доверен. Проверьте разрешения и подтвердите:");
+            println!("Project is not trusted. Review permissions and approve:");
             println!("  vynx trust --project \"{path_text}\" --grant");
         }
         trust::TrustState::Changed { added, removed, .. } => {
             if !added.is_empty() {
-                println!("Добавлены:");
+                println!("Added:");
                 for line in added {
                     println!("  + {line}");
                 }
             }
             if !removed.is_empty() {
-                println!("Удалены:");
+                println!("Removed:");
                 for line in removed {
                     println!("  - {line}");
                 }
             }
-            println!("Подтвердите новые разрешения:");
+            println!("Approve updated permissions:");
             println!("  vynx trust --project \"{path_text}\" --grant");
         }
     }

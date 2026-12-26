@@ -25,12 +25,12 @@ clap = { version = "4", features = ["derive"] }
 crossterm = "0.28"
 dunce = "1"
 ratatui = "0.29"
-# Slint 1.14.x — последняя линейка без двух проблем одновременно:
-# 1) у 1.15/1.16 тоже MSRV 1.88, но их i-slint-compiler тянет annotate-snippets
-#    с unicode-width ^0.2.2, что конфликтует с unicode-width =0.2.0 из ratatui 0.29.0;
-# 2) начиная с 1.17 Slint требует Rust 1.92.
-# "~" удерживает минорную серию 1.14 при `cargo update`.
-# Рендер по умолчанию — FemtoVG/OpenGL + программный fallback (без тяжёлого Skia).
+# Slint 1.14.x is the latest series without two simultaneous issues:
+# 1) 1.15/1.16 also have MSRV 1.88, but their i-slint-compiler pulls annotate-snippets
+#    with unicode-width ^0.2.2, which conflicts with unicode-width =0.2.0 from ratatui 0.29.0;
+# 2) starting with 1.17, Slint requires Rust 1.92.
+# "~" pins the 1.14 minor series during `cargo update`.
+# Default renderer: FemtoVG/OpenGL + software fallback (without heavy Skia).
 slint = { version = "~1.14.1", default-features = true }
 slint-build = "~1.14.1"
 serde = { version = "1", features = ["derive"] }

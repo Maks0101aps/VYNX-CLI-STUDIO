@@ -1,9 +1,9 @@
-//! Общий UI-независимый слой приложения VYNX (TUI, CLI и VYNX Studio).
+//! Shared UI-agnostic application layer for VYNX (TUI, CLI, and VYNX Studio).
 //!
-//! Здесь живут оркестрация запусков поверх `vynx-engine` (`execute_run`,
-//! `spawn_probes`), синхронные доменные операции с конфигом/доверием/историей
-//! (`ops`) и асинхронный [`Controller`] с каналами [`Command`] и [`AppEvent`].
-//! Крейт не зависит от терминала (`ratatui`/`crossterm`) или графического UI.
+//! Houses run orchestration on top of `vynx-engine` (`execute_run`,
+//! `spawn_probes`), synchronous domain operations for config/trust/history
+//! (`ops`), and the async [`Controller`] with [`Command`] and [`AppEvent`] channels.
+//! This crate has no dependency on terminal (`ratatui`/`crossterm`) or GUI crates.
 
 pub mod controller;
 pub mod helpers;
@@ -12,5 +12,5 @@ pub mod runner;
 pub mod types;
 
 pub use controller::{Controller, ControllerContext, ControllerHandle};
-pub use runner::{execute_run, spawn_probes};
+pub use runner::{execute_run, spawn_probes, spawn_quotas};
 pub use types::{AppEvent, Command, RunControl, RunPurpose, RunSpec, SavedConfig, TrustChange};

@@ -1,214 +1,201 @@
 # VYNX 0.4.0
 
-Откройте CMD, PowerShell, Windows Terminal или Bash в папке проекта и выполните `vynx` (или `vynx menu`). Откроется полноэкранный фирменный TUI на **Ratatui + Crossterm** с навигацией стрелками. Для автоматизации и скриптов остаются все прежние команды.
+Open CMD, PowerShell, Windows Terminal, or Bash in your project directory and run `vynx` (or `vynx menu`). This launches the full-screen VYNX TUI built on **Ratatui + Crossterm** with arrow-key navigation. All classic subcommands remain available for automation and scripting.
 
-| Команда | Результат |
+| Command | Result |
 |---|---|
-| `vynx` / `vynx menu` | Фирменный TUI с 9 разделами. Флаг `--classic` открывает прежнее построчное меню |
-| `vynx setup` | Раздел «Модели и роли» в TUI с выбором моделей из списка. Флаг `--classic` — построчный ввод |
-| `vynx agents` | Список программ и версий |
-| `vynx trust` | Просмотр запрошенных разрешений. После проверки используйте `vynx trust --grant` или `vynx trust --revoke` |
-| `vynx usage` | Входные и выходные токены из локальной истории проекта. Пропуски означают отсутствие данных |
-| `vynx run --agent codex --timeout 120 "Опиши проект"` | Одна задача с ограничением времени |
-| `vynx run --isolated "Опиши проект"` | Одна задача в изолированном git worktree с автоматическим сведением |
-| `vynx team run --parallel "Задача"` | Независимые шаги команды параллельно, каждый в своём worktree |
-| `vynx worktrees prune` | Удалить осиротевшие worktree и временные ветки `vynx-*` |
-| `vynx-studio` / `vynx-studio --project <путь>` | Графический VYNX Studio на Slint с 9 разделами |
+| `vynx` / `vynx menu` | Full-screen TUI with 9 sections. Use `--classic` for the legacy line-based menu |
+| `vynx setup` | "Models & Roles" screen in the TUI with a searchable model picker. Use `--classic` for line-based input |
+| `vynx agents` | List detected CLIs and their versions |
+| `vynx trust` | Inspect requested permissions. After review, use `vynx trust --grant` or `vynx trust --revoke` |
+| `vynx usage` | Input and output tokens from local project history. Dashes indicate missing data |
+| `vynx run --agent codex --timeout 120 "Describe the project"` | Single task with a timeout |
+| `vynx run --isolated "Describe the project"` | Single task in an isolated git worktree with automatic merge |
+| `vynx team run --parallel "Task"` | Run independent team steps in parallel, each in its own worktree |
+| `vynx worktrees prune` | Remove orphaned worktrees and temporary `vynx-*` branches |
+| `vynx-studio` / `vynx-studio --project <path>` | Graphical VYNX Studio on Slint with 9 sections |
 
-## Что нового в 0.4.0 — VYNX Studio на Slint
+## What's New in 0.4.0 — VYNX Studio on Slint
 
-- **Общий слой `vynx-app`**: оркестрация запусков, отмена, доверие, конфиг, история и очистка worktree вынесены из TUI в UI-независимый контроллер `Controller` с каналами `Command`/`AppEvent`. И TUI, и Studio работают через него, не дублируя логику; `0.3.3` сохранил все команды и контракты без изменений.
-- **Графический `vynx-studio`**: фирменная тёмная палитра VYNX, боковая панель с проектом, плашкой доверия, навигацией и живыми статусами CLI (`--version`). Рендер — FemtoVG/OpenGL с программным fallback, без тяжёлого Skia.
-- **Все 9 разделов**, синхронных с TUI: «Один агент · чат» (лента ответов, выбор агента, изолированный worktree), «Команда агентов» (цепочка ролей или параллельные worktree, сведение `auto|manual|none`, отмена отдельного шага, очистка worktree), «Диагностика», «Модели и роли» (с защитой конфига от внешнего изменения), «История задач» (все проекты / текущий, детали шагов и изменений), «Доверие проекту» (подтверждение и отзыв), «Статистика токенов» (только реальные данные CLI из истории), «Проверка доступа» (один read-only запрос с расходом квоты) и «Смена проекта» (только в простое запусков, доверие не выдаётся автоматически).
-- **Асинхронный мост `StudioBridge`**: выделенный поток с `tokio`-рантаймом; команды уходят безблокирующе, события приходят в главный поток Slint через `invoke_from_event_loop`, а при закрытии окна посылается `Shutdown` с ожиданием корректной остановки деревьев процессов (до 3 с). Доменная модель `StudioViewState` не зависит от Slint и полностью покрыта тестами без окна.
-- **Сборка и CI**: Slint закреплён на `~1.14.1` (MSRV ровно Rust 1.88, совместим с `unicode-width =0.2.0` в `ratatui 0.29.0`), добавлен джоб `msrv` и системные пакеты X11/Wayland для Slint на Linux.
+- **Shared `vynx-app` layer**: run orchestration, cancellation, trust, config, history, and worktree pruning are extracted from the TUI into a UI-independent `Controller` communicating over `Command`/`AppEvent` channels. Both the TUI and Studio use it without duplicating logic.
+- **Graphical `vynx-studio`**: dark VYNX palette, sidebar with active project, trust badge, navigation, and live CLI statuses (`--version`). Rendered with FemtoVG/OpenGL with a software fallback (no heavy Skia dependency).
+- **All 9 sections**, matching the TUI: Chat (single agent, response stream, agent selector, isolated worktree), Agent Team (role chain or parallel worktrees, `auto|manual|none` merge, single-step cancel, worktree pruning), Diagnostics, Models & Roles (with external config modification guard), Run History (all projects / current project, step and file details), Project Trust (grant and revoke), Token Stats & Account Quotas (real CLI token counters from history plus account quota checks via official CLIs), Access Check (single read-only request that consumes quota), and Switch Project (available only while idle; never auto-grants trust).
+- **Async `StudioBridge`**: dedicated background thread running a `tokio` runtime; commands are sent non-blockingly, events return to the Slint UI thread via `invoke_from_event_loop`, and closing the window sends `Shutdown` and waits up to 3 seconds for process trees to stop cleanly. The `StudioViewState` domain model has no Slint dependency and is unit-tested headlessly.
+- **Build & CI**: Slint is pinned to `~1.14.1` (MSRV Rust 1.88, compatible with `unicode-width =0.2.0` in `ratatui 0.29.0`), with an `msrv` CI job and Linux X11/Wayland system dependencies.
 
-## Что нового в 0.3.3 — Worktrees и параллельные запуски
+## What's New in 0.3.3 — Worktrees & Parallel Runs
 
-- **Изолированный движок worktree**: для `--isolated` и `--parallel` создаётся отдельная рабочая копия на шаг в `$VYNX_HOME/worktrees/<run-id>/<NN>-<роль>-<хвост>` и отдельная ветка `vynx-<run-id>-<NN>-<роль>` от базового коммита. Базовый коммит фиксируется в `RunRecord.base_commit` и `StepRecord.base_commit`. Изменения шага фиксируются коммитом в его ветке (даже при ошибке/отмене — чтобы сохранить частичный результат и diff). После запуска worktree и ветка удаляются, если изменения влиты или отброшены.
-- **Защита рабочего дерева**: до создания записи в истории проверяется, что проект — git-репозиторий и рабочая копия чиста. Грязное дерево или отсутствие git отклоняются с понятным сообщением, история не создаётся.
-- **Параллельные запуски**: `vynx team run --parallel` (`--jobs N`, по умолчанию 2, максимум 16) выполняет независимые шаги одновременно, каждый в своём worktree, с отдельными логами `steps/NN-<роль>/` и статусами в `RunRecord`. Для одиночной задачи есть `vynx run --isolated`. Шаги в параллельном режиме не получают ответы предыдущих шагов.
-- **Сведение результатов**: `--merge auto|manual|none` (в TUI — `Ctrl+M`):
-  - `auto` — последовательное `git merge --no-ff` в порядке шагов; при конфликте слияние прерывается (`git merge --abort`), проект остаётся чистым, ветка с конфликтом сохраняется для ручного разрешения, остальные ветки не сливаются автоматически;
-  - `manual` — ветки успешных шагов с изменениями сохраняются для `git merge <ветка>` или `git cherry-pick <коммит>`;
-  - `none` — изменения не сводятся, ветки и worktree удаляются.
-  Отчёт `MergeReport` (статус, база, пошаговые статусы/ветки/коммиты/конфликты) сохраняется в `RunRecord.merge` и выводится в `history show` и в TUI.
-- **История и diff**: `vynx history show <ID> --diff` показывает сохранённые diff шагов, ветки, коммиты и конфликты. В `history` и в TUI отображается режим запуска (`параллельно` / `worktree`), ветка и базовый коммит. `vynx worktrees prune [--json]` убирает «осиротевшие» копии после сбоев.
-- **TUI**: в разделе «Команда» `Ctrl+P` переключает последовательный/параллельный режим, `Ctrl+M` циклит сведение, `↑`/`↓` выбирает шаг, `Ctrl+X` отменяет один выбранный шаг, `Esc` отменяет все, `Ctrl+D` открывает просмотр diff/конфликтов; в разделе «История» `d` или `Enter` открывает diff выбранного запуска; в чате `Ctrl+I` и `/isolated [on|off]` включают изолированный worktree.
-- **Безопасность и совместимость**: доверие к проекту проверяется до запуска (worktree наследуют доверие исходного проекта); проверено на репозитории с SHA-256 объектами, Windows-путях и CRLF; имена веток плоские (без `/`) для совместимости с Windows git.
+- **Isolated worktree engine**: for `--isolated` and `--parallel`, VYNX creates a dedicated working tree per step in `$VYNX_HOME/worktrees/<run-id>/<NN>-<role>-<tail>` and a branch `vynx-<run-id>-<NN>-<role>` from the base commit. The base commit is recorded in `RunRecord.base_commit` and `StepRecord.base_commit`. Step changes are committed to that branch (even on error/cancellation to preserve partial work and diffs). Once merged or discarded, the worktree and branch are cleaned up.
+- **Working tree protection**: before creating a history record, VYNX verifies that the project is a git repository with a clean working tree. A dirty tree or missing git fails with a clear error without creating history.
+- **Parallel runs**: `vynx team run --parallel` (`--jobs N`, default 2, max 16) executes independent steps concurrently, each in its own worktree with separate logs under `steps/NN-<role>/`. For single runs, use `vynx run --isolated`. Parallel steps do not receive outputs from other steps.
+- **Result merging**: `--merge auto|manual|none` (in TUI: `Ctrl+M`):
+  - `auto` — sequential `git merge --no-ff` in step order; on conflict, the merge is aborted (`git merge --abort`), the project stays clean, the conflicting branch is kept for manual resolution, and remaining branches are not merged automatically;
+  - `manual` — branches from succeeded steps with changes are kept for `git merge <branch>` or `git cherry-pick <commit>`;
+  - `none` — changes are discarded and branches/worktrees are deleted.
+  A `MergeReport` (status, base commit, per-step statuses/branches/commits/conflicts) is saved in `RunRecord.merge` and displayed in `history show` and the TUI.
+- **History & diff**: `vynx history show <ID> --diff` prints saved step diffs, branches, commits, and conflicts. `vynx worktrees prune [--json]` cleans up orphaned worktrees left behind by crashes.
+- **TUI**: in Team view, `Ctrl+P` toggles sequential/parallel mode, `Ctrl+M` cycles merge strategy, `↑`/`↓` selects a step, `Ctrl+X` cancels the selected step, `Esc` cancels all, `Ctrl+D` opens the diff/conflict viewer; in History view, `d` or `Enter` opens the selected run's diff; in Chat, `Ctrl+I` and `/isolated [on|off]` toggle isolated worktree execution.
+- **Safety & compatibility**: project trust is checked before launch (worktrees inherit the source project's trust); verified on SHA-256 git repositories, Windows paths, and CRLF; branch names are flat (no `/`) for Windows git compatibility.
 
-## Что нового в 0.3.1 — Terminal Experience
+## What's New in 0.3.1 — Terminal Experience
 
-- **Фирменный TUI (Ratatui + Crossterm)**: графитово-фиолетовая палитра, боковое меню из 9 пунктов, панель живых статусов агентов, модальные окна. Если терминал не поддерживает TUI или запущен без TTY, автоматически используется построчный режим. При панике терминал корректно восстанавливается (raw mode и alternate screen снимаются).
-- **Навигация стрелками**: `↑`/`↓` в меню и списках, `←`/`→` для выбора агента/режима доступа и значений в настройках, `Enter` — открыть/применить, `Esc` — назад в меню слева / закрыть окно / выйти (из меню слева или `q`).
-- **Интерактивный чат (пункт 1)**: переписка с одним агентом внутри TUI с историей ответов, токенами и длительностью каждого шага. `Tab` меняет целевого агента, `F2` открывает выбор модели, `↑`/`↓` листают историю отправленных задач, `PgUp`/`PgDn` прокручивают переписку. Поддерживаются слэш-команды:
-  - `/model [имя|auto]` — модель только для текущей сессии чата (`auto` — вернуться к конфигу проекта);
-  - `/agent <codex|gemini|opencode>` — выбрать агента;
-  - `/access <read-only|workspace-write|full-access>` — режим доступа;
-  - `/team <задача>` — сразу запустить задачу цепочкой команд в разделе 2;
+- **Ratatui + Crossterm TUI**: dark graphite-violet palette, 9-item sidebar, live agent status bar, modal dialogs. Falls back to line-based mode automatically when run without a TTY. Terminal raw mode and alternate screen are restored even on panic.
+- **Keyboard navigation**: `↑`/`↓` in menus and lists, `←`/`→` for agent/access/settings selection, `Enter` to open/apply, `Esc` to return to the sidebar / close modals / quit.
+- **Interactive Chat (tab 1)**: single-agent chat inside the TUI with response history, tokens, and step durations. `Tab` cycles agents, `F2` opens the model picker, `↑`/`↓` browses prompt history, `PgUp`/`PgDn` scrolls. Supported slash commands:
+  - `/model [name|auto]` — session-only model override (`auto` reverts to project config);
+  - `/agent <codex|antigravity|opencode>` — switch agent;
+  - `/access <read-only|workspace-write|full-access>` — switch access mode;
+  - `/team <task>` — immediately run the task as a team chain in tab 2;
   - `/clear`, `/help`.
-- **Выбор моделей из списка**: фильтруемый список стрелками (`↑`/`↓` + ввод текста для поиска) с вариантами из официальной документации провайдеров, пунктом «по умолчанию» и ручным вводом любого точного ID модели. Для OpenCode поддерживается формат `provider/model`. Список моделей для вашего аккаунта точнее всего показывают `/model` внутри Codex и `/models` внутри OpenCode — поэтому любой идентификатор можно ввести вручную.
-- **Живые статусы и прогресс работы**: при старте, по `F5` и при смене проекта агенты проверяются в фоне (`проверка…` со спиннером → версия / ошибка). Во время запуска видны: спиннер, таймер, текущий шаг, индикатор прогресса цепочки, последние события инструментов (`RunEvent`) и сразу готовые ответы каждого шага. В движке `Execution` добавлен хук завершения шага `finished`.
-- **Отмена без выхода из интерфейса**: `Esc` или `Ctrl+C` во время запуска отправляет сигнал отмены через `watch`-канал движка — дерево процессов агента останавливается, результат сохраняется в историю со статусом `cancelled`, а TUI остаётся открытым. При выходе из TUI во время активного запуска VYNX сначала отменяет его и ждёт корректной остановки процессов (до 3 с). Возможность выхода в боковое меню позволяет смотреть историю, доверие и статистику, пока агент работает в фоне.
-- **Остальные пункты TUI**:
-  - `2 Команда агентов` — конвейер ролей со статусами и прогрессом + ответы каждого шага в ленте;
-  - `3 Диагностика` — карточки CLI с версиями, путями, предупреждениями и подсказками входа, перепроверка по `r`;
-  - `4 Модели и роли` — редактор моделей (из списка), агентов и доступов шагов. Сохранение `[s]` проверяет, не менялся ли `.vynx/config.json` снаружи; если новые разрешения требуют доверия, предлагает подтвердить их клавишей `[g]`;
-  - `5 История задач` — список запусков + карточка выбранного запуска с ответами и изменёнными файлами (`p` — все проекты, `r` — обновить);
-  - `6 Доверие проекту` — состояние доверия, diff изменившихся разрешений, подтверждение `[g]` и отзыв `[x]` с модальным окном подтверждения;
-  - `7 Статистика токенов` — сводка по входным/выходным токенам и стоимости по каждому CLI;
-  - `8 Проверка доступа` — реальный запрос выбранному агенту с подтверждением расхода квоты и выводом ответа (`OK`) в TUI;
-  - `9 Смена проекта` — ввод пути с валидацией и перезагрузкой конфигов, доверия и статусов. Смена проекта возможна только в простое запусков и не выдаёт доверие автоматически.
-- **Глобальные клавиши**: `F1` или `?` (вне поля ввода) — справка по клавишам, `F5` — обновить всё, `Alt+1`…`Alt+9` — мгновенный переход к разделу даже из поля ввода. Минимальный размер окна — 64×16 ячеек (в меньшем окне показывается подсказка развернуть окно).
+- **Searchable model picker**: filterable list with curated presets, a default option, and manual entry of any exact model ID (including `provider/model` for OpenCode).
+- **Live statuses & progress**: agents are probed in the background on startup, `F5`, and project switch. Active runs show a spinner, timer, current step, progress, tool events (`RunEvent`), and completed step answers.
+- **Non-destructive cancellation**: `Esc` or `Ctrl+C` cancels the active run via a `watch` channel, stops the agent process tree, saves the run as `cancelled`, and keeps the TUI open.
+- **Global shortcuts**: `F1` or `?` (outside text inputs) opens help, `F5` refreshes everything, `Alt+1`…`Alt+9` jumps directly to a section. Minimum terminal size is 64×16.
 
-Пункт 8 отправляет один реальный запрос с режимом чтения после подтверждения. Используется выбранный проект и квота агента. Вводите многострочные задачи через `--task-file` в обычном CLI.
+The shared `vynx-engine` executes steps, streams events, handles cancellation, and persists results. Default step timeout is 600 seconds. Common secret key patterns are heuristically redacted in logs and history — always review files before sharing them publicly.
 
-Общий движок `vynx-engine` выполняет шаги, передаёт события, обрабатывает отмену и сохраняет результат. Лимит по умолчанию составляет 600 секунд на шаг. В истории и логах маскируются распространённые форматы ключей. Это эвристика, перед публикацией проверьте файлы вручную.
+**One terminal for Codex, Antigravity, and OpenCode.**
 
-**Один терминал для Codex, Gemini и OpenCode.**
+VYNX is a Rust core, CLI/TUI, and desktop Studio that orchestrates already-installed official agent CLIs from one place: checks availability, runs single tasks and role chains (planner → builder → reviewer → …), and saves run history, responses, errors, and changed files.
 
-VYNX — это Rust‑ядро и CLI, которое запускает уже установленные официальные CLI агентов из одного места: проверяет доступность, запускает одиночные задачи и цепочки ролей (планировщик → исполнитель → ревьюер → …), сохраняет историю, ответы, ошибки и список изменённых файлов.
+VYNX does **not** call provider APIs directly, does **not** store logins, tokens, or API keys, and does **not** bypass limits. Authentication, billing, and rate limits remain inside the official CLIs and provider accounts.
 
-VYNX **не** обращается к API провайдеров напрямую, **не** хранит логины, токены и ключи, **не** знает остаток квот и **не** обходит лимиты. Вход, оплата и лимиты остаются в официальных CLI и аккаунтах провайдеров.
-
-> Статус: в `0.4.0` готовы ядро + CLI/TUI, общий слой `vynx-app` и полноценный графический `vynx-studio` на Slint со всеми 9 разделами. Изменения развиваются на ветке `feat/vynx-0.4.0`.
+> Status: `0.4.0` includes the core + CLI/TUI, shared `vynx-app` controller, and full graphical `vynx-studio` on Slint with all 9 sections.
 
 ---
 
-## Содержание
+## Contents
 
-- [Быстрый старт](#быстрый-старт)
-- [Команды](#команды)
-- [Режимы доступа](#режимы-доступа)
-- [Как VYNX запускает агентов](#как-vynx-запускает-агентов)
-- [Команда ролей](#команда-ролей)
-- [Настройки](#настройки)
-- [История и логи](#история-и-логи)
-- [Вывод и коды возврата](#вывод-и-коды-возврата)
-- [Ошибки и подсказки](#ошибки-и-подсказки)
-- [Безопасность и ограничения](#безопасность-и-ограничения)
-- [Архитектура](#архитектура)
-- [Разработка и тесты](#разработка-и-тесты)
-- [План развития](#план-развития)
+- [Quick Start](#quick-start)
+- [Commands](#commands)
+- [Access Modes](#access-modes)
+- [How VYNX Launches Agents](#how-vynx-launches-agents)
+- [Role Teams](#role-teams)
+- [Configuration](#configuration)
+- [History & Logs](#history--logs)
+- [Output & Exit Codes](#output--exit-codes)
+- [Errors & Hints](#errors--hints)
+- [Security & Limitations](#security--limitations)
+- [Architecture](#architecture)
+- [Development & Testing](#development--testing)
+- [Roadmap](#roadmap)
 
 ---
 
-## Быстрый старт
+## Quick Start
 
-Требования:
+Requirements:
 
-- Rust 1.88+ и Cargo (проверено на Rust 1.99, edition 2024);
-- для запуска задач нужен соответствующий CLI и вход в аккаунт провайдера. Установить CLI можно из Studio;
-- `git` в `PATH` — необязательно, но без него VYNX не сможет показать список изменённых файлов.
+- Rust 1.88+ and Cargo (tested on Rust 1.99, edition 2024);
+- at least one supported official CLI installed and signed in (can be installed from VYNX Studio);
+- `git` in `PATH` — optional, required for changed-file tracking and worktree isolation.
 
-### Установка агентов в Studio
+### Installing Agents in Studio
 
-Для загрузки нужны интернет и [Node.js LTS с npm](https://nodejs.org/). В боковой панели нажмите **Скачать** рядом с нужным агентом. В разделе **Диагностика** можно скачать все недостающие CLI за один раз или обновить отдельный CLI.
+Codex and OpenCode require internet access and [Node.js LTS with npm](https://nodejs.org/). Antigravity CLI (`agy`) is installed via its official installer from `antigravity.google/cli`. Click **Download** next to an agent in the sidebar, or install/update CLIs from **Diagnostics**.
 
-При каждом нажатии Studio запрашивает версию с меткой `latest` в публичном реестре npm. Используются [`@openai/codex`](https://github.com/openai/codex), [`@google/gemini-cli`](https://github.com/google-gemini/gemini-cli) и [`@opencode/cli`](https://opencode.ai/docs/). Studio проверяет новую версию через `--version` до замены предыдущей. Команду входа можно скопировать из диагностики и выполнить в терминале, на Windows используйте PowerShell.
+On each click, Studio fetches the latest official CLI (`@openai/codex`, `@opencode/cli`, or `antigravity.google/cli`) and verifies `--version` before atomically switching the active copy. Copy the login command from Diagnostics and run it in your terminal (PowerShell on Windows).
 
-Копии хранятся в `$VYNX_HOME/cli` (по умолчанию `~/.vynx/cli`). Studio и терминальный VYNX сначала учитывают явно заданный `providers.<агент>.binary`, затем ищут установленную через Studio копию и после неё проверяют `PATH`. Системные установки и переменная `PATH` остаются без изменений.
+Managed copies are stored under `$VYNX_HOME/cli` (default `~/.vynx/cli`). Both Studio and CLI resolve binaries in order: explicit `providers.<agent>.binary` → Studio-managed copy → `PATH`. System installations and `PATH` are never modified.
 
-### Установка из исходников
+### Building from Source
 
 ```powershell
 cargo install --path crates/vynx-cli
-# или просто собрать:
+# or build directly:
 cargo build --release
-# бинарник: target\release\vynx.exe
+# binary: target\release\vynx.exe
 ```
 
-Типичный сценарий:
+Typical workflow:
 
 ```powershell
-# 1. Проверить, какие агенты установлены и запускаются ли они
+# 1. Check which agents are installed and runnable
 vynx doctor
 
-# 2. Создать настройки в проекте (папка .vynx/config.json)
+# 2. Initialize project config (.vynx/config.json)
 vynx init --project .\click-fix
 
-# 3. Запустить одного агента
-vynx run --agent codex --project .\click-fix "Исправь баг с двойным кликом и добавь тест"
+# 3. Run a single agent
+vynx run --agent codex --project .\click-fix "Fix the double-click bug and add a test"
 
-# 4. Посмотреть план команды и доступность агентов, ничего не запуская
+# 4. Preview the team plan and agent availability without running
 vynx team run --project .\click-fix --plan
 
-# 5. Запустить цепочку: planner (Gemini) -> builder (Codex) -> reviewer (OpenCode)
-vynx team run --project .\click-fix "Исправь баг с двойным кликом и добавь тест"
+# 5. Run the chain: planner (Antigravity) -> builder (Codex) -> reviewer (OpenCode)
+vynx team run --project .\click-fix "Fix the double-click bug and add a test"
 
-# 6. История
+# 6. Inspect history
 vynx history
 vynx history show <ID>
 ```
 
-Вход в агентов выполняется их собственными командами — VYNX не логинит и не хранит учётные данные:
+Sign in using each CLI's own command — VYNX never stores credentials:
 
-| Агент | Как войти |
+| Agent | Sign-in command |
 | --- | --- |
 | Codex | `codex login` |
-| Gemini | запустить `gemini` в терминале и войти через аккаунт Google |
+| Antigravity | run `agy login` in your terminal and sign in with your Google account |
 | OpenCode | `opencode auth login` |
 
 ---
 
-## Команды
+## Commands
 
-Общий вид: `vynx <команда> [опции]`. Справка: `vynx --help`, `vynx run --help` и т. д.
+General syntax: `vynx <command> [options]`. Help: `vynx --help`, `vynx run --help`, etc.
 
 ### `vynx doctor`
 
-Проверяет, найден ли исполняемый файл каждого агента и отвечает ли он на `--version` (таймаут 10 секунд). Авторизацию `doctor` не проверяет — для этого есть подсказки по входу.
+Checks whether each agent executable is found and responds to `--version` (10 s timeout). Does not verify login state; login hints are shown alongside each provider.
 
 ```text
 vynx doctor [--project <PATH>] [--json]
 ```
 
-- `--project <PATH>` — учесть `<PATH>/.vynx/config.json` (там могут быть указаны свои пути к бинарникам, модели и аргументы);
-- `--json` — вывести массив статусов в JSON.
+- `--project <PATH>` — load `<PATH>/.vynx/config.json` (custom binaries, models, extra args);
+- `--json` — print status array as JSON.
 
-Код возврата `0`, если доступен хотя бы один агент, иначе `1`.
+Exits with `0` if at least one agent is available, otherwise `1`.
 
 ### `vynx providers`
 
-Показывает найденных агентов, их версии, пути и статус запуска. Флаги те же: `[--project <PATH>] [--json]`. Код возврата `1`, если ни один агент не доступен.
+Lists detected agents, versions, paths, and availability. Same flags: `[--project <PATH>] [--json]`. Exits with `1` if no agent is available.
 
 ### `vynx init`
 
-Создаёт шаблон `.vynx/config.json` в папке проекта.
+Creates a template `.vynx/config.json` in the project directory.
 
 ```text
 vynx init [--project <PATH>] [--force]
 ```
 
-Шаблон содержит версию, `default_access: "read-only"`, пустые настройки всех трёх провайдеров и команду по умолчанию из трёх шагов. Существующий файл не перезаписывается без `--force`.
+Existing files are not overwritten without `--force`.
 
 ### `vynx run`
 
-Запускает одного агента с одной задачей.
+Runs a single agent on a single task.
 
 ```text
-vynx run --agent <codex|gemini|opencode> [--project <PATH>] [TASK]
+vynx run --agent <codex|antigravity|opencode> [--project <PATH>] [TASK]
          [--prompt <TEXT> | --task-file <FILE>]
          [--access <read-only|workspace-write|full-access>]
          [--model <MODEL>] [--isolated] [--merge <auto|manual|none>]
          [--json] [-q|--quiet]
 ```
 
-- `--agent` — обязателен;
-- `--project` — папка проекта, по умолчанию `.`; она же становится рабочим каталогом агента;
-- задача берётся из первого доступного источника: позиционный `TASK`, `--prompt`, `--task-file` или stdin (если он не терминал). Пустая задача — ошибка;
-- `--access` — режим доступа; по умолчанию берётся `default_access` из конфига проекта, иначе `read-only`. Смотрите [таблицу режимов](#режимы-доступа);
-- `--model` — перекрывает `model` из настроек провайдера;
-- `--isolated` — запустить в изолированном git worktree (требует чистого git-репозитория);
-- `--merge <auto|manual|none>` — стратегия сведения (только с `--isolated`, по умолчанию `auto`);
-- `--json` — в stdout печатается только итоговая запись `RunRecord` в JSON, ход работы не печатается;
-- `--quiet` (`-q`) — без хода работы, остаётся только итог и краткая сводка.
-
-Перед запуском VYNX проверяет доступность агента: если он не найден или не запускается, команда завершается с кодом `1`, а запись в истории не создаётся. В текстовом режиме перед запуском в stderr показываются проект, агент, режим доступа и модель (заголовок скрывается при `--quiet`); предупреждение о `full-access` печатается в stderr во всех текстовых режимах, кроме `--json`.
+- `--agent` — required;
+- `--project` — project directory (default `.`), also used as the agent's working directory;
+- task input is taken from the first available source: positional `TASK`, `--prompt`, `--task-file`, or non-TTY stdin. Empty tasks fail;
+- `--access` — overrides `default_access` from project config (default `read-only`);
+- `--model` — overrides provider `model`;
+- `--isolated` — run in an isolated git worktree (requires a clean git repo);
+- `--merge <auto|manual|none>` — merge strategy (only with `--isolated`, default `auto`);
+- `--json` — emit only the final `RunRecord` JSON to stdout;
+- `--quiet` (`-q`) — hide progress output, keeping only the final answer and summary.
 
 ### `vynx team run`
 
-Запускает цепочку ролей из конфига проекта — последовательно или параллельно в worktree.
+Runs the role chain defined in project config — sequentially or in parallel worktrees.
 
 ```text
 vynx team run [--project <PATH>] [TASK]
@@ -217,28 +204,14 @@ vynx team run [--project <PATH>] [TASK]
               [--json] [-q|--quiet]
 ```
 
-- задача берётся так же, как в `run` (позиционный аргумент, `--prompt`, `--task-file`, stdin). Для `--plan` задача не нужна;
-- `--plan` — показать шаги, роли, агентов, доступы, модели и доступность агентов, **ничего не запуская**. Код возврата `0`, даже если кого-то из агентов нет: план подскажет, кого не хватает;
-- без `--plan` перед стартом проверяются все агенты команды. Если хотя бы один недоступен, не запускается никто, запись в истории не создаётся;
-- `--parallel` — запустить независимые шаги одновременно, каждый в своём git worktree (требует чистого git-репозитория). В этом режиме шаги не получают ответы предыдущих шагов;
-- `--jobs <N>` — максимум одновременно выполняемых шагов при `--parallel` (1…16, по умолчанию 2);
-- `--merge <auto|manual|none>` — стратегия сведения при `--parallel` (по умолчанию `auto`);
-- `--json` — в stdout печатается итоговая запись `RunRecord` команды;
-- `--quiet` (`-q`) — без хода работы и заголовка команды.
+- `--plan` — print steps, roles, agents, access modes, models, and availability without running anything (exits `0`);
+- `--parallel` — run independent steps concurrently in separate git worktrees;
+- `--jobs <N>` — max concurrent steps with `--parallel` (1–16, default 2);
+- `--merge <auto|manual|none>` — merge strategy with `--parallel` (default `auto`).
 
-**Последовательный режим (по умолчанию):** шаги выполняются строго по очереди. Каждый следующий агент получает инструкцию своей роли, исходную задачу и итоговые ответы предыдущих шагов (8000 символов ответов делятся между последними восемью шагами, при сокращении остаются начало и конец). На первом неуспешном шаге цепочка останавливается: оставшиеся шаги сохраняются в истории со статусом «ожидает» и не запускаются. Изменённые файлы и полные ответы сохраняются.
+**Sequential mode (default):** steps run in order. Each step receives its role instructions, the original task, and prior step answers (up to 8,000 chars shared across the last 8 steps). On the first failed step, the chain stops and remaining steps stay `pending`.
 
-**Параллельный режим (`--parallel`):** каждый шаг получает инструкцию своей роли и исходную задачу без ответов других шагов, работает в отдельном worktree и логируется в отдельную папку. После завершения всех шагов применяется `--merge`; конфликт прерывает автоматическое сведение и сохраняет ветку для ручного разрешения.
-
-Примеры:
-
-```powershell
-vynx team run --project .\click-fix --plan
-vynx team run --project .\click-fix --plan --json
-vynx team run --project .\click-fix "Добавь ретраи в HTTP-клиент"
-vynx team run --project .\click-fix --parallel --jobs 2 "Разобрать три независимые задачи"
-Get-Content .\task.txt -Raw | vynx team run --project .\click-fix
-```
+**Parallel mode (`--parallel`):** each step receives its role instructions and the original task without other steps' answers, runs in its own worktree, and logs to its own folder. After all steps finish, `--merge` is applied.
 
 ### `vynx history`
 
@@ -247,12 +220,11 @@ vynx history [--project <PATH>] [--limit <N>] [--json]
 vynx history show <ID> [--json] [--final] [--diff]
 ```
 
-- `history` — список запусков, сначала новые (по умолчанию не больше 20, `--limit` меняет лимит); `--project` фильтрует по проекту; в списке виден режим запуска (`параллельно` / `worktree`);
-- `history show <ID>` — подробности: проект, задача, шаги, статусы, ошибки, подсказки, изменённые файлы, ответы шагов, путь к логам, а для изолированных запусков — базовый коммит, ветки, коммиты и отчёт о сведении;
-- `history show <ID> --json` — полная запись `RunRecord` в JSON;
-- `history show <ID> --final` — только последний непустой итоговый ответ (без оформления; удобно для конвейеров). Если ответа нет, ничего не печатается, код возврата `0`;
-- `history show <ID> --diff` — сохранённые diff шагов из worktree (по умолчанию до 32 КиБ на шаг);
-- `--json` и `--final` взаимоисключающие.
+- `history` — list runs newest first (default limit 20);
+- `history show <ID>` — full run details, step answers, errors, changed files, log paths, and worktree/merge info;
+- `--json` — full `RunRecord` as JSON;
+- `--final` — print only the last non-empty final response (mutually exclusive with `--json`);
+- `--diff` — print saved worktree diffs (up to 32 KiB per step).
 
 ### `vynx worktrees prune`
 
@@ -260,125 +232,113 @@ vynx history show <ID> [--json] [--final] [--diff]
 vynx worktrees prune [--json]
 ```
 
-Удаляет «осиротевшие» рабочие копии в `$VYNX_HOME/worktrees` (папки без активного запуска в истории) и связанные временные ветки `vynx-*`. Выводит список удалённых путей/веток и ошибки; код возврата `1`, если были ошибки очистки. Обычно вызывается автоматически после изолированного запуска, но полезен после аварийного завершения.
+Removes orphaned worktrees in `$VYNX_HOME/worktrees` and temporary `vynx-*` branches.
 
 ---
 
-## Режимы доступа
+## Access Modes
 
-VYNX различает три режима и переводит их в родные флаги каждого CLI:
+VYNX translates three access levels into each CLI's native flags:
 
-| Режим VYNX | Что означает | Codex | Gemini | OpenCode |
+| VYNX Mode | Meaning | Codex | Antigravity | OpenCode |
 | --- | --- | --- | --- | --- |
-| `read-only` | только чтение и анализ | `--sandbox read-only` | `--approval-mode=plan` | `--agent plan` |
-| `workspace-write` | изменения в рабочей копии проекта | `--sandbox workspace-write` | `--approval-mode=auto_edit` | обычный агент без `--auto` |
-| `full-access` | команды и правки без подтверждений | `--sandbox danger-full-access` | `--approval-mode=yolo` | `--auto` |
+| `read-only` | read and analyze only | `--sandbox read-only` | `--mode plan` | `--agent plan` |
+| `workspace-write` | edit files in the project | `--sandbox workspace-write` | `--mode accept-edits` | default agent without `--auto` |
+| `full-access` | commands and edits without approval | `--sandbox danger-full-access` | `--dangerously-skip-permissions` | `--auto` |
 
-Важно:
+Important:
 
-- это **родные режимы самих CLI**, а не операционная изоляция. VYNX не создаёт песочницу ОС, не ограничивает сеть и не проверяет, что агент соблюдает режим;
-- `read-only` — не гарантия безопасности: CLI может выполнять команды чтения и обращаться к сети в рамках своих правил;
-- `full-access` опасен: агент может менять файлы и выполнять команды без подтверждений. В текстовом режиме VYNX печатает предупреждение перед запуском; в `--json` предупреждение не выводится, но режим виден в поле `access` записи;
-- у OpenCode нет отдельного флага песочницы: `read-only` использует встроенный агент `plan`, `workspace-write` — обычный агент без авто-подтверждений, `full-access` — `--auto`;
-- VYNX запускает агентов неинтерактивно: stdin у Gemini и OpenCode закрыт, у Codex занят текстом задания. Диалоги подтверждения в таком режиме недоступны, поэтому действия, требующие подтверждения, могут быть отклонены самим CLI;
-- `extra_args` из конфига — доверенные аргументы пользователя. Они добавляются после флагов VYNX и могут переопределить режим доступа, если CLI отдаёт приоритет последнему флагу. Используйте их осознанно.
+- these are **native CLI modes**, not an OS sandbox. VYNX does not restrict network access or enforce OS-level isolation;
+- `full-access` allows edits and commands without prompts; VYNX warns in stderr before running;
+- agents run non-interactively, so interactive approval prompts inside a CLI cannot be answered;
+- `extra_args` are validated to prevent overriding access-mode or sandbox flags.
 
 ---
 
-## Как VYNX запускает агентов
+## How VYNX Launches Agents
 
-Процесс запускается напрямую, **без shell**: имя/путь к программе плюс массив аргументов. Текст задачи не подставляется в командную строку как флаг:
+Processes are spawned directly **without a shell**: program path + argument vector. Task text can never be interpreted as flags:
 
-- **Codex** — задача уходит в stdin:
-
-  ```text
-  codex exec --json --skip-git-repo-check --sandbox <режим> [--model <модель>] [extra_args] -
-  ```
-
-  Ответ читается из JSONL-потока: `item.completed` с `item.type == "agent_message"` даёт итоговый текст, `command_execution`, `file_change`, `mcp_tool_call` — события хода работы, `turn.completed.usage` — токены, `turn.failed` / `error` — ошибки.
-
-- **Gemini** — задача передаётся одним аргументом `--prompt=<текст>` (даже если начинается с `-`):
+- **Codex** — prompt passed on stdin:
 
   ```text
-  gemini --output-format=json --approval-mode=<режим> [--model=<модель>] [extra_args] --prompt=<задача>
+  codex exec --json --skip-git-repo-check --sandbox <mode> [--model <model>] [extra_args] -
   ```
 
-  Ответ — один JSON-объект: `response` (итоговый текст), `stats` (токены), `error` (ошибка). Предупреждения перед JSON допускаются.
-
-- **OpenCode** — задача идёт после разделителя `--`:
+- **Antigravity** — prompt passed as the value of `-p`:
 
   ```text
-  opencode run --format json [--agent plan | --auto] [--model <модель>] [extra_args] -- <задача>
+  agy --output-format json [--mode <mode> | --dangerously-skip-permissions] [--model <model>] [extra_args] -p <task>
   ```
 
-  Ответ читается из JSONL: `text` (`part.text`) — части ответа, `tool_use` — события инструментов, `step_finish` (`tokens`, `cost`) — токены и стоимость, `error` — ошибка.
+- **OpenCode** — prompt passed after `--`:
 
-Рабочий каталог процесса — папка проекта. Переменные окружения и учётные данные не подменяются. В качестве рабочей папки VYNX передаёт только выбранный проект и не подставляет домашний каталог пользователя; это не изоляция: агент, как и раньше, работает с правами вашего пользователя ОС.
+  ```text
+  opencode run --format json [--agent plan | --auto] [--model <model>] [extra_args] -- <task>
+  ```
 
-По умолчанию нужен корректный структурированный ответ. Для совместимости с текстовым выводом есть флаг `--plain-text`.
+Structured output is required by default. Use `--plain-text` (or `plain_text: true` in config) for plain-text compatibility mode.
 
 ---
 
-## Команда ролей
+## Role Teams
 
-По умолчанию (если поле `team` в конфиге проекта не задано) используется цепочка:
+Default chain (when `team` is omitted in project config):
 
-| № | Роль | Агент | Доступ по умолчанию | Что делает |
+| # | Role | Agent | Default Access | Purpose |
 | --- | --- | --- | --- | --- |
-| 1 | `planner` | Gemini | `read-only` | изучает проект и составляет пошаговый план |
-| 2 | `builder` | Codex | `workspace-write` | реализует задачу по плану, меняет файлы, по возможности проверяет сборкой/тестами |
-| 3 | `reviewer` | OpenCode | `read-only` | проверяет изменения и перечисляет замечания |
+| 1 | `planner` | Antigravity | `read-only` | explores the project and writes a step-by-step plan |
+| 2 | `builder` | Codex | `workspace-write` | implements the plan and verifies with builds/tests |
+| 3 | `reviewer` | OpenCode | `read-only` | reviews changes and lists findings |
 
-Роль — это **сохранённая инструкция**, а не отдельная модель и не скрытая интеграция. Доступные роли: `planner`, `builder`, `reviewer`, `fixer`, `custom`.
+Available roles: `planner`, `builder`, `reviewer`, `fixer`, `custom`.
 
-- Для `planner`, `reviewer` и `custom` доступ по умолчанию — `read-only`; для `builder` и `fixer` — `workspace-write`. Шаг может явно указать `access`, переопределяя значение по умолчанию.
-- Для `custom` обязательно поле `instructions` и рекомендуется `name` (оно попадает в историю и в имя папки логов шага).
-- Своё поле `instructions` можно задать и для встроенных ролей — тогда оно заменит встроенную инструкцию.
-- `team: []` — ошибка конфигурации; чтобы вернуть команду по умолчанию, удалите поле `team`.
-- Порядок шагов и агенты — на ваш выбор; один и тот же агент может встречаться в цепочке несколько раз.
+- Default access is `read-only` for `planner`, `reviewer`, and `custom`; `workspace-write` for `builder` and `fixer`.
+- `custom` requires `instructions` and recommends `name`.
+- Custom `instructions` can also override built-in role prompts.
+- `team: []` is a configuration error; remove the `team` field to restore defaults.
 
 ---
 
-## Настройки
+## Configuration
 
-Файлы конфигурации — обычный JSON в UTF-8.
+Configuration files are standard UTF-8 JSON.
 
-| Что | Путь |
+| Scope | Path |
 | --- | --- |
-| Глобальные настройки | `$VYNX_HOME/config.json`, иначе `~/.vynx/config.json` (в Windows `%USERPROFILE%\.vynx\config.json`) |
-| Настройки проекта | `<проект>/.vynx/config.json` |
-| История | `$VYNX_HOME/history/` (или `~/.vynx/history/`) |
+| Global config | `$VYNX_HOME/config.json`, else `~/.vynx/config.json` (`%USERPROFILE%\.vynx\config.json` on Windows) |
+| Project config | `<project>/.vynx/config.json` |
+| History | `$VYNX_HOME/history/` (or `~/.vynx/history/`) |
 
-Переменная окружения `VYNX_HOME` полностью переносит корень состояния (конфиг и историю), что удобно для тестов и переносимых установок.
+Setting `VYNX_HOME` relocates the entire state root (config, trust store, CLI copies, worktrees, and history).
 
-### Глобальный конфиг
+### Global Config
 
 ```json
 {
   "providers": {
     "codex": {
       "binary": "codex",
-      "model": "ваша-модель-codex",
+      "model": "your-codex-model",
       "extra_args": []
     },
-    "gemini": {
-      "binary": "gemini",
-      "model": "ваша-модель-gemini"
+    "antigravity": {
+      "binary": "agy",
+      "model": "your-antigravity-model"
     },
     "opencode": {
       "binary": "opencode",
-      "model": "провайдер/модель"
+      "model": "provider/model"
     }
   }
 }
 ```
 
-- `binary` — имя команды или путь к исполняемому файлу. Если не задано, ищется `codex` / `gemini` / `opencode` в `PATH`. Полный путь в `binary` позволяет использовать, например, локальную сборку или форк CLI.
-- `model` — необязательная модель; передаётся в родном формате CLI. Если не задана, выбор модели остаётся за CLI.
-- `extra_args` — дополнительные аргументы, которые добавляются после флагов VYNX.
-- Пустые `binary`, `model` и неизвестные поля запрещены.
+- `binary` — executable name or path. Defaults to `codex` / `agy` / `opencode` in `PATH`. The legacy provider key `gemini` is accepted as an alias for `antigravity`.
+- `model` — optional model ID passed in the CLI's native format.
+- `extra_args` — extra CLI flags appended before the prompt.
 
-### Конфиг проекта
+### Project Config
 
 ```json
 {
@@ -387,41 +347,30 @@ VYNX различает три режима и переводит их в род
   "default_access": "read-only",
   "providers": {
     "codex": {
-      "model": "ваша-модель-codex"
+      "model": "your-codex-model"
     }
   },
   "team": [
-    { "role": "planner", "agent": "gemini" },
+    { "role": "planner", "agent": "antigravity" },
     { "role": "builder", "agent": "codex", "access": "workspace-write" },
-    { "role": "custom", "name": "security", "agent": "opencode", "instructions": "Проверь изменения на утечки секретов." },
+    { "role": "custom", "name": "security", "agent": "opencode", "instructions": "Check changes for secret leaks." },
     { "role": "reviewer", "agent": "opencode" }
   ]
 }
 ```
 
-Поля:
+Merge rules:
 
-- `version` — обязателен, поддерживается только `1`;
-- `name` — необязательное имя проекта для вывода и истории; по умолчанию берётся имя папки;
-- `default_access` — режим доступа для `vynx run`, если не передан `--access`; по умолчанию `read-only`;
-- `providers` — настройки провайдеров; поля `binary`, `model`, `extra_args` (те же, что в глобальном конфиге);
-- `team` — последовательность шагов команды (`role`, необязательные `name`, `access`, `instructions`, обязательный `agent`).
-
-Правила слияния с глобальным конфигом:
-
-- project перекрывает глобальные значения **поле за полем** (например, проект может задать только `model`, а `binary` взять из глобального конфига);
-- если `extra_args` в проекте не пуст — он заменяет глобальный `extra_args` целиком; пустой массив означает «взять глобальный»;
-- проект без конфига использует только глобальные настройки; отсутствие обоих файлов — настройки по умолчанию;
-- модель из `vynx run --model` перекрывает и проектную, и глобальную;
-- `team` берётся только из конфига проекта; глобального `team` нет.
-
-Ошибки конфигурации показываются с путём к файлу и причиной (`некорректный JSON`, `unknown field`, неизвестное значение и т. п.). Неизвестные поля и опечатки в именах агентов/ролей/режимов отклоняются.
+- project settings override global settings **field by field**;
+- non-empty `extra_args` in project config replaces global `extra_args`; an empty array inherits global `extra_args`;
+- `--model` on the command line overrides both project and global config;
+- `team` is project-only.
 
 ---
 
-## История и логи
+## History & Logs
 
-Состояние хранится в `$VYNX_HOME/history/` (по умолчанию `~/.vynx/history/`). Один запуск — одна папка:
+Stored under `$VYNX_HOME/history/`. One run per directory:
 
 ```text
 history/
@@ -439,168 +388,74 @@ history/
         stderr.log
 ```
 
-- идентификатор запуска — `ГГГГММДД-ЧЧММСС-xxxxxx` в UTC; идентификаторы с путём или недопустимыми символами отклоняются;
-- `run.json` — полная запись `RunRecord` (см. ниже); она обновляется атомарно после создания, перед и после каждого шага;
-- `steps/NN-<роль>/stdout.log` и `stderr.log` — вывод агента с частичной маскировкой секретов (ANSI‑последовательности сохраняются; в тексте хода работы stderr очищается от них при показе). Для одиночного запуска роль шага — `task`, папка `steps/01-task`;
-- в памяти VYNX держит не больше 16 МиБ stdout и 16 МиБ stderr на шаг; при превышении в лог дописывается пометка `[VYNX] вывод обрезан…`, а разбор идёт по потоку.
-
-Статусы запуска и шага: `pending` («ожидает»), `running` («выполняется»), `succeeded` («успешно»), `failed` («ошибка»), `cancelled` («отменено»). Запись `RunRecord` содержит:
-
-- `id`, `kind` (`single` | `team`), `task`, `project { name, path }`;
-- `status`, `started_at`, `finished_at`, `duration_ms`, `git_branch`, `error`;
-- `isolated`, `parallel`, `base_commit`, `merge`: режим и отчёт о сведении (`MergeReport`: `strategy`, `status`, `base_commit`, `steps[]` со статусами/ветками/коммитами/конфликтами, `conflicts`, `message`);
-- `steps[]`: `index`, `role`, `agent`, `access`, `model`, `prompt` (фактическое задание шага), `status`, `started_at`, `finished_at`, `duration_ms`, `exit_code`, `final_response`, `error`, `failure_kind`, `hint`, `usage`, `log_dir`, а для worktree — `worktree_path`, `worktree_branch`, `base_commit`, `commit`, `changes`, `diff`;
-- `changes`: `null` или список файлов, изменённых в рабочей копии после запуска.
-
-### Изменённые файлы
-
-До и после запуска VYNX вызывает `git -C <проект> status --porcelain=v1 -z --untracked-files=all` (фиксированные аргументы, без shell) и сравнивает снимки:
-
-- если проект не git‑репозиторий или `git` недоступен, `changes` равно `null` («изменения не отслеживались»);
-- иначе в `changes` попадают все файлы, изменённые или неотслеживаемые в рабочей копии **после** запуска, с кодом статуса (`M`, `A`, `??`, `R`, …);
-- `preexisting` отмечает пути, изменённые до запуска. Для обычных файлов сравниваются SHA-256 в пределах бюджета 128 МиБ на снимок. При отсутствии отпечатка возможны лишние записи. `clean-or-removed` означает исчезновение пути из git status.
-
-Это не криминалистика и не diff: VYNX не делает коммитов, не откатывает и не сохраняет патчи. Для точной картины используйте `git diff` в проекте.
+- Run IDs use UTC `YYYYMMDD-HHMMSS-xxxxxx`;
+- `run.json` is updated atomically at creation and before/after each step;
+- raw stdout/stderr logs are capped at 16 MiB per stream in memory with heuristic secret redaction;
+- changed files are detected by comparing `git status --porcelain=v1 -z --untracked-files=all` snapshots (with SHA-256 content hashes up to a 128 MiB budget per snapshot).
 
 ---
 
-## Вывод и коды возврата
+## Output & Exit Codes
 
-В текстовом режиме потоки разделены:
+In text mode, streams are cleanly separated:
 
-- **stdout** — результат для человека и конвейеров:
-  - `run` — только итоговый ответ агента;
-  - `team run` — отчёт из разделов `## N. роль · Агент` с текстами ответов каждого шага;
-  - `history` / `history show` — списки и подробности;
-  - `--json` — один JSON‑документ и ничего больше.
-- **stderr** — ход работы (`[codex] команда: cargo test`, события инструментов, строки stderr агента), заголовки «Проект/Агент/Шаг», предупреждения и краткая сводка (статус, длительность, шаги команды, изменённые файлы, путь к логам).
+- **stdout**: human/pipeline output (`run` final answer, `team run` markdown report, `history`, or a single JSON document with `--json`);
+- **stderr**: live progress, headers, warnings, and summary.
 
-`--quiet` убирает ход работы, но оставляет итог и сводку. В `--json` ход работы и заголовки не печатаются; ошибки запуска (не найден проект, конфиг, недоступный агент) идут в stderr.
+Exit codes:
 
-Коды возврата `vynx`:
-
-| Код | Значение |
+| Code | Meaning |
 | --- | --- |
-| `0` | успех; для `doctor`/`providers` — доступен хотя бы один агент; для `team run --plan` — план показан |
-| `1` | ошибка запуска, ошибка конфигурации, ошибка валидации, запуск остановлен цепочкой; для `doctor`/`providers` — нет ни одного доступного агента; `history show` — запуск не найден |
-| `130` | запуск отменён пользователем (Ctrl+C) |
-
-Ошибки разбора аргументов командной строки (clap) возвращают код `2`.
-
-Отмена: `Ctrl+C` во время шага останавливает процесс агента, шаг получает статус `cancelled`, запись и логи сохраняются. В команде `team run` отмена останавливает цепочку: текущий шаг получает `cancelled`, следующие остаются `pending`. VYNX не управляет деревом процессов: дочерние процессы, которые агент успел запустить сам, могут остаться. Для уже завершённых запусков отмены нет — это не менеджер фоновых процессов.
+| `0` | success; for `doctor`/`providers` — at least one agent available; for `team run --plan` — plan printed |
+| `1` | execution, config, or validation error; stopped team chain; no available agents in `doctor`/`providers`; missing run in `history show` |
+| `130` | cancelled by user (`Ctrl+C`) |
+| `2` | CLI argument parsing error (`clap`) |
 
 ---
 
-## Ошибки и подсказки
+## Errors & Hints
 
-Если шаг завершился с ошибкой, VYNX пытается распознать типовую причину по тексту ошибки и stderr (эвристика; VYNX не знает фактов о квотах и аккаунте):
-
-| `failure_kind` | Что распознаётся | Подсказка |
-| --- | --- | --- |
-| `quota` | `rate limit` / `rate_limit`, `too many requests`, `status 429` / `http 429` / `error 429`, `quota`, `usage limit`, `limit reached`, `limit exceeded`, `resets at`, `RESOURCE_EXHAUSTED` и похожие | лимит или частота запросов у провайдера; VYNX не обходит лимиты — проверьте остаток и время сброса в аккаунте или повторите позже |
-| `auth` | `not logged in`, `login required`, `please log in`, `unauthorized`, `not authenticated`, `authentication`, `invalid api key`, `api key`, `status 401` / `http 401` / `error 401`, `status 403` / `http 403` / `error 403`, `forbidden` и похожие | агент не авторизован; войдите через официальный CLI (подсказка по входу для конкретного агента) |
-| `command_not_found` | `command not found`, `not recognized…`, `no such file or directory` | агенту не удалось найти команду; проверьте инструменты проекта и `PATH` |
-| `timeout` | `timed out`, `timeout`, `deadline exceeded` | операция не уложилась во время; повторите или упростите задачу |
-
-Если шаблон не сработал, `failure_kind` и `hint` отсутствуют, а в `error` остаётся сообщение (например, `агент завершился с кодом 1: …` плюс последняя непустая строка stderr). Классификация может ошибаться: это подсказка, а не диагноз.
-
-VYNX не хранит и не запрашивает токены, не проверяет баланс и квоты, не переключает аккаунты и не повторяет запросы в обход лимитов.
+When a step fails, VYNX heuristically classifies common failure patterns (`quota`, `auth`, `command_not_found`, `timeout`) and attaches an actionable hint. Classification is a best-effort hint, not a diagnosis.
 
 ---
 
-## Безопасность и ограничения
+## Security & Limitations
 
-- **Нет собственной песочницы.** VYNX — оболочка-оркестратор: изоляция и правила действий определяются официальными CLI и их режимами. `read-only`/`workspace-write` не гарантируют защиту от вредоносных или ошибочных действий агента; `full-access` снимает ограничения по подтверждениям.
-- **Нет хранения секретов.** VYNX не читает конфиги провайдеров и не пересылает токены. Учётные данные остаются в официальных CLI. `doctor` проверяет только установку и `--version`, но не авторизацию: успешный `doctor` не значит, что вы вошли.
-- **Нет обхода лимитов.** VYNX не меняет аккаунты, не подделывает заголовки и не обходит ограничения провайдеров.
-- **Нет интерактивных подтверждений.** Агенты запускаются неинтерактивно; запросы на подтверждение внутри CLI некому обработать.
-- **История не шифруется.** Задачи, задания шагов, ответы агентов и stderr сохраняются в открытом виде в `$VYNX_HOME/history`. Не запускайте через VYNX секреты, которые не должны попасть на диск, и очищайте историю при необходимости.
-- **Логи ограничены.** Сырой stdout/stderr каждого шага хранится до 16 МиБ на поток; при превышении ставится пометка об обрезке.
-- **Разбор вывода зависит от форматов CLI.** VYNX рассчитан на документированные форматы `codex exec --json`, `gemini --output-format=json` и `opencode run --format json`. При их изменении возможен текстовый резерв (если вывод не структурирован) или ошибка «структурированный вывод не содержал ответа». Незнакомые события игнорируются.
-- **git-снимок ограничен.** Если проект не репозиторий или `git` недоступен, список изменений не собирается; уже грязные до запуска файлы помечаются `preexisting` и могут быть не связаны с агентом.
-- **Изоляция worktree — не песочница ОС.** Отдельная рабочая копия и ветка git защищают Basic-проект от прямых правок во время запуска и упрощают сведение, но агент по-прежнему работает с правами вашего пользователя. `--isolated` и `--parallel` требуют чистого git-репозитория; при конфликте слияния ветка сохраняется для ручного разрешения. Доверие к worktree наследуется от исходного проекта и отдельно не выдаётся.
-- **Нет фонового режима.** Запуски управляются из активного терминала/TUI; `Ctrl+C` останавливает текущий запуск, в TUI можно отменить один шаг (`Ctrl+X`) или все (`Esc`).
-- **Studio — в разработке на 0.4.0.** В ветке `feat/vynx-0.4.0` собирается графическая оболочка `vynx-studio` на Slint (тёмная тема, карточки агентов, доверие, одиночный чат-запуск через `Controller`). Полный набор экранов релиза `0.4.0` (команда и параллельные worktrees, история/diff/конфликты, настройки, статистика токенов, смена проекта) появится на шаге 3; до выхода релиза основной интерфейс — CLI и TUI `vynx`.
+- **No OS sandbox**: isolation is provided by the underlying official CLIs.
+- **No credential storage**: VYNX never reads provider auth files or stores API keys/tokens. Account quotas are queried only by invoking the official CLIs (`codex app-server`, `agy usage --json`).
+- **No rate-limit bypassing**: VYNX never switches accounts or retries around quotas.
+- **Unencrypted history**: tasks, prompts, answers, and logs are stored in plain text under `$VYNX_HOME/history` (with best-effort secret redaction).
+- **Worktree isolation is not an OS sandbox**: worktrees protect your working copy during runs and simplify merges, but the agent still runs with your OS user permissions.
 
 ---
 
-## Архитектура
+## Architecture
 
 ```text
 crates/
-  vynx-core/     ядро без зависимостей от process/UI:
-                 - model.rs   ProviderId, AccessMode, RunKind, RunStatus, FailureKind
-                 - config.rs  глобальный/проектный конфиг, слияние, валидация
-                 - roles.rs   роли, встроенные инструкции, сборка задания шага
-                 - run.rs     RunRecord, StepRecord, Usage, FileChange
-                 - store.rs   RunStore: история в $VYNX_HOME/history
-                 - git.rs     снимки git status и сравнение изменений
-                 - worktree.rs изолированные копии, ветки, коммиты, сведение, очистка осиротевших
-                 - error.rs   VynxError
-  vynx-agents/   адаптеры официальных CLI:
-                 - adapter.rs AgentAdapter, Invocation, InvocationContext
-                 - codex.rs / gemini.rs / opencode.rs  флаги, парсеры, login-подсказки
-                 - parser.rs  AgentEvent, OutputParser, ParseOutcome
-                 - process.rs запуск процесса без shell, потоки, отмена, логи, probe
-                 - classify.rs эвристика квот/авторизации/команд/таймаутов
-  vynx-engine/   общий движок запуска одиночных задач и цепочек (Execution):
-                 шаги, передача контекста, отмена через watch (общая и по шагу),
-                 изолированный/параллельный запуск в worktree, сведение MergeReport,
-                 хуки started/finished, RunEvent
-  vynx-app/      общий UI-независимый слой приложения (TUI с 0.4.0, далее VYNX Studio):
-                 - controller.rs асинхронный Controller (mpsc-каналы Command / AppEvent),
-                                реестр активных запусков, отмена всего/одного шага через watch,
-                                команды доверия, конфига, истории, prune и Shutdown
-                 - runner.rs   execute_run поверх Execution (предпроверка доверия, доступности CLI
-                                и чистоты git, RunRecord/RunStore, поток RunEvent, prune после
-                                worktree) и фоновые spawn_probes
-                 - ops.rs      синхронные операции: load_project_bundle, trust grant/revoke/check,
-                                сохранение конфига с защитой от внешнего изменения, список истории,
-                                очистка осиротевших worktree
-                 - types.rs    RunSpec (чистые параметры без каналов), RunControl, RunPurpose,
-                                Command, AppEvent
-                 - helpers.rs  canonical_project, project_name, provider_cfg, log_slug
-  vynx-studio/   бинарник vynx-studio (Slint, 9 экранов):
-                 - build.rs / ui/  slint-build, тёмная тема (ui/theme.slint) и 9 экранов (ui/app-window.slint)
-                 - lib.rs        сборка окна, привязка всех колбэков к мосту, жизненный цикл окна
-                 - bridge.rs     мост UI ↔ Controller на отдельном потоке с tokio runtime
-                                 (команды через mpsc, события в UI через invoke_from_event_loop)
-                 - state.rs      UI-независимая модель всех 9 экранов StudioViewState (тестируемая без окна)
-  vynx-cli/      бинарник vynx:
-                 - cli.rs     clap-команды и флаги (включая menu/setup --classic, --isolated, --parallel, worktrees prune)
-                 - commands.rs выполнение команд, цепочка ролей, история, построчное меню
-                 - tui/       TUI: mod.rs (терминал, цикл событий, мост к Controller из vynx-app),
-                              app.rs (состояние, клавиши и обработка AppEvent), ui.rs (рендер Ratatui),
-                              input.rs (Unicode-ввод и перенос), theme.rs (палитра VYNX)
-                 - render.rs  вывод для человека, JSON, сводки
-                 - tests/     интеграционные тесты CLI (фейковый агент общий — tests/fixtures в корне)
+  vynx-core/     UI/process-free core: models, config, roles, run records, history store, git snapshots, worktrees, trust
+  vynx-agents/   official CLI adapters (codex, antigravity, opencode), installer, parser, process runner, quota queries, failure classifier
+  vynx-engine/   shared execution engine for single/team/isolated/parallel runs and watch-based cancellation
+  vynx-app/      UI-independent async Controller (Command / AppEvent), runner, and sync domain ops
+  vynx-studio/   Slint desktop app (9 screens, dark theme, StudioBridge, headless-testable StudioViewState)
+  vynx-cli/      CLI & Ratatui TUI binary (vynx) + integration tests
+tests/
+  fixtures/      shared fake_agent.rs used by vynx-app, vynx-cli, and vynx-studio tests
 ```
-
-Фейковый агент для тестов `vynx-app`, `vynx-cli` и `vynx-studio` лежит в общей папке `tests/fixtures/fake_agent.rs` в корне репозитория.
-
-Член workspace `vynx-studio` (Slint, версия 0.4.0) работает через `Controller` и типы из `vynx-app` (а внутри них — `vynx-engine`, `vynx-agents` и `vynx-core`), не дублируя оркестрацию TUI. Версии Slint закреплены за линейкой `~1.14.1`: у неё MSRV ровно Rust 1.88 (`1.17+` требует Rust 1.92), а её `slint-build` использует `codemap-diagnostic` вместо `annotate-snippets` — поэтому не конфликтует с жёстким пином `unicode-width =0.2.0` внутри `ratatui 0.29.0` (конфликт возникал бы с `slint 1.15/1.16`). Рендер — FemtoVG/OpenGL с программным fallback без тяжёлого Skia.
-
-Принципы:
-
-- ядро не знает про процессы и UI — его можно переиспользовать в Studio;
-- агенты запускаются только через адаптеры, каждый адаптер знает флаги, парсер вывода и подсказку по входу;
-- вывод агента преобразуется в общие события `RunEvent` (`Agent { Progress | Error }`, `Stderr`) — их сможет показывать CLI и будущая Studio;
-- история — источник правды о запуске: запись обновляется на каждом этапе, логи шагов лежат рядом.
 
 ---
 
-## Разработка и тесты
+## Development & Testing
 
-Запуск VYNX Studio:
+Run VYNX Studio:
 
 ```powershell
-cargo run -p vynx-studio                         # открыть в текущем каталоге
-cargo run -p vynx-studio -- --project .\проект   # указать каталог проекта явно
-# или собранный бинарник:
-cargo build --release -p vynx-studio             # target\release\vynx-studio.exe
+cargo run -p vynx-studio
+cargo run -p vynx-studio -- --project .\my-project
+cargo build --release -p vynx-studio   # target\release\vynx-studio.exe
 ```
 
-На Windows дополнительные системные библиотеки для Slint не нужны. Для сборки на Ubuntu/Debian нужны заголовки X11/Wayland/xcb/fontconfig (их ставит и CI):
+On Ubuntu/Debian, install Slint's system headers:
 
 ```bash
 sudo apt-get install -y libfontconfig-dev libfreetype-dev libxcb1-dev libxcb-render0-dev \
@@ -608,31 +463,23 @@ sudo apt-get install -y libfontconfig-dev libfreetype-dev libxcb1-dev libxcb-ren
   libwayland-dev libegl1-mesa-dev libgl1-mesa-dev libdbus-1-dev
 ```
 
-CI дополнительно проверяет весь workspace (включая `vynx-studio`) компилятором `1.88.0` (`rust-version` в `Cargo.toml`) и сборку с `--locked` по коммиченному `Cargo.lock`.
+Run checks and tests:
 
 ```powershell
-cargo test --locked --workspace     # юнит-тесты ядра, агентов, контроллера и Studio + интеграционные тесты
+cargo test --locked --workspace
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo fmt --all -- --check
 cargo build --locked --workspace --release
 ```
 
-Что покрыто:
-
-- `vynx-core` (36 тестов): сериализация режимов/провайдеров/стратегий сведения, конфиги и их валидация/слияние, роли и сборка заданий (включая обрезку контекста), хранилище истории и маскировка секретов, git-снимки SHA-256 и разбор `porcelain -z`, а также движок worktree (создание/коммит/слияние/конфликт/очистка, SHA-256 + CRLF + пути с пробелами, «осиротевшие» копии);
-- `vynx-agents` (51 тест): аргументы каждого адаптера для всех режимов доступа, защита от инъекции флагов через текст задачи, разбор JSON/JSONL Codex, Gemini и OpenCode (включая ошибки, токены, стоимость и цикл), классификация ошибок;
-- `vynx-app` (10 тестов): жизненный цикл `execute_run` и сохранение `RunRecord` в истории, отмена через `watch`, отказ при недоступном бинарнике без записи в историю, блокировка запуска при неподтверждённом доверии и разрешение после выдачи доверия, помощники слагов/имён; контроллер `Controller` целиком через каналы `Command`/`AppEvent` — поток событий запуска, отмена всего запуска и отмена одного шага при продолжающих работу остальных параллельных шагах, команды сохранения конфига, выдачи/отзыва доверия и чтения истории;
-- `vynx-cli` (9 юнит-тестов TUI + 39 интеграционных тестов): юнит-тесты проверяют навигацию стрелками, фокус, список и ручной ввод моделей, слэш-команды, проверку доверия перед запуском, сохранение настроек и защиту от внешнего конфликта, агрегацию токенов и рендер всех 9 экранов и модалок (включая diff/конфликты) в `TestBackend` (включая маленькое окно). Интеграционные тесты запускают настоящий бинарник `vynx` с фейковым агентом (`tests/fixtures/fake_agent.rs` в корне воркспейса, общий с `vynx-app`) и проверяют `doctor`, `providers`, `init`, `run` (включая `--isolated` и стратегии сведения), `team run` (включая `--parallel`, конфликты, падение одного шага, отмену всех и одного шага), `history` (включая `--diff`), `worktrees prune`, доверие и отмену. Каждый тест использует собственные временные папки и не требует установленных Codex/Gemini/OpenCode. Тесты, `clippy -D warnings` и `cargo fmt --check` запускаются и в GitHub Actions.
-- `vynx-studio` (9 тестов): модель всех 9 экранов `StudioViewState` (плашки доверия, цикл доступов и области истории, перезагрузка проекта, команды чата/команды/проверки доступа, реакция на все `AppEvent`, пересчёт статистики токенов), мост `StudioBridge` (probes и prune через `Controller`, корректная остановка фонового потока) и два сквозных headless-теста с общим `fake_agent` (одиночный чат с ответом в `answer_text`, а также цепочка из трёх ролей, наполнение истории/токенов и команды конфига/доверия через мост).
-
-Для интеграционных тестов нужны `rustc` и `git` в `PATH`. Сеть не используется.
+Integration tests require `rustc` and `git` in `PATH` and make no network calls.
 
 ---
 
-## План развития
+## Roadmap
 
-1. ~~Rust-ядро + CLI (`doctor`, `providers`, `init`, `run`, `team run`, `history`)~~ — готово.
-2. ~~Роли и последовательная цепочка с передачей результатов~~ — готово.
-3. ~~История, ответы, ошибки, изменённые файлы, настройки~~ — готово.
-4. ~~VYNX Studio на Slint (0.4.0)~~ — готово: отдельный бинарник `vynx-studio` с 9 экранами, живыми статусами CLI, чатом, командой ролей, историей/diff, настройками, доверием, статистикой токенов, проверкой доступа и сменой проекта через общий `vynx-app::Controller`.
-5. ~~Параллельная работа в git worktrees~~ — готово в 0.3.3: изолированные копии на шаг, параллельные запуски, сведение `auto | manual | none`, отчёт о конфликтах, просмотр diff в TUI и `history`.
+1. ~~Rust core + CLI (`doctor`, `providers`, `init`, `run`, `team run`, `history`)~~ — done.
+2. ~~Roles & sequential chain with context handoff~~ — done.
+3. ~~History, responses, errors, changed files, configuration~~ — done.
+4. ~~VYNX Studio on Slint (0.4.0)~~ — done.
+5. ~~Parallel worktree execution & merging (0.3.3)~~ — done.

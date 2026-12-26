@@ -1,15 +1,15 @@
-//! Типы команд, событий и параметров запуска контроллера.
+//! Command, event, and run parameter types for the controller.
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use tokio::sync::{mpsc, watch};
-use vynx_agents::{ProviderStatus, RunEvent};
+use vynx_agents::{ProviderStatus, QuotaReport, RunEvent};
 use vynx_core::config::{ProjectConfig, ProviderConfig, TeamStepConfig};
 use vynx_core::trust::TrustState;
 use vynx_core::worktree::PruneReport;
 use vynx_core::{AccessMode, MergeStrategy, ProviderId, RunRecord, StepRecord};
 
-/// Назначение запуска из UI: чат, цепочка команды или проверка доступа.
+/// Purpose of a UI-initiated run: chat, team chain, or access check.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RunPurpose {
     Chat,
@@ -17,36 +17,36 @@ pub enum RunPurpose {
     AccessCheck(ProviderId),
 }
 
-/// Параметры одного запуска (чистые данные, без каналов отмены).
+/// Parameters for a single run (plain data, without cancellation channels).
 ///
-/// Каналы отмены создаёт и удерживает [`crate::Controller`] (либо вызывающий
-/// `execute_run` через [`RunControl`]), поэтому отмена идёт командами контроллера.
+/// Cancellation channels are created and owned by [`crate::Controller`] (or by
+/// callers of `execute_run` via [`RunControl`]), so cancellation flows through controller commands.
 #[derive(Debug, Clone)]
 pub struct RunSpec {
     pub id: String,
     pub purpose: RunPurpose,
     pub project: PathBuf,
     pub configs: BTreeMap<ProviderId, ProviderConfig>,
-    /// Пусто для одиночного запуска; иначе план цепочки.
+    /// Empty for a single-agent run; otherwise the team pipeline plan.
     pub team: Vec<TeamStepConfig>,
     pub task: String,
     pub provider: ProviderId,
     pub model: Option<String>,
     pub access: AccessMode,
-    /// Изолированный запуск в worktree (одиночный агент или параллельная команда).
+    /// Isolated run in a worktree (single agent or parallel team).
     pub isolated: bool,
-    /// Независимые шаги команды параллельно.
+    /// Run independent team steps in parallel.
     pub parallel: bool,
-    /// Максимум одновременно выполняемых шагов.
+    /// Maximum number of concurrent steps.
     pub jobs: usize,
-    /// Стратегия сведения результатов worktree.
+    /// Strategy for merging worktree results.
     pub merge: MergeStrategy,
-    /// Лимит времени на шаг в секундах (`None` — из конфига провайдера или по умолчанию).
+    /// Per-step timeout in seconds (`None` uses provider config or default).
     pub timeout: Option<u64>,
 }
 
 impl RunSpec {
-    /// Одношаговый запуск одного агента.
+    /// Single-step run for one agent.
     pub fn single(
         project: PathBuf,
         configs: BTreeMap<ProviderId, ProviderConfig>,
@@ -73,7 +73,7 @@ impl RunSpec {
     }
 }
 
-/// Приёмные концы `watch`-каналов отмены запуска и одного шага (шаг нумеруется с 1).
+/// Receiver ends of `watch` channels for run-level and per-step cancellation (1-based step index).
 #[derive(Debug, Clone)]
 pub struct RunControl {
     pub cancel: watch::Receiver<bool>,
@@ -81,7 +81,7 @@ pub struct RunControl {
 }
 
 impl RunControl {
-    /// Создать пару каналов и вернуть `(контроль, отправитель общей отмены, отправитель отмены шага)`.
+    /// Create a pair of channels and return `(control, global_cancel_tx, step_cancel_tx)`.
     pub fn channel() -> (Self, watch::Sender<bool>, watch::Sender<Option<usize>>) {
         let (cancel_tx, cancel) = watch::channel(false);
         let (step_tx, cancel_step) = watch::channel(None);
@@ -96,57 +96,61 @@ impl RunControl {
     }
 }
 
-/// Команды от UI к асинхронному [`crate::Controller`].
+/// Commands sent from UI to the async [`crate::Controller`].
 #[derive(Debug)]
 pub enum Command {
-    /// Запустить шаги/одиночного агента в фоновой задаче. Перед стартом
-    /// контроллер сам проверяет доверие проекту.
+    /// Run team steps or a single agent in a background task. Before starting,
+    /// the controller verifies project trust.
     StartRun(RunSpec),
-    /// Отменить конкретный активный запуск (`run_id`).
+    /// Cancel a specific active run (`run_id`).
     CancelRun { run_id: String },
-    /// Отменить один шаг активного запуска (`step` — номер шага с 1).
+    /// Cancel a single step of an active run (`step` is 1-based).
     CancelStep { run_id: String, step: usize },
-    /// Отменить все активные запуски (остальные задачи контроллера продолжают жить).
+    /// Cancel all active runs (other controller tasks remain active).
     CancelAll,
-    /// Фоновая проверка версий всех провайдеров по заданным конфигурациям.
+    /// Probe all provider CLI versions in the background using the given configs.
     RefreshProbes {
         configs: BTreeMap<ProviderId, ProviderConfig>,
     },
-    /// Выдать доверие текущим разрешениям проекта.
+    /// Check remaining account quotas in the background via official CLIs.
+    RefreshQuotas {
+        configs: BTreeMap<ProviderId, ProviderConfig>,
+    },
+    /// Grant trust to the project's current permissions.
     GrantTrust {
         project: PathBuf,
         config: ProjectConfig,
     },
-    /// Отозвать доверие проекта.
+    /// Revoke trust for the project.
     RevokeTrust { project: PathBuf },
-    /// Сохранить конфиг проекта с проверкой, что файл не менялся снаружи с момента чтения.
+    /// Save project config after checking it was not modified externally since reading.
     SaveConfig {
         project: PathBuf,
         config: ProjectConfig,
         expected_original: Option<Vec<u8>>,
     },
-    /// Прочитать историю запусков (при `project = Some(p)` — только этого проекта).
+    /// Load run history (filtered to `p` when `project = Some(p)`).
     LoadHistory {
         project: Option<PathBuf>,
         limit: usize,
     },
-    /// Удалить осиротевшие worktree и временные ветки.
+    /// Remove orphaned worktrees and temporary branches.
     PruneWorktrees,
-    /// Отменить активные запуски и остановить цикл контроллера. Запущенные задачи
-    /// завершат сохранение `RunRecord` и пришлют `RunCompleted`, пока жив получатель.
+    /// Cancel active runs and stop the controller loop. Running tasks finish
+    /// saving their `RunRecord` and emit `RunCompleted` while the receiver is alive.
     Shutdown,
 }
 
-/// Успешный результат команды доверия.
+/// Successful result of a trust command.
 #[derive(Debug, Clone)]
 pub struct TrustChange {
     pub state: TrustState,
     pub message: String,
-    /// Для отзыва: было ли удалено существующее правило доверия.
+    /// For revoke: whether an existing trust rule was removed.
     pub removed: bool,
 }
 
-/// Успешный результат сохранения конфигурации проекта.
+/// Successful result of saving a project configuration.
 #[derive(Debug, Clone)]
 pub struct SavedConfig {
     pub config: ProjectConfig,
@@ -155,17 +159,17 @@ pub struct SavedConfig {
     pub trust_state: TrustState,
 }
 
-/// События контроллера обратно в UI.
+/// Events emitted by the controller back to the UI.
 ///
-/// Первые шесть вариантов повторяют прежний жизненный цикл `TuiMsg`, поэтому
-/// модель состояния TUI и будущая Studio обрабатывают один и тот же поток.
+/// The first six variants mirror the former `TuiMsg` lifecycle, allowing
+/// both the TUI state model and Studio to consume the same stream.
 #[derive(Debug)]
 pub enum AppEvent {
     ProbeFinished(Box<ProviderStatus>),
     RunPrepared {
         run_id: String,
     },
-    /// `index` — индекс шага с нуля (как в массиве `steps` UI).
+    /// `index` is a 0-based step index (matching the UI `steps` array).
     StepStarted {
         run_id: String,
         index: usize,
@@ -198,7 +202,11 @@ pub enum AppEvent {
     WorktreesPruned {
         outcome: Result<PruneReport, String>,
     },
+    QuotaUpdated {
+        provider: ProviderId,
+        outcome: Result<QuotaReport, String>,
+    },
 }
 
-/// Вспомогательный алиас канала исходящих событий в раннере.
+/// Helper alias for the outgoing event channel in the runner.
 pub(crate) type EventSender = mpsc::UnboundedSender<AppEvent>;

@@ -1,12 +1,12 @@
-//! Общие мелкие помощники, раньше разбросанные между `vynx-cli` и TUI.
+//! Shared small helpers previously scattered across `vynx-cli` and the TUI.
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use vynx_core::config::{ProjectConfig, ProviderConfig};
 use vynx_core::{ProviderId, VynxError};
 
-/// Проверить существование каталога проекта и вернуть канонический путь без
-/// Windows-префикса verbatim (`\\?\`).
+/// Verify the project directory exists and return its canonical path without
+/// the Windows verbatim prefix (`\\?\`).
 pub fn canonical_project(path: &Path) -> Result<PathBuf, VynxError> {
     let absolute = if path.is_absolute() {
         path.to_path_buf()
@@ -24,7 +24,7 @@ pub fn canonical_project(path: &Path) -> Result<PathBuf, VynxError> {
     Ok(canonical)
 }
 
-/// Имя проекта: `config.name`, иначе имя папки, иначе `"project"`.
+/// Project name: `config.name`, falling back to the directory name, then `"project"`.
 pub fn project_name(project: &Path, config: &ProjectConfig) -> String {
     if let Some(name) = config
         .name
@@ -42,7 +42,7 @@ pub fn project_name(project: &Path, config: &ProjectConfig) -> String {
         .to_string()
 }
 
-/// Эффективная конфигурация провайдера из уже сведённого словаря `configs`.
+/// Effective provider configuration from the already-merged `configs` map.
 pub fn provider_cfg(
     configs: &BTreeMap<ProviderId, ProviderConfig>,
     provider: ProviderId,
@@ -50,10 +50,10 @@ pub fn provider_cfg(
     configs.get(&provider).cloned().unwrap_or_default()
 }
 
-/// Безопасный суффикс папки логов `steps/NN-<slug>` (сохраняет Unicode-буквы).
+/// Safe log directory suffix `steps/NN-<slug>` (preserves Unicode letters).
 ///
-/// Отличается от `worktree::safe_slug` (ASCII-only), который используется для
-/// имён git-веток.
+/// Differs from `worktree::safe_slug` (ASCII-only), which is used for
+/// git branch names.
 pub fn log_slug(text: &str) -> String {
     let slug: String = text
         .chars()

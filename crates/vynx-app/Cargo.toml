@@ -3,7 +3,7 @@ name = "vynx-app"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "Общий UI-независимый контроллер VYNX для TUI и VYNX Studio"
+description = "Shared UI-independent VYNX controller for TUI and VYNX Studio"
 
 [dependencies]
 vynx-core.workspace = true

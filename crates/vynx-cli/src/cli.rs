@@ -7,11 +7,11 @@ use vynx_core::{AccessMode, MergeStrategy, ProviderId};
 #[command(
     name = "vynx",
     version,
-    about = "VYNX — один терминал для Codex, Gemini и OpenCode",
-    long_about = "VYNX запускает установленные официальные CLI агентов (Codex, Gemini, OpenCode) \
-                  из одного места: проверяет доступность, запускает задачи и цепочки ролей, \
-                  сохраняет историю и список изменённых файлов. VYNX не хранит логины и токены \
-                  и не работает с API провайдеров напрямую.",
+    about = "VYNX — one terminal for Codex, Antigravity, and OpenCode",
+    long_about = "VYNX runs installed official agent CLIs (Codex, Antigravity, OpenCode) \
+                  from one place: checks availability, runs single tasks and role pipelines, \
+                  and records history and modified files. VYNX does not store credentials or \
+                  tokens and never calls provider APIs directly.",
     propagate_version = true,
     arg_required_else_help = true,
     subcommand_required = true
@@ -23,41 +23,41 @@ pub struct Cli {
 
 #[derive(Debug, Subcommand)]
 pub enum Command {
-    /// Интерактивный TUI в Ratatui (`--classic` — построчное меню)
+    /// Interactive Ratatui TUI (`--classic` for line-oriented menu)
     Menu {
-        /// Классическое построчное меню без TUI (стрелочное не используется)
+        /// Classic line-oriented menu without TUI
         #[arg(long)]
         classic: bool,
     },
-    /// Настроить модели и роли проекта (`--classic` — построчный ввод)
+    /// Configure project models and roles (`--classic` for line-oriented input)
     Setup {
         #[arg(long, default_value = ".")]
         project: PathBuf,
-        /// Классический построчный ввод настроек
+        /// Classic line-oriented settings input
         #[arg(long)]
         classic: bool,
     },
-    /// Статистика токенов по истории проекта
+    /// Token usage statistics from project history
     Usage {
         #[arg(long, default_value = ".")]
         project: PathBuf,
     },
-    /// Проверить, установлены ли Codex, Gemini и OpenCode и запускаются ли они
+    /// Check whether Codex, Antigravity, and OpenCode are installed and runnable
     Doctor(DoctorArgs),
-    /// Показать найденных агентов и статус запуска
+    /// Show detected agents and launch status
     #[command(visible_alias = "agents")]
     Providers(ProvidersArgs),
-    /// Создать настройки VYNX для выбранного проекта
+    /// Create VYNX configuration for the selected project
     Init(InitArgs),
-    /// Запустить одного агента с задачей
+    /// Run a single agent with a task
     Run(RunArgs),
-    /// Цепочка агентов по ролям (planner → builder → reviewer → ...)
+    /// Role-based agent pipeline (planner → builder → reviewer → ...)
     Team(TeamArgs),
-    /// Показать историю запусков или подробности одного запуска
+    /// Show run history or details of a single run
     History(HistoryArgs),
-    /// Проверить, подтвердить или отозвать доверие к локальной конфигурации проекта
+    /// Inspect, grant, or revoke trust for a local project configuration
     Trust(TrustArgs),
-    /// Изолированные worktree: очистка копий от прерванных запусков
+    /// Isolated worktrees: clean up copies from interrupted runs
     Worktrees(WorktreesArgs),
 }
 
@@ -69,76 +69,76 @@ pub struct WorktreesArgs {
 
 #[derive(Debug, Subcommand)]
 pub enum WorktreesCommand {
-    /// Удалить worktree завершённых и пропавших запусков (ветки manual/conflict сохраняются)
+    /// Remove worktrees from finished or orphaned runs (manual/conflict branches are preserved)
     Prune(WorktreesPruneArgs),
 }
 
 #[derive(Debug, Args)]
 pub struct WorktreesPruneArgs {
-    /// Вывести отчёт в JSON
+    /// Output report as JSON
     #[arg(long)]
     pub json: bool,
 }
 
 #[derive(Debug, Args)]
 pub struct TrustArgs {
-    /// Папка проекта
+    /// Project directory
     #[arg(long, value_name = "PATH", default_value = ".")]
     pub project: PathBuf,
-    /// Показать список доверенных проектов
+    /// List trusted projects
     #[arg(long, conflicts_with_all = ["grant", "revoke"])]
     pub list: bool,
-    /// Подтвердить доверие к проекту с текущими разрешениями
+    /// Grant trust to the project with its current permissions
     #[arg(long, conflicts_with = "revoke")]
     pub grant: bool,
-    /// Отозвать доверие к проекту
+    /// Revoke trust from the project
     #[arg(long)]
     pub revoke: bool,
-    /// Вывести результат в JSON
+    /// Output result as JSON
     #[arg(long)]
     pub json: bool,
 }
 
 #[derive(Debug, Args)]
 pub struct DoctorArgs {
-    /// Учесть настройки проекта из <PATH>/.vynx/config.json
+    /// Include project settings from <PATH>/.vynx/config.json
     #[arg(long, value_name = "PATH")]
     pub project: Option<PathBuf>,
-    /// Вывести статусы агентов в JSON
+    /// Output agent statuses as JSON
     #[arg(long)]
     pub json: bool,
 }
 
 #[derive(Debug, Args)]
 pub struct ProvidersArgs {
-    /// Учесть настройки проекта из <PATH>/.vynx/config.json
+    /// Include project settings from <PATH>/.vynx/config.json
     #[arg(long, value_name = "PATH")]
     pub project: Option<PathBuf>,
-    /// Вывести статусы агентов в JSON
+    /// Output agent statuses as JSON
     #[arg(long)]
     pub json: bool,
 }
 
 #[derive(Debug, Args)]
 pub struct InitArgs {
-    /// Папка проекта
+    /// Project directory
     #[arg(long, value_name = "PATH", default_value = ".")]
     pub project: PathBuf,
-    /// Перезаписать существующие настройки проекта
+    /// Overwrite existing project settings
     #[arg(long)]
     pub force: bool,
 }
 
-/// Текст задачи: позиционный аргумент, --prompt, --task-file или stdin.
+/// Task text: positional argument, --prompt, --task-file, or stdin.
 #[derive(Debug, Args)]
 pub struct TaskInput {
-    /// Текст задачи (альтернатива: --prompt, --task-file или stdin)
+    /// Task text (alternatives: --prompt, --task-file, or stdin)
     #[arg(value_name = "TASK", conflicts_with_all = ["prompt", "task_file"])]
     pub task: Option<String>,
-    /// Текст задачи одним аргументом
+    /// Task text as a single option
     #[arg(long, value_name = "TEXT", conflicts_with = "task_file")]
     pub prompt: Option<String>,
-    /// Файл с текстом задачи в UTF-8 (альтернатива длинному аргументу)
+    /// UTF-8 file containing the task text (alternative to a long argument)
     #[arg(long, value_name = "FILE", conflicts_with = "prompt")]
     pub task_file: Option<PathBuf>,
 }
@@ -146,7 +146,9 @@ pub struct TaskInput {
 #[derive(Debug, Clone, Copy, ValueEnum)]
 pub enum AgentArg {
     Codex,
-    Gemini,
+    /// Google Antigravity CLI (`agy`); legacy names `gemini` and `agy` are accepted as aliases.
+    #[value(alias = "gemini", alias = "agy")]
+    Antigravity,
     Opencode,
 }
 
@@ -154,7 +156,7 @@ impl From<AgentArg> for ProviderId {
     fn from(value: AgentArg) -> Self {
         match value {
             AgentArg::Codex => ProviderId::Codex,
-            AgentArg::Gemini => ProviderId::Gemini,
+            AgentArg::Antigravity => ProviderId::Antigravity,
             AgentArg::Opencode => ProviderId::Opencode,
         }
     }
@@ -162,11 +164,11 @@ impl From<AgentArg> for ProviderId {
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
 pub enum MergeArg {
-    /// Автоматически вливать ветки шагов в текущую ветку проекта
+    /// Automatically merge step branches into the current project branch
     Auto,
-    /// Оставить ветки шагов для ручного слияния или cherry-pick
+    /// Keep step branches for manual merge or cherry-pick
     Manual,
-    /// Не сводить и не сохранять изменения шагов
+    /// Discard step changes without merging
     None,
 }
 
@@ -183,21 +185,21 @@ impl From<MergeArg> for MergeStrategy {
 fn parse_jobs(raw: &str) -> Result<usize, String> {
     let n: usize = raw
         .parse()
-        .map_err(|_| format!("--jobs ожидает число от 1 до 16, получено: {raw}"))?;
+        .map_err(|_| format!("--jobs expects a number from 1 to 16, got: {raw}"))?;
     if (1..=16).contains(&n) {
         Ok(n)
     } else {
-        Err(format!("--jobs ожидает число от 1 до 16, получено: {raw}"))
+        Err(format!("--jobs expects a number from 1 to 16, got: {raw}"))
     }
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
 pub enum AccessArg {
-    /// Только чтение: агент изучает проект и не меняет файлы
+    /// Read-only: agent inspects the project without modifying files
     ReadOnly,
-    /// Изменения в проекте по правилам самого CLI
+    /// Project edits governed by the underlying CLI's rules
     WorkspaceWrite,
-    /// Полный доступ: команды и правки без подтверждений (осознанно!)
+    /// Full access: commands and edits without confirmation (use with care!)
     FullAccess,
 }
 
@@ -213,36 +215,36 @@ impl From<AccessArg> for AccessMode {
 
 #[derive(Debug, Args)]
 pub struct RunArgs {
-    /// Какой агент запустить
+    /// Which agent to run
     #[arg(long, value_enum)]
     pub agent: AgentArg,
-    /// Папка проекта
+    /// Project directory
     #[arg(long, value_name = "PATH", default_value = ".")]
     pub project: PathBuf,
     #[command(flatten)]
     pub input: TaskInput,
-    /// Режим доступа (по умолчанию из конфига проекта или read-only)
+    /// Access mode (defaults to project config or read-only)
     #[arg(long, value_enum)]
     pub access: Option<AccessArg>,
-    /// Модель для агента (перекрывает model из конфига)
+    /// Agent model (overrides `model` from config)
     #[arg(long, value_name = "MODEL")]
     pub model: Option<String>,
-    /// Лимит времени на выполнение шага в секундах (перекрывает timeout_secs из конфига; по умолчанию 600)
+    /// Step timeout in seconds (overrides `timeout_secs` from config; default 600)
     #[arg(long, value_name = "SECONDS", value_parser = clap::value_parser!(u64).range(1..))]
     pub timeout: Option<u64>,
-    /// Режим совместимости: принимать обычный текст stdout как ответ, если CLI не вывел структурированный JSON
+    /// Compatibility mode: accept plain stdout text as response if CLI does not emit structured JSON
     #[arg(long)]
     pub plain_text: bool,
-    /// Выполнить агента в изолированном git worktree (нужен чистый репозиторий)
+    /// Run the agent in an isolated git worktree (requires a clean repository)
     #[arg(long)]
     pub isolated: bool,
-    /// Что делать с изменениями worktree: auto, manual или none (только с --isolated)
+    /// How to handle worktree changes: auto, manual, or none (requires --isolated)
     #[arg(long, value_enum, requires = "isolated")]
     pub merge: Option<MergeArg>,
-    /// Вывести итоговую запись запуска в JSON (ход работы не печатается)
+    /// Output final run record as JSON (suppresses progress output)
     #[arg(long)]
     pub json: bool,
-    /// Не показывать ход работы, оставить только итог
+    /// Suppress progress output and show only the summary
     #[arg(long, short)]
     pub quiet: bool,
 }
@@ -255,30 +257,30 @@ pub struct TeamArgs {
 
 #[derive(Debug, Subcommand)]
 pub enum TeamCommand {
-    /// Запустить цепочку агентов по ролям из .vynx/config.json
+    /// Run the role-based agent pipeline from .vynx/config.json
     Run(TeamRunArgs),
 }
 
 #[derive(Debug, Args)]
 pub struct TeamRunArgs {
-    /// Папка проекта
+    /// Project directory
     #[arg(long, value_name = "PATH", default_value = ".")]
     pub project: PathBuf,
     #[command(flatten)]
     pub input: TaskInput,
-    /// Показать план команды и доступность агентов, не запуская их
+    /// Show the team plan and agent availability without running
     #[arg(long)]
     pub plan: bool,
-    /// Лимит времени на каждый шаг в секундах (перекрывает timeout_secs из конфига; по умолчанию 600)
+    /// Per-step timeout in seconds (overrides `timeout_secs` from config; default 600)
     #[arg(long, value_name = "SECONDS", value_parser = clap::value_parser!(u64).range(1..))]
     pub timeout: Option<u64>,
-    /// Режим совместимости: принимать обычный текст stdout как ответ, если CLI не вывел структурированный JSON
+    /// Compatibility mode: accept plain stdout text as response if CLI does not emit structured JSON
     #[arg(long)]
     pub plain_text: bool,
-    /// Запустить независимые шаги параллельно, каждый в своём git worktree
+    /// Run independent steps in parallel, each in its own git worktree
     #[arg(long)]
     pub parallel: bool,
-    /// Максимум одновременно выполняемых шагов в параллельном режиме (по умолчанию 2)
+    /// Maximum concurrent steps in parallel mode (default 2)
     #[arg(
         long,
         value_name = "N",
@@ -286,13 +288,13 @@ pub struct TeamRunArgs {
         requires = "parallel"
     )]
     pub jobs: Option<usize>,
-    /// Что делать с изменениями worktree: auto, manual или none (только с --parallel)
+    /// How to handle worktree changes: auto, manual, or none (requires --parallel)
     #[arg(long, value_enum, requires = "parallel")]
     pub merge: Option<MergeArg>,
-    /// Вывести итоговую запись запуска в JSON (ход работы не печатается)
+    /// Output final run record as JSON (suppresses progress output)
     #[arg(long)]
     pub json: bool,
-    /// Не показывать ход работы, оставить только итог
+    /// Suppress progress output and show only the summary
     #[arg(long, short)]
     pub quiet: bool,
 }
@@ -307,34 +309,34 @@ pub struct HistoryArgs {
 
 #[derive(Debug, Args)]
 pub struct HistoryListArgs {
-    /// Показать только запуски этого проекта
+    /// Show only runs for this project
     #[arg(long, value_name = "PATH")]
     pub project: Option<PathBuf>,
-    /// Сколько последних запусков показать
+    /// Number of most recent runs to show
     #[arg(long, value_name = "N", default_value_t = 20)]
     pub limit: usize,
-    /// Вывести список в JSON
+    /// Output list as JSON
     #[arg(long)]
     pub json: bool,
 }
 
 #[derive(Debug, Subcommand)]
 pub enum HistoryCommand {
-    /// Показать один запуск подробно: шаги, ответы, файлы, логи
+    /// Show detailed info for a single run: steps, responses, files, logs
     Show(HistoryShowArgs),
 }
 
 #[derive(Debug, Args)]
 pub struct HistoryShowArgs {
-    /// Идентификатор запуска (например, 20261225-143012-a1b2c3)
+    /// Run ID (e.g. 20261225-143012-a1b2c3)
     pub id: String,
-    /// Вывести запись запуска в JSON
+    /// Output run record as JSON
     #[arg(long)]
     pub json: bool,
-    /// Вывести только итоговый текст последнего ответа (удобно для конвейеров)
+    /// Output only the final response text (useful for pipelines)
     #[arg(long = "final", conflicts_with = "json")]
     pub final_only: bool,
-    /// Показать сохранённые diff шагов (для запусков в worktree)
+    /// Show saved step diffs (for worktree runs)
     #[arg(long)]
     pub diff: bool,
 }
