@@ -1,4 +1,4 @@
-# VYNX 0.4.1
+# VYNX 0.4.2
 
 Open CMD, PowerShell, Windows Terminal, or Bash in your project directory and run `vynx` (or `vynx menu`). This launches the full-screen VYNX TUI built on **Ratatui + Crossterm** with arrow-key navigation. All classic subcommands remain available for automation and scripting.
 
@@ -8,6 +8,7 @@ Open CMD, PowerShell, Windows Terminal, or Bash in your project directory and ru
 | `vynx setup` | "Models & Roles" screen in the TUI with a searchable model picker. Use `--classic` for line-based input |
 | `vynx agents` | List detected CLIs and their versions |
 | `vynx quota` | Query remaining account quotas via official CLIs (`codex`, `agy`); supports `--json` |
+| `vynx config show` / `path` | Inspect effective merged configuration (global + project) and config paths; supports `--json` |
 | `vynx trust` | Inspect requested permissions. After review, use `vynx trust --grant` or `vynx trust --revoke` |
 | `vynx usage` | Input and output tokens from local project history. Dashes indicate missing data |
 | `vynx run --agent codex --timeout 120 "Describe the project"` | Single task with a timeout |
@@ -15,6 +16,11 @@ Open CMD, PowerShell, Windows Terminal, or Bash in your project directory and ru
 | `vynx team run --parallel "Task"` | Run independent team steps in parallel, each in its own worktree |
 | `vynx worktrees prune` | Remove orphaned worktrees and temporary `vynx-*` branches |
 | `vynx-studio` / `vynx-studio --project <path>` | Graphical VYNX Studio on Slint with 9 sections |
+
+## What's New in 0.4.2 — Effective Config Inspection
+
+- **`vynx config show [--project <PATH>] [--json]`**: inspect the effective merged configuration (global + project field-by-field merge, resolved binaries, models, timeouts, extra args, and effective team steps) in human-readable or JSON format.
+- **`vynx config path [--project <PATH>] [--json]`**: print global and project configuration file paths and whether each file exists.
 
 ## What's New in 0.4.1 — Antigravity CLI, Account Quotas & English Localization
 
@@ -67,7 +73,7 @@ VYNX is a Rust core, CLI/TUI, and desktop Studio that orchestrates already-insta
 
 VYNX does **not** call provider APIs directly, does **not** store logins, tokens, or API keys, and does **not** bypass limits. Authentication, billing, and rate limits remain inside the official CLIs and provider accounts.
 
-> Status: `0.4.1` includes the core + CLI/TUI, shared `vynx-app` controller, graphical `vynx-studio` on Slint with all 9 sections, Antigravity CLI support, and official CLI quota queries.
+> Status: `0.4.2` includes the core + CLI/TUI, shared `vynx-app` controller, graphical `vynx-studio` on Slint with all 9 sections, Antigravity CLI support, official CLI quota queries, and `vynx config` inspection.
 
 ---
 

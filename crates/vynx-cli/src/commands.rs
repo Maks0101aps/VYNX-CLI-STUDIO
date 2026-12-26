@@ -44,6 +44,7 @@ pub async fn dispatch(cli: Cli) -> Result<i32, VynxError> {
         Command::History(args) => cmd_history(args),
         Command::Trust(args) => cmd_trust(args),
         Command::Worktrees(args) => cmd_worktrees(args),
+        Command::Config(args) => cmd_config(args),
     }
 }
 
@@ -828,6 +829,140 @@ async fn cmd_quota(args: DoctorArgs) -> Result<i32, VynxError> {
     println!();
     println!("Note: OpenCode does not expose account quota via its CLI.");
     Ok(if any_ok { 0 } else { 1 })
+}
+
+// ---------------------------------------------------------------------------
+// config
+// ---------------------------------------------------------------------------
+
+fn cmd_config(args: ConfigArgs) -> Result<i32, VynxError> {
+    match args.command {
+        ConfigCommand::Show(query) => cmd_config_show(query),
+        ConfigCommand::Path(query) => cmd_config_path(query),
+    }
+}
+
+fn cmd_config_path(args: ConfigQueryArgs) -> Result<i32, VynxError> {
+    let project = canonical_project(&args.project)?;
+    let global_path = global_config_path();
+    let proj_path = project_config_path(&project);
+    let global_exists = global_path.is_file();
+    let project_exists = proj_path.is_file();
+
+    if args.json {
+        let payload = serde_json::json!({
+            "global": {
+                "path": display_path(&global_path),
+                "exists": global_exists,
+            },
+            "project": {
+                "path": display_path(&proj_path),
+                "exists": project_exists,
+            },
+        });
+        println!("{}", serde_json::to_string_pretty(&payload)?);
+        return Ok(0);
+    }
+
+    println!(
+        "Global config:  {} ({})",
+        display_path(&global_path),
+        if global_exists { "exists" } else { "missing" }
+    );
+    println!(
+        "Project config: {} ({})",
+        display_path(&proj_path),
+        if project_exists { "exists" } else { "missing" }
+    );
+    Ok(0)
+}
+
+fn cmd_config_show(args: ConfigQueryArgs) -> Result<i32, VynxError> {
+    let project = canonical_project(&args.project)?;
+    let global_path = global_config_path();
+    let proj_path = project_config_path(&project);
+    let (project_cfg, configs) = load_configs(&project)?;
+    let name = project_name(&project, &project_cfg);
+    let default_access = project_cfg.default_access.unwrap_or(AccessMode::ReadOnly);
+    let team = project_cfg.effective_team();
+
+    if args.json {
+        let payload = serde_json::json!({
+            "project": {
+                "name": name,
+                "path": display_path(&project),
+                "config_path": display_path(&proj_path),
+                "config_exists": proj_path.is_file(),
+            },
+            "global_config_path": display_path(&global_path),
+            "global_config_exists": global_path.is_file(),
+            "default_access": default_access,
+            "providers": configs,
+            "team": team,
+        });
+        println!("{}", serde_json::to_string_pretty(&payload)?);
+        return Ok(0);
+    }
+
+    println!("VYNX effective configuration");
+    println!("Project: \"{name}\" ({})", display_path(&project));
+    println!(
+        "Global:  {} ({})",
+        display_path(&global_path),
+        if global_path.is_file() {
+            "loaded"
+        } else {
+            "default"
+        }
+    );
+    println!(
+        "Local:   {} ({})",
+        display_path(&proj_path),
+        if proj_path.is_file() {
+            "loaded"
+        } else {
+            "default"
+        }
+    );
+    println!("Default access: {}", default_access.label());
+    println!();
+    println!("Providers:");
+    for provider in ProviderId::ALL {
+        let cfg = provider_cfg(&configs, provider);
+        let binary = cfg
+            .binary
+            .as_deref()
+            .unwrap_or_else(|| provider.default_program());
+        let model = cfg.model.as_deref().unwrap_or("CLI default");
+        let timeout = cfg
+            .timeout_secs
+            .unwrap_or(vynx_agents::DEFAULT_STEP_TIMEOUT_SECS);
+        let extra = if cfg.extra_args.is_empty() {
+            String::new()
+        } else {
+            format!(" · extra_args: {}", cfg.extra_args.join(" "))
+        };
+        println!(
+            "  {:<11} binary: {} · model: {} · timeout: {}s{}",
+            provider.title(),
+            binary,
+            model,
+            timeout,
+            extra
+        );
+    }
+    println!();
+    println!("Team ({} steps):", team.len());
+    for (idx, step) in team.iter().enumerate() {
+        println!(
+            "  {}. {} · {} · {}",
+            idx + 1,
+            step.effective_name(),
+            step.agent.title(),
+            step.effective_access().label()
+        );
+    }
+    Ok(0)
 }
 
 // ---------------------------------------------------------------------------

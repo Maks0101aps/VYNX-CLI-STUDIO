@@ -61,6 +61,32 @@ pub enum Command {
     Trust(TrustArgs),
     /// Isolated worktrees: clean up copies from interrupted runs
     Worktrees(WorktreesArgs),
+    /// Inspect effective merged configuration and config file paths
+    Config(ConfigArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct ConfigArgs {
+    #[command(subcommand)]
+    pub command: ConfigCommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ConfigCommand {
+    /// Show effective merged configuration (global + project)
+    Show(ConfigQueryArgs),
+    /// Show global and project config file paths
+    Path(ConfigQueryArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct ConfigQueryArgs {
+    /// Project directory
+    #[arg(long, value_name = "PATH", default_value = ".")]
+    pub project: PathBuf,
+    /// Output as JSON
+    #[arg(long)]
+    pub json: bool,
 }
 
 #[derive(Debug, Args)]

@@ -4006,3 +4006,67 @@ fn quota_command_reports_json_and_text_errors_when_clis_missing() {
     assert!(body.contains("[--] Codex"), "{body}");
     assert!(body.contains("[--] Antigravity"), "{body}");
 }
+
+#[test]
+fn config_show_and_path_report_effective_merged_settings() {
+    let env = TestEnv::new("config-show");
+    fs::write(
+        env.home.join("config.json"),
+        serde_json::to_string_pretty(&json!({
+            "providers": {
+                "codex": {
+                    "binary": "/global/codex",
+                    "model": "global-codex-model",
+                    "extra_args": ["--global-flag"]
+                }
+            }
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    env.set_project_config(&json!({
+        "version": 1,
+        "name": "demo-app",
+        "default_access": "workspace-write",
+        "providers": {
+            "codex": {
+                "model": "project-codex-model"
+            }
+        }
+    }));
+    let project = env.project_arg();
+
+    let out = env.run(&["config", "path", "--project", &project, "--json"]);
+    assert_eq!(out.status.code(), Some(0), "{}", describe(&out));
+    let paths = stdout_json(&out);
+    assert_eq!(paths["global"]["exists"], json!(true));
+    assert_eq!(paths["project"]["exists"], json!(true));
+
+    let out = env.run(&["config", "show", "--project", &project, "--json"]);
+    assert_eq!(out.status.code(), Some(0), "{}", describe(&out));
+    let shown = stdout_json(&out);
+    assert_eq!(shown["project"]["name"], json!("demo-app"));
+    assert_eq!(shown["default_access"], json!("workspace-write"));
+    // Field-by-field merge: binary and extra_args from global, model overridden by project.
+    assert_eq!(
+        shown["providers"]["codex"]["binary"],
+        json!("/global/codex")
+    );
+    assert_eq!(
+        shown["providers"]["codex"]["model"],
+        json!("project-codex-model")
+    );
+    assert_eq!(
+        shown["providers"]["codex"]["extra_args"],
+        json!(["--global-flag"])
+    );
+    assert_eq!(shown["team"].as_array().unwrap().len(), 3);
+
+    let out = env.run(&["config", "show", "--project", &project]);
+    assert_eq!(out.status.code(), Some(0), "{}", describe(&out));
+    let body = stdout(&out);
+    assert!(body.contains("VYNX effective configuration"), "{body}");
+    assert!(body.contains("demo-app"), "{body}");
+    assert!(body.contains("project-codex-model"), "{body}");
+    assert!(body.contains("/global/codex"), "{body}");
+}
