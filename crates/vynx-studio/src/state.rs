@@ -179,6 +179,8 @@ pub struct StudioViewState {
     pub history_all_projects: bool,
     pub history_selected: usize,
     pub history_show_diff: bool,
+    pub history_status_filter: Option<RunStatus>,
+    pub history_query: String,
     pub usage_rows: Vec<UsageRow>,
     pub quota_rows: Vec<QuotaRow>,
     pub quotas_requested: bool,
@@ -279,6 +281,8 @@ impl StudioViewState {
             history_all_projects: false,
             history_selected: 0,
             history_show_diff: false,
+            history_status_filter: None,
+            history_query: String::new(),
             usage_rows: Vec::new(),
             quota_rows: default_quota_rows(),
             quotas_requested: false,
@@ -451,9 +455,57 @@ impl StudioViewState {
             .collect()
     }
 
-    pub fn run_rows(&self) -> Vec<RunRow> {
+    pub fn filtered_history(&self) -> Vec<&RunRecord> {
+        let needle = self.history_query.trim().to_ascii_lowercase();
         self.history
             .iter()
+            .filter(|record| {
+                self.history_status_filter
+                    .is_none_or(|status| record.status == status)
+            })
+            .filter(|record| {
+                needle.is_empty()
+                    || record.task.to_ascii_lowercase().contains(&needle)
+                    || record.id.to_ascii_lowercase().contains(&needle)
+            })
+            .collect()
+    }
+
+    pub fn history_status_label(&self) -> &'static str {
+        match self.history_status_filter {
+            None => "All statuses",
+            Some(RunStatus::Succeeded) => "Succeeded",
+            Some(RunStatus::Failed) => "Failed",
+            Some(RunStatus::Cancelled) => "Cancelled",
+            Some(RunStatus::Running) => "Running",
+            Some(RunStatus::Pending) => "Pending",
+        }
+    }
+
+    pub fn cycle_history_status(&mut self) {
+        self.history_status_filter = match self.history_status_filter {
+            None => Some(RunStatus::Succeeded),
+            Some(RunStatus::Succeeded) => Some(RunStatus::Failed),
+            Some(RunStatus::Failed) => Some(RunStatus::Cancelled),
+            _ => None,
+        };
+        let len = self.filtered_history().len();
+        if self.history_selected >= len {
+            self.history_selected = len.saturating_sub(1);
+        }
+    }
+
+    pub fn set_history_query(&mut self, query: String) {
+        self.history_query = query;
+        let len = self.filtered_history().len();
+        if self.history_selected >= len {
+            self.history_selected = len.saturating_sub(1);
+        }
+    }
+
+    pub fn run_rows(&self) -> Vec<RunRow> {
+        self.filtered_history()
+            .into_iter()
             .map(|record| {
                 let mode = if record.parallel {
                     "parallel · worktree".to_string()
@@ -789,15 +841,37 @@ impl StudioViewState {
     }
 
     pub fn delete_selected_run(&self) -> Option<Command> {
-        let record = self.history.get(self.history_selected)?;
+        let record = *self.filtered_history().get(self.history_selected)?;
         Some(Command::DeleteRun {
             id: record.id.clone(),
         })
     }
 
+    /// Export the currently selected run to `<project>/.vynx/exports/<run-id>.md`.
+    pub fn export_selected_run_markdown(&mut self) -> Result<PathBuf, String> {
+        let Some(record) = self.filtered_history().get(self.history_selected).copied() else {
+            return Err("No run selected to export".to_string());
+        };
+        let id = record.id.clone();
+        let detail = self.history_detail_text();
+        let dir = self.project.join(".vynx").join("exports");
+        std::fs::create_dir_all(&dir).map_err(|e| format!("Failed to create export dir: {e}"))?;
+        let path = dir.join(format!("{id}.md"));
+        let content = format!("# VYNX Run `{id}`\n\n{detail}\n");
+        std::fs::write(&path, content).map_err(|e| format!("Failed to write export: {e}"))?;
+        self.status_text = format!("Exported run {} to {}", short_id(&id), path.display());
+        self.record_activity(self.status_text.clone());
+        Ok(path)
+    }
+
     pub fn history_detail_text(&self) -> String {
-        let Some(record) = self.history.get(self.history_selected) else {
-            return "History is empty. Run a task in Chat or Team.".to_string();
+        let filtered = self.filtered_history();
+        let Some(record) = filtered.get(self.history_selected).copied() else {
+            return if self.history.is_empty() {
+                "History is empty. Run a task in Chat or Team.".to_string()
+            } else {
+                "No runs match the current filter.".to_string()
+            };
         };
         let mut out = format!(
             "ID: {}\nStatus: {} · {}\nProject: {}\nTask: {}\nStarted: {}\nDuration: {}\n",
@@ -1934,5 +2008,60 @@ mod tests {
         assert!(spec.task.contains("What is in src/?"), "{}", spec.task);
         assert!(spec.task.contains("There is main.rs."), "{}", spec.task);
         assert!(spec.task.ends_with("## Current Task\n\nNow add tests"));
+    }
+
+    #[test]
+    fn history_filter_and_export_markdown() {
+        let root = std::env::temp_dir().join(format!("vynx-studio-exp-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let mut state = StudioViewState::from_bundle(
+            root.clone(),
+            root.join("trust.json"),
+            Some("demo".into()),
+            (
+                ProjectConfig::default(),
+                BTreeMap::new(),
+                None,
+                TrustState::NotRequired,
+            ),
+        );
+        let mut ok_rec = RunRecord::new_pending(
+            "run-ok-1".into(),
+            RunKind::Single,
+            "Build alpha feature".into(),
+            vynx_core::ProjectRef {
+                path: root.display().to_string(),
+                name: "demo".into(),
+            },
+            None,
+            vec![],
+        );
+        ok_rec.status = RunStatus::Succeeded;
+        let mut fail_rec = ok_rec.clone();
+        fail_rec.id = "run-fail-2".into();
+        fail_rec.task = "Fix beta crash".into();
+        fail_rec.status = RunStatus::Failed;
+        state.history = vec![ok_rec, fail_rec];
+
+        assert_eq!(state.run_rows().len(), 2);
+        state.cycle_history_status(); // Succeeded
+        assert_eq!(state.history_status_label(), "Succeeded");
+        assert_eq!(state.run_rows().len(), 1);
+        state.cycle_history_status(); // Failed
+        assert_eq!(state.history_status_label(), "Failed");
+        assert_eq!(state.run_rows().len(), 1);
+        assert_eq!(state.filtered_history()[0].id, "run-fail-2");
+
+        state.cycle_history_status(); // Cancelled
+        state.cycle_history_status(); // All
+        state.set_history_query("ALPHA".into());
+        assert_eq!(state.run_rows().len(), 1);
+        assert_eq!(state.filtered_history()[0].id, "run-ok-1");
+
+        let exported = state.export_selected_run_markdown().unwrap();
+        assert!(exported.is_file());
+        let body = std::fs::read_to_string(&exported).unwrap();
+        assert!(body.contains("Build alpha feature"), "{body}");
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

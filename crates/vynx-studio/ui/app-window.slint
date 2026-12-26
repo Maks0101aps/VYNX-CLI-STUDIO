@@ -125,6 +125,8 @@ export component MainWindow inherits Window {
     in property <bool> isolated: false;
     in property <bool> history-all: false;
     in property <bool> history-show-diff: false;
+    in property <string> history-status-label: "All statuses";
+    in-out property <string> history-search: "";
     in property <int> selected-agent: 0;
     in property <int> selected-step: 0;
     in property <int> selected-run: 0;
@@ -159,6 +161,9 @@ export component MainWindow inherits Window {
     callback load-history();
     callback toggle-history-scope();
     callback toggle-history-diff();
+    callback cycle-history-status();
+    callback history-search-changed();
+    callback export-selected-run();
     callback delete-selected-run();
     callback select-run(int);
     callback prune-worktrees();
@@ -603,6 +608,22 @@ export component MainWindow inherits Window {
                                     ActionButton { label: root.history-all ? "All projects" : "This project"; button-width: 128px; button-height: 30px; clicked => { root.toggle-history-scope(); } }
                                     ActionButton { label: "Refresh"; button-width: 90px; button-height: 30px; clicked => { root.load-history(); } }
                                 }
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    Field {
+                                        search: true;
+                                        horizontal-stretch: 1;
+                                        text <=> root.history-search;
+                                        placeholder: "Filter tasks…";
+                                        edited => { root.history-search-changed(); }
+                                    }
+                                    ActionButton {
+                                        label: root.history-status-label;
+                                        button-width: 96px;
+                                        button-height: 30px;
+                                        clicked => { root.cycle-history-status(); }
+                                    }
+                                }
                                 ScrollView {
                                     VerticalLayout {
                                         spacing: 6px;
@@ -640,13 +661,20 @@ export component MainWindow inherits Window {
                                     Rectangle { horizontal-stretch: 1; }
                                     ActionButton {
                                         label: root.history-show-diff ? "Hide diff" : "Show diff";
-                                        button-width: 110px;
+                                        button-width: 100px;
                                         button-height: 28px;
                                         clicked => { root.toggle-history-diff(); }
                                     }
                                     ActionButton {
+                                        label: "Export .md";
+                                        button-width: 96px;
+                                        button-height: 28px;
+                                        enabled: root.runs.length > 0;
+                                        clicked => { root.export-selected-run(); }
+                                    }
+                                    ActionButton {
                                         label: "Delete";
-                                        button-width: 82px;
+                                        button-width: 78px;
                                         button-height: 28px;
                                         enabled: root.runs.length > 0 && !root.busy;
                                         clicked => { root.delete-selected-run(); }

@@ -148,6 +148,7 @@ fn sync_window(window: &MainWindow, state: &StudioViewState) {
     window.set_isolated(state.isolated);
     window.set_history_all(state.history_all_projects);
     window.set_history_show_diff(state.history_show_diff);
+    window.set_history_status_label(SharedString::from(state.history_status_label()));
     window.set_selected_agent(
         state
             .selected_agent
@@ -680,6 +681,38 @@ pub fn run(project_arg: Option<PathBuf>) -> Result<(), slint::PlatformError> {
         window.on_toggle_history_diff(move || {
             with_ui_state(|st| st.toggle_history_diff());
             if let Some(window) = weak_for_diff.upgrade() {
+                sync_from_storage(&window);
+            }
+        });
+    }
+    {
+        let weak_for_status = window.as_weak();
+        window.on_cycle_history_status(move || {
+            with_ui_state(|st| st.cycle_history_status());
+            if let Some(window) = weak_for_status.upgrade() {
+                sync_from_storage(&window);
+            }
+        });
+    }
+    {
+        let weak_for_search = window.as_weak();
+        window.on_history_search_changed(move || {
+            if let Some(window) = weak_for_search.upgrade() {
+                let query = window.get_history_search().to_string();
+                with_ui_state(|st| st.set_history_query(query));
+                sync_from_storage(&window);
+            }
+        });
+    }
+    {
+        let weak_for_export = window.as_weak();
+        window.on_export_selected_run(move || {
+            with_ui_state(|st| {
+                if let Err(err) = st.export_selected_run_markdown() {
+                    st.status_text = err;
+                }
+            });
+            if let Some(window) = weak_for_export.upgrade() {
                 sync_from_storage(&window);
             }
         });
