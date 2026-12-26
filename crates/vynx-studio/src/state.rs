@@ -178,6 +178,7 @@ pub struct StudioViewState {
     pub history: Vec<RunRecord>,
     pub history_all_projects: bool,
     pub history_selected: usize,
+    pub history_show_diff: bool,
     pub usage_rows: Vec<UsageRow>,
     pub quota_rows: Vec<QuotaRow>,
     pub quotas_requested: bool,
@@ -277,6 +278,7 @@ impl StudioViewState {
             history: Vec::new(),
             history_all_projects: false,
             history_selected: 0,
+            history_show_diff: false,
             usage_rows: Vec::new(),
             quota_rows: default_quota_rows(),
             quotas_requested: false,
@@ -773,6 +775,10 @@ impl StudioViewState {
         Command::PruneWorktrees
     }
 
+    pub fn toggle_history_diff(&mut self) {
+        self.history_show_diff = !self.history_show_diff;
+    }
+
     pub fn history_detail_text(&self) -> String {
         let Some(record) = self.history.get(self.history_selected) else {
             return "History is empty. Run a task in Chat or Team.".to_string();
@@ -822,6 +828,16 @@ impl StudioViewState {
                         .join(", "),
                 );
                 out.push('\n');
+            }
+            if self.history_show_diff
+                && let Some(diff) = &step.diff
+                && !diff.trim().is_empty()
+            {
+                out.push_str("\n--- diff ---\n");
+                out.push_str(diff);
+                if !diff.ends_with('\n') {
+                    out.push('\n');
+                }
             }
         }
         if let Some(merge) = &record.merge {
@@ -1785,5 +1801,39 @@ mod tests {
         assert_eq!(state.quota_rows[1].state_label, "unavailable");
         assert!(state.quota_rows[1].summary.is_empty());
         assert_eq!(state.quota_rows[1].detail, "not logged in");
+    }
+
+    #[test]
+    fn history_diff_toggle_shows_and_hides_step_diffs() {
+        let mut state = empty_state();
+        let mut step = vynx_core::StepRecord::new_pending(
+            1,
+            "builder",
+            ProviderId::Codex,
+            AccessMode::WorkspaceWrite,
+            None,
+        );
+        step.status = RunStatus::Succeeded;
+        step.diff = Some("diff --git a/a.rs b/a.rs\n+fn hello() {}\n".into());
+        let record = RunRecord::new_pending(
+            "run-diff-1".into(),
+            RunKind::Single,
+            "add hello".into(),
+            vynx_core::ProjectRef {
+                path: "/p".into(),
+                name: "p".into(),
+            },
+            None,
+            vec![step],
+        );
+        state.history = vec![record];
+        assert!(!state.history_show_diff);
+        assert!(!state.history_detail_text().contains("+fn hello() {}"));
+
+        state.toggle_history_diff();
+        assert!(state.history_show_diff);
+        let with_diff = state.history_detail_text();
+        assert!(with_diff.contains("--- diff ---"), "{with_diff}");
+        assert!(with_diff.contains("+fn hello() {}"), "{with_diff}");
     }
 }

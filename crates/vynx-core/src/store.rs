@@ -127,6 +127,17 @@ impl RunStore {
         }
     }
 
+    /// Delete a saved run directory and its logs by ID.
+    pub fn delete(&self, id: &str) -> Result<(), VynxError> {
+        validate_run_id(id)?;
+        let dir = self.run_dir(id);
+        if !dir.is_dir() {
+            return Err(VynxError::RunNotFound { id: id.to_string() });
+        }
+        std::fs::remove_dir_all(&dir)?;
+        Ok(())
+    }
+
     /// All runs, newest first. Corrupted directories are skipped so a single
     /// broken record does not break the entire history.
     pub fn list(&self) -> Result<Vec<RunRecord>, VynxError> {
@@ -298,5 +309,28 @@ mod tests {
         let id = new_run_id();
         validate_run_id(&id).unwrap();
         assert_eq!(id.len(), 15 + 1 + 6);
+    }
+
+    #[test]
+    fn delete_removes_run_and_rejects_invalid_or_missing_ids() {
+        let store = temp_store("delete");
+        let record = sample_record("run-del-1", "2026-01-01T00:00:00.000Z");
+        store.create(&record).unwrap();
+        assert!(store.load("run-del-1").is_ok());
+
+        store.delete("run-del-1").unwrap();
+        assert!(matches!(
+            store.load("run-del-1"),
+            Err(VynxError::RunNotFound { .. })
+        ));
+        assert!(matches!(
+            store.delete("run-del-1"),
+            Err(VynxError::RunNotFound { .. })
+        ));
+        assert!(matches!(
+            store.delete("../escape"),
+            Err(VynxError::InvalidRunId { .. })
+        ));
+        std::fs::remove_dir_all(store.root()).unwrap();
     }
 }

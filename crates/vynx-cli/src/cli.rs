@@ -352,6 +352,17 @@ pub struct HistoryListArgs {
 pub enum HistoryCommand {
     /// Show detailed info for a single run: steps, responses, files, logs
     Show(HistoryShowArgs),
+    /// Delete a saved run and its logs by ID
+    Delete(HistoryDeleteArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct HistoryDeleteArgs {
+    /// Run ID to delete (e.g. 20261225-143012-a1b2c3)
+    pub id: String,
+    /// Output deletion result as JSON
+    #[arg(long)]
+    pub json: bool,
 }
 
 #[derive(Debug, Args)]

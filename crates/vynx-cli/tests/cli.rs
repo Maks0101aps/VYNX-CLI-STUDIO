@@ -4070,3 +4070,35 @@ fn config_show_and_path_report_effective_merged_settings() {
     assert!(body.contains("project-codex-model"), "{body}");
     assert!(body.contains("/global/codex"), "{body}");
 }
+
+#[test]
+fn history_delete_removes_record_and_rejects_missing_or_invalid_id() {
+    let env = TestEnv::new("history-delete");
+    env.set_project_config(&fake_config(json!({})));
+    let project = env.project_arg();
+
+    let out = env.run(&[
+        "run",
+        "--agent",
+        "codex",
+        "--project",
+        &project,
+        "--json",
+        "temporary run",
+    ]);
+    assert_eq!(out.status.code(), Some(0), "{}", describe(&out));
+    let record = stdout_record(&out);
+
+    let out = env.run(&["history", "delete", &record.id, "--json"]);
+    assert_eq!(out.status.code(), Some(0), "{}", describe(&out));
+    assert_eq!(stdout_json(&out)["deleted"], json!(record.id));
+
+    // Record is gone: deleting or showing again fails with RunNotFound.
+    let out = env.run(&["history", "show", &record.id]);
+    assert_eq!(out.status.code(), Some(1), "{}", describe(&out));
+    assert!(stderr(&out).contains("run not found"), "{}", stderr(&out));
+
+    let out = env.run(&["history", "delete", "../escape"]);
+    assert_eq!(out.status.code(), Some(1), "{}", describe(&out));
+    assert!(stderr(&out).contains("invalid run ID"), "{}", stderr(&out));
+}

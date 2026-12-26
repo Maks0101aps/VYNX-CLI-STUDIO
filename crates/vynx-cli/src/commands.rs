@@ -972,8 +972,23 @@ fn cmd_config_show(args: ConfigQueryArgs) -> Result<i32, VynxError> {
 fn cmd_history(args: HistoryArgs) -> Result<i32, VynxError> {
     match args.command {
         Some(HistoryCommand::Show(show)) => cmd_history_show(show),
+        Some(HistoryCommand::Delete(del)) => cmd_history_delete(del),
         None => cmd_history_list(args.list),
     }
+}
+
+fn cmd_history_delete(args: HistoryDeleteArgs) -> Result<i32, VynxError> {
+    let store = RunStore::from_env();
+    store.delete(&args.id)?;
+    if args.json {
+        let payload = serde_json::json!({
+            "deleted": args.id,
+        });
+        println!("{}", serde_json::to_string_pretty(&payload)?);
+    } else {
+        println!("Deleted run {}", args.id);
+    }
+    Ok(0)
 }
 
 fn cmd_history_list(args: HistoryListArgs) -> Result<i32, VynxError> {

@@ -96,7 +96,7 @@ export component MainWindow inherits Window {
     callback search();
     callback new-chat();
 
-    in property <string> app-version: "0.4.2";
+    in property <string> app-version: "0.4.3";
     in property <string> project-path: "";
     in property <string> project-name: "";
     in property <string> trust-label: "";
@@ -124,6 +124,7 @@ export component MainWindow inherits Window {
     in property <bool> parallel: false;
     in property <bool> isolated: false;
     in property <bool> history-all: false;
+    in property <bool> history-show-diff: false;
     in property <int> selected-agent: 0;
     in property <int> selected-step: 0;
     in property <int> selected-run: 0;
@@ -157,6 +158,7 @@ export component MainWindow inherits Window {
     callback revoke-trust();
     callback load-history();
     callback toggle-history-scope();
+    callback toggle-history-diff();
     callback select-run(int);
     callback prune-worktrees();
     callback run-access-check();
@@ -630,6 +632,18 @@ export component MainWindow inherits Window {
                             horizontal-stretch: 1;
                             VerticalLayout {
                                 padding: 14px;
+                                spacing: 8px;
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    Text { text: "RUN DETAILS"; color: Theme.muted; font-size: 11px; font-weight: 600; vertical-alignment: center; }
+                                    Rectangle { horizontal-stretch: 1; }
+                                    ActionButton {
+                                        label: root.history-show-diff ? "Hide diff" : "Show diff";
+                                        button-width: 110px;
+                                        button-height: 28px;
+                                        clicked => { root.toggle-history-diff(); }
+                                    }
+                                }
                                 ScrollView {
                                     VerticalLayout {
                                         Text { text: root.history-detail; color: Theme.text; font-size: 12px; wrap: word-wrap; }

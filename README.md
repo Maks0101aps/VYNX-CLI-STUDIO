@@ -1,4 +1,4 @@
-# VYNX 0.4.2
+# VYNX 0.4.3
 
 Open CMD, PowerShell, Windows Terminal, or Bash in your project directory and run `vynx` (or `vynx menu`). This launches the full-screen VYNX TUI built on **Ratatui + Crossterm** with arrow-key navigation. All classic subcommands remain available for automation and scripting.
 
@@ -16,6 +16,11 @@ Open CMD, PowerShell, Windows Terminal, or Bash in your project directory and ru
 | `vynx team run --parallel "Task"` | Run independent team steps in parallel, each in its own worktree |
 | `vynx worktrees prune` | Remove orphaned worktrees and temporary `vynx-*` branches |
 | `vynx-studio` / `vynx-studio --project <path>` | Graphical VYNX Studio on Slint with 9 sections |
+
+## What's New in 0.4.3 — History Cleanup & Studio Diff Viewer
+
+- **`vynx history delete <ID> [--json]`**: safely delete a saved run and its step logs (with strict run-ID validation against path traversal).
+- **VYNX Studio History Diff Toggle**: toggle **Show diff / Hide diff** in the Run History detail panel to inspect saved worktree step diffs directly inside Studio.
 
 ## What's New in 0.4.2 — Effective Config Inspection
 
@@ -73,7 +78,7 @@ VYNX is a Rust core, CLI/TUI, and desktop Studio that orchestrates already-insta
 
 VYNX does **not** call provider APIs directly, does **not** store logins, tokens, or API keys, and does **not** bypass limits. Authentication, billing, and rate limits remain inside the official CLIs and provider accounts.
 
-> Status: `0.4.2` includes the core + CLI/TUI, shared `vynx-app` controller, graphical `vynx-studio` on Slint with all 9 sections, Antigravity CLI support, official CLI quota queries, and `vynx config` inspection.
+> Status: `0.4.3` includes the core + CLI/TUI, shared `vynx-app` controller, graphical `vynx-studio` on Slint with all 9 sections (including inline worktree diff viewing), Antigravity CLI support, official CLI quota queries, `vynx config` inspection, and `vynx history delete`.
 
 ---
 
@@ -241,6 +246,7 @@ vynx team run [--project <PATH>] [TASK]
 ```text
 vynx history [--project <PATH>] [--limit <N>] [--json]
 vynx history show <ID> [--json] [--final] [--diff]
+vynx history delete <ID> [--json]
 ```
 
 - `history` — list runs newest first (default limit 20);

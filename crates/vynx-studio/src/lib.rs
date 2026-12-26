@@ -147,6 +147,7 @@ fn sync_window(window: &MainWindow, state: &StudioViewState) {
     window.set_parallel(state.parallel);
     window.set_isolated(state.isolated);
     window.set_history_all(state.history_all_projects);
+    window.set_history_show_diff(state.history_show_diff);
     window.set_selected_agent(
         state
             .selected_agent
@@ -670,6 +671,15 @@ pub fn run(project_arg: Option<PathBuf>) -> Result<(), slint::PlatformError> {
                 send_command(&sender, cmd);
             }
             if let Some(window) = weak_for_scope.upgrade() {
+                sync_from_storage(&window);
+            }
+        });
+    }
+    {
+        let weak_for_diff = window.as_weak();
+        window.on_toggle_history_diff(move || {
+            with_ui_state(|st| st.toggle_history_diff());
+            if let Some(window) = weak_for_diff.upgrade() {
                 sync_from_storage(&window);
             }
         });
