@@ -194,6 +194,14 @@ impl Controller {
                                     let _ = events.send(AppEvent::HistoryLoaded { project, outcome });
                                 });
                             }
+                            Command::DeleteRun { id } => {
+                                let store = ctx.store.clone();
+                                let events = event_tx.clone();
+                                tokio::task::spawn_blocking(move || {
+                                    let outcome = store.delete(&id).map_err(|e| e.to_string());
+                                    let _ = events.send(AppEvent::RunDeleted { id, outcome });
+                                });
+                            }
                             Command::PruneWorktrees => {
                                 let store = ctx.store.clone();
                                 let events = event_tx.clone();

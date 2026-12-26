@@ -974,8 +974,30 @@ fn cmd_history(args: HistoryArgs) -> Result<i32, VynxError> {
         Some(HistoryCommand::Show(show)) => cmd_history_show(show),
         Some(HistoryCommand::Delete(del)) => cmd_history_delete(del),
         Some(HistoryCommand::Export(exp)) => cmd_history_export(exp),
+        Some(HistoryCommand::Prune(prune)) => cmd_history_prune(prune),
         None => cmd_history_list(args.list),
     }
+}
+
+fn cmd_history_prune(args: HistoryPruneArgs) -> Result<i32, VynxError> {
+    let store = RunStore::from_env();
+    let deleted = store.prune(args.keep)?;
+    if args.json {
+        let payload = serde_json::json!({
+            "kept": args.keep,
+            "deleted": deleted,
+        });
+        println!("{}", serde_json::to_string_pretty(&payload)?);
+    } else if deleted.is_empty() {
+        println!("Nothing to prune (keeping up to {} runs).", args.keep);
+    } else {
+        println!(
+            "Pruned {} old run(s) (kept newest {}).",
+            deleted.len(),
+            args.keep
+        );
+    }
+    Ok(0)
 }
 
 fn cmd_history_export(args: HistoryExportArgs) -> Result<i32, VynxError> {
@@ -1112,7 +1134,12 @@ fn cmd_history_list(args: HistoryListArgs) -> Result<i32, VynxError> {
         let target: RunStatus = status.into();
         records.retain(|record| record.status == target);
     }
-    if let Some(query) = args.search.as_deref().map(str::trim).filter(|q| !q.is_empty()) {
+    if let Some(query) = args
+        .search
+        .as_deref()
+        .map(str::trim)
+        .filter(|q| !q.is_empty())
+    {
         let needle = query.to_ascii_lowercase();
         records.retain(|record| {
             record.task.to_ascii_lowercase().contains(&needle)

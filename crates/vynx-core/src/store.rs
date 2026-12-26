@@ -138,6 +138,17 @@ impl RunStore {
         Ok(())
     }
 
+    /// Keep the `keep` newest runs and delete older run directories, returning deleted IDs.
+    pub fn prune(&self, keep: usize) -> Result<Vec<String>, VynxError> {
+        let records = self.list()?;
+        let mut deleted = Vec::new();
+        for record in records.into_iter().skip(keep) {
+            self.delete(&record.id)?;
+            deleted.push(record.id);
+        }
+        Ok(deleted)
+    }
+
     /// All runs, newest first. Corrupted directories are skipped so a single
     /// broken record does not break the entire history.
     pub fn list(&self) -> Result<Vec<RunRecord>, VynxError> {
@@ -331,6 +342,27 @@ mod tests {
             store.delete("../escape"),
             Err(VynxError::InvalidRunId { .. })
         ));
+        std::fs::remove_dir_all(store.root()).unwrap();
+    }
+
+    #[test]
+    fn prune_keeps_newest_runs_and_deletes_older() {
+        let store = temp_store("prune");
+        store
+            .create(&sample_record("run-1", "2026-01-01T00:00:00.000Z"))
+            .unwrap();
+        store
+            .create(&sample_record("run-2", "2026-01-02T00:00:00.000Z"))
+            .unwrap();
+        store
+            .create(&sample_record("run-3", "2026-01-03T00:00:00.000Z"))
+            .unwrap();
+
+        let deleted = store.prune(1).unwrap();
+        assert_eq!(deleted, vec!["run-2".to_string(), "run-1".to_string()]);
+        let remaining = store.list().unwrap();
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].id, "run-3");
         std::fs::remove_dir_all(store.root()).unwrap();
     }
 }

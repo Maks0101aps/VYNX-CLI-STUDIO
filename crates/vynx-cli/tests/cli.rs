@@ -4170,3 +4170,38 @@ fn history_filter_by_status_search_and_export_markdown() {
     let saved = fs::read_to_string(&export_path).unwrap();
     assert_eq!(saved, md);
 }
+
+#[test]
+fn history_prune_keeps_newest_and_deletes_older() {
+    let env = TestEnv::new("history-prune");
+    env.set_project_config(&fake_config(json!({})));
+    let project = env.project_arg();
+
+    let mut ids = Vec::new();
+    for label in ["first", "second", "third"] {
+        let out = env.run(&[
+            "run",
+            "--agent",
+            "codex",
+            "--project",
+            &project,
+            "--json",
+            label,
+        ]);
+        assert_eq!(out.status.code(), Some(0), "{}", describe(&out));
+        ids.push(stdout_record(&out).id);
+        std::thread::sleep(Duration::from_millis(15));
+    }
+
+    let out = env.run(&["history", "prune", "--keep", "1", "--json"]);
+    assert_eq!(out.status.code(), Some(0), "{}", describe(&out));
+    let payload = stdout_json(&out);
+    assert_eq!(payload["kept"], json!(1));
+    assert_eq!(payload["deleted"].as_array().unwrap().len(), 2);
+
+    let list_out = env.run(&["history", "--json"]);
+    assert_eq!(list_out.status.code(), Some(0), "{}", describe(&list_out));
+    let remaining = stdout_json(&list_out);
+    assert_eq!(remaining.as_array().unwrap().len(), 1);
+    assert_eq!(remaining[0]["id"], json!(ids[2]));
+}

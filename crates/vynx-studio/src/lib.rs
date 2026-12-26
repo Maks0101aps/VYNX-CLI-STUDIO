@@ -685,6 +685,19 @@ pub fn run(project_arg: Option<PathBuf>) -> Result<(), slint::PlatformError> {
         });
     }
     {
+        let weak_for_delete = window.as_weak();
+        let sender = sender.clone();
+        window.on_delete_selected_run(move || {
+            let cmd = with_ui_state(|st| st.delete_selected_run()).flatten();
+            if let Some(cmd) = cmd {
+                send_command(&sender, cmd);
+            }
+            if let Some(window) = weak_for_delete.upgrade() {
+                sync_from_storage(&window);
+            }
+        });
+    }
+    {
         let weak_for_run = window.as_weak();
         window.on_select_run(move |index| {
             with_ui_state(|st| st.history_selected = index.max(0) as usize);

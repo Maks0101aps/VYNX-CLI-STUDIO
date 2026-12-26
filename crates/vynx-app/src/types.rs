@@ -134,6 +134,8 @@ pub enum Command {
         project: Option<PathBuf>,
         limit: usize,
     },
+    /// Delete a saved run directory and its logs by ID.
+    DeleteRun { id: String },
     /// Remove orphaned worktrees and temporary branches.
     PruneWorktrees,
     /// Cancel active runs and stop the controller loop. Running tasks finish
@@ -205,6 +207,10 @@ pub enum AppEvent {
     QuotaUpdated {
         provider: ProviderId,
         outcome: Result<QuotaReport, String>,
+    },
+    RunDeleted {
+        id: String,
+        outcome: Result<(), String>,
     },
 }
 

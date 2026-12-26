@@ -2052,6 +2052,13 @@ impl App {
                 };
                 self.quotas.insert(provider, view);
             }
+            AppEvent::RunDeleted { id, outcome } => match outcome {
+                Ok(()) => {
+                    self.reload_history();
+                    self.toast(format!("Deleted run {id}"), false);
+                }
+                Err(err) => self.toast(format!("Failed to delete run {id}: {err}"), true),
+            },
         }
     }
 

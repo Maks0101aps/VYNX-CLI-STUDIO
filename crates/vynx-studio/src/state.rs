@@ -779,6 +779,13 @@ impl StudioViewState {
         self.history_show_diff = !self.history_show_diff;
     }
 
+    pub fn delete_selected_run(&self) -> Option<Command> {
+        let record = self.history.get(self.history_selected)?;
+        Some(Command::DeleteRun {
+            id: record.id.clone(),
+        })
+    }
+
     pub fn history_detail_text(&self) -> String {
         let Some(record) = self.history.get(self.history_selected) else {
             return "History is empty. Run a task in Chat or Team.".to_string();
@@ -1130,6 +1137,17 @@ impl StudioViewState {
                     }
                 }
             }
+            AppEvent::RunDeleted { id, outcome } => match outcome {
+                Ok(()) => {
+                    self.history.retain(|record| &record.id != id);
+                    if self.history_selected >= self.history.len() {
+                        self.history_selected = self.history.len().saturating_sub(1);
+                    }
+                    self.recompute_usage();
+                    self.status_text = format!("Deleted run {}", short_id(id));
+                }
+                Err(err) => self.status_text = format!("Failed to delete run: {err}"),
+            },
             _ => {}
         }
         if previous != self.status_text && !matches!(event, AppEvent::ProbeFinished(_)) {
@@ -1835,5 +1853,48 @@ mod tests {
         let with_diff = state.history_detail_text();
         assert!(with_diff.contains("--- diff ---"), "{with_diff}");
         assert!(with_diff.contains("+fn hello() {}"), "{with_diff}");
+    }
+
+    #[test]
+    fn delete_selected_run_command_and_event() {
+        let mut state = empty_state();
+        assert!(state.delete_selected_run().is_none());
+
+        state.history = vec![
+            RunRecord::new_pending(
+                "run-a".into(),
+                RunKind::Single,
+                "first".into(),
+                vynx_core::ProjectRef {
+                    path: "/p".into(),
+                    name: "p".into(),
+                },
+                None,
+                vec![],
+            ),
+            RunRecord::new_pending(
+                "run-b".into(),
+                RunKind::Single,
+                "second".into(),
+                vynx_core::ProjectRef {
+                    path: "/p".into(),
+                    name: "p".into(),
+                },
+                None,
+                vec![],
+            ),
+        ];
+        state.history_selected = 1;
+        let cmd = state.delete_selected_run();
+        assert!(matches!(cmd, Some(Command::DeleteRun { ref id }) if id == "run-b"));
+
+        state.apply_event(&AppEvent::RunDeleted {
+            id: "run-b".into(),
+            outcome: Ok(()),
+        });
+        assert_eq!(state.history.len(), 1);
+        assert_eq!(state.history[0].id, "run-a");
+        assert_eq!(state.history_selected, 0);
+        assert!(state.status_text.contains("Deleted run"));
     }
 }

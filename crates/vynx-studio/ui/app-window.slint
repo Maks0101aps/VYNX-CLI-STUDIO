@@ -96,7 +96,7 @@ export component MainWindow inherits Window {
     callback search();
     callback new-chat();
 
-    in property <string> app-version: "0.4.4";
+    in property <string> app-version: "0.4.5";
     in property <string> project-path: "";
     in property <string> project-name: "";
     in property <string> trust-label: "";
@@ -159,6 +159,7 @@ export component MainWindow inherits Window {
     callback load-history();
     callback toggle-history-scope();
     callback toggle-history-diff();
+    callback delete-selected-run();
     callback select-run(int);
     callback prune-worktrees();
     callback run-access-check();
@@ -642,6 +643,13 @@ export component MainWindow inherits Window {
                                         button-width: 110px;
                                         button-height: 28px;
                                         clicked => { root.toggle-history-diff(); }
+                                    }
+                                    ActionButton {
+                                        label: "Delete";
+                                        button-width: 82px;
+                                        button-height: 28px;
+                                        enabled: root.runs.length > 0 && !root.busy;
+                                        clicked => { root.delete-selected-run(); }
                                     }
                                 }
                                 ScrollView {

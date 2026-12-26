@@ -383,6 +383,18 @@ pub enum HistoryCommand {
     Delete(HistoryDeleteArgs),
     /// Export a saved run as a Markdown report
     Export(HistoryExportArgs),
+    /// Keep only the N most recent runs and delete older history records
+    Prune(HistoryPruneArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct HistoryPruneArgs {
+    /// Number of newest runs to keep
+    #[arg(long, value_name = "N")]
+    pub keep: usize,
+    /// Output pruned run IDs as JSON
+    #[arg(long)]
+    pub json: bool,
 }
 
 #[derive(Debug, Args)]
