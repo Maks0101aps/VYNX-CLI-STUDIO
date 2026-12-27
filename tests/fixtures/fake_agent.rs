@@ -194,6 +194,11 @@ fn main() -> ExitCode {
             .any(|pair| pair[0] == "--chat-mode" && pair[1] == "code"),
         "cline" => !args.iter().any(|arg| arg == "-p"),
         "goose" => env::var("GOOSE_MODE").ok().as_deref() != Some("chat"),
+        "vibe" => {
+            args.windows(2)
+                .any(|pair| pair[0] == "--agent" && pair[1] == "accept-edits")
+                || args.iter().any(|arg| arg == "--auto-approve")
+        }
         _ => false,
     };
     let provider_key = provider.to_uppercase();
@@ -240,6 +245,7 @@ fn main() -> ExitCode {
         "aider" => emit_aider(&args, written_file.as_deref()),
         "cline" => emit_cline(&args, written_file.as_deref()),
         "goose" => emit_goose(&args, written_file.as_deref()),
+        "vibe" => emit_vibe(&args, written_file.as_deref()),
         other => {
             eprintln!("fake agent: unknown provider {other}");
             return ExitCode::from(2);
@@ -267,6 +273,7 @@ fn emit_missing_answer(provider: &str) {
         "aider" => println!(""),
         "cline" => println!("{{\"type\":\"say\",\"say\":\"completion_result\",\"text\":\"\"}}"),
         "goose" => println!("{{\"messages\":[]}}"),
+        "vibe" => println!("{{\"response\":\"\"}}"),
         "opencode" => {
             println!("{{\"type\":\"step_start\",\"part\":{{\"type\":\"step-start\"}}}}");
             println!(
@@ -485,6 +492,18 @@ fn emit_goose(args: &[String], written_file: Option<&str>) {
     }
     println!(
         "{{\"messages\":[{{\"role\":\"assistant\",\"content\":[{{\"type\":\"text\",\"text\":{}}}]}}],\"usage\":{{\"input_tokens\":45,\"output_tokens\":16}}}}",
+        json_string(&answer)
+    );
+}
+
+fn emit_vibe(args: &[String], written_file: Option<&str>) {
+    let prompt = antigravity_prompt(args);
+    let answer = format!("FAKE vibe response. Task: {prompt}");
+    if let Some(path) = written_file {
+        eprintln!("fake note: vibe modified file {path}");
+    }
+    println!(
+        "{{\"response\":{},\"usage\":{{\"prompt_tokens\":52,\"completion_tokens\":17}}}}",
         json_string(&answer)
     );
 }

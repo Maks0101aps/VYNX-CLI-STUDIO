@@ -2,6 +2,11 @@
 
 All notable changes to VYNX are documented in this file.
 
+## [0.5.0.1.8] - 2026-12-27
+
+### Added
+- **Mistral Vibe CLI provider (`vibe`)**: added `ProviderId::Vibe` (with `mistral`, `mistral-vibe` aliases), `VibeAdapter` (`--output json`, `--agent plan | accept-edits` / `--auto-approve`, `--model`, `--prompt`), JSON response/usage parser, TUI presets (`devstral-2`, `devstral-small-2`, `mistral-large-latest`), Studio UI integration, and end-to-end tests.
+
 ## [0.5.0.1.7] - 2026-12-27
 
 ### Added

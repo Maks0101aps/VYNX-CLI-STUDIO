@@ -808,6 +808,7 @@ fn login_hint_for(p: ProviderId) -> &'static str {
         ProviderId::Aider => "set OPENAI_API_KEY, ANTHROPIC_API_KEY, or provider key for `aider`",
         ProviderId::Cline => "run `cline auth` or set your provider API key",
         ProviderId::Goose => "run `goose configure` to set up your provider and API key",
+        ProviderId::Vibe => "run `vibe` to configure or set MISTRAL_API_KEY",
     }
 }
 

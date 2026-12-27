@@ -205,6 +205,9 @@ pub enum AgentArg {
     /// Block Goose AI agent CLI (`goose`).
     #[value(alias = "goose-cli", alias = "block-goose")]
     Goose,
+    /// Mistral Vibe coding CLI (`vibe`).
+    #[value(alias = "mistral", alias = "mistral-vibe")]
+    Vibe,
 }
 
 impl From<AgentArg> for ProviderId {
@@ -222,6 +225,7 @@ impl From<AgentArg> for ProviderId {
             AgentArg::Aider => ProviderId::Aider,
             AgentArg::Cline => ProviderId::Cline,
             AgentArg::Goose => ProviderId::Goose,
+            AgentArg::Vibe => ProviderId::Vibe,
         }
     }
 }

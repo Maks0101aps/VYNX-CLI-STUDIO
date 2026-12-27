@@ -43,10 +43,13 @@ pub enum ProviderId {
     /// Block Goose AI agent CLI (`goose`).
     #[serde(alias = "goose-cli", alias = "block-goose")]
     Goose,
+    /// Mistral Vibe coding CLI (`vibe`).
+    #[serde(alias = "mistral", alias = "mistral-vibe")]
+    Vibe,
 }
 
 impl ProviderId {
-    pub const ALL: [ProviderId; 12] = [
+    pub const ALL: [ProviderId; 13] = [
         ProviderId::Codex,
         ProviderId::Antigravity,
         ProviderId::Opencode,
@@ -59,6 +62,7 @@ impl ProviderId {
         ProviderId::Aider,
         ProviderId::Cline,
         ProviderId::Goose,
+        ProviderId::Vibe,
     ];
 
     /// Default command name and string representation in configs.
@@ -76,6 +80,7 @@ impl ProviderId {
             ProviderId::Aider => "aider",
             ProviderId::Cline => "cline",
             ProviderId::Goose => "goose",
+            ProviderId::Vibe => "vibe",
         }
     }
 
@@ -94,6 +99,7 @@ impl ProviderId {
             ProviderId::Aider => "aider",
             ProviderId::Cline => "cline",
             ProviderId::Goose => "goose",
+            ProviderId::Vibe => "vibe",
         }
     }
 
@@ -112,6 +118,7 @@ impl ProviderId {
             ProviderId::Aider => "Aider",
             ProviderId::Cline => "Cline",
             ProviderId::Goose => "Goose",
+            ProviderId::Vibe => "Mistral Vibe",
         }
     }
 }
@@ -141,8 +148,9 @@ impl FromStr for ProviderId {
             "aider" | "aider-chat" => Ok(ProviderId::Aider),
             "cline" | "cline-cli" => Ok(ProviderId::Cline),
             "goose" | "goose-cli" | "block-goose" => Ok(ProviderId::Goose),
+            "vibe" | "mistral" | "mistral-vibe" => Ok(ProviderId::Vibe),
             other => Err(format!(
-                "unknown agent '{other}' (expected codex, antigravity, opencode, claude, workbuddy, zcode, kimi, qwen, copilot, aider, cline, or goose)"
+                "unknown agent '{other}' (expected codex, antigravity, opencode, claude, workbuddy, zcode, kimi, qwen, copilot, aider, cline, goose, or vibe)"
             )),
         }
     }

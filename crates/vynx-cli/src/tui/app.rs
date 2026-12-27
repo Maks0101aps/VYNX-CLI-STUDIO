@@ -225,6 +225,9 @@ impl ModelPicker {
                 ProviderId::Goose => {
                     "model ID for `goose` (e.g. claude-sonnet-4-6, gpt-5)".into()
                 }
+                ProviderId::Vibe => {
+                    "Mistral model ID for `vibe` (e.g. devstral-2, mistral-large-latest)".into()
+                }
             },
             value: None,
             manual: true,
@@ -282,6 +285,9 @@ impl ModelPicker {
             }
             ProviderId::Goose => {
                 "Model IDs supported by Goose CLI (`goose run --model`, configured via `goose configure`)."
+            }
+            ProviderId::Vibe => {
+                "Model IDs supported by Mistral Vibe CLI (`vibe --model`, e.g. devstral-2)."
             }
         }
     }
@@ -374,6 +380,11 @@ fn presets_for(provider: ProviderId) -> &'static [(&'static str, &'static str)] 
             ("claude-sonnet-4-6", "Claude Sonnet 4.6 · via Goose"),
             ("gpt-5", "GPT-5 · via Goose"),
             ("gemini-2.5-pro", "Gemini 2.5 Pro · via Goose"),
+        ],
+        ProviderId::Vibe => &[
+            ("devstral-2", "Devstral 2 · flagship Mistral coding model"),
+            ("devstral-small-2", "Devstral Small 2 · fast coding model"),
+            ("mistral-large-latest", "Mistral Large · general reasoning"),
         ],
     }
 }

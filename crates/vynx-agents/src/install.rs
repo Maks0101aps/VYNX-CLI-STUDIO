@@ -37,6 +37,7 @@ pub fn package(provider: ProviderId) -> &'static str {
         ProviderId::Aider => "aider-chat",
         ProviderId::Cline => "cline",
         ProviderId::Goose => "block/goose",
+        ProviderId::Vibe => "mistral-vibe",
     }
 }
 
@@ -135,6 +136,7 @@ fn login_command_in(base: &Path, provider: ProviderId) -> Option<String> {
         ProviderId::Aider => "",
         ProviderId::Cline => " auth",
         ProviderId::Goose => " configure",
+        ProviderId::Vibe => "",
         ProviderId::Antigravity => unreachable!("antigravity handled above"),
     };
     Some(shell_command(&launcher, args))
@@ -173,6 +175,12 @@ fn npm_command(provider: ProviderId, prefix: &Path) -> Result<Command, String> {
     if provider == ProviderId::Goose {
         return Err(
             "Goose is distributed as a native binary: install from https://block.github.io/goose/docs/getting-started/installation."
+                .into(),
+        );
+    }
+    if provider == ProviderId::Vibe {
+        return Err(
+            "Mistral Vibe is installed via Python: run `uv tool install mistral-vibe` or `pip install mistral-vibe`."
                 .into(),
         );
     }
