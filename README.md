@@ -1,4 +1,4 @@
-# VYNX 0.5.0.1.9
+# VYNX 0.5.0.1.10
 
 Open CMD, PowerShell, Windows Terminal, or Bash in your project directory and run `vynx` (or `vynx menu`). This launches the full-screen VYNX TUI built on **Ratatui + Crossterm** with arrow-key navigation. All classic subcommands remain available for automation and scripting.
 
@@ -186,6 +186,7 @@ Sign in using each CLI's own command — VYNX never stores credentials:
 | Goose | `goose configure` |
 | Mistral Vibe | run `vibe` or set `MISTRAL_API_KEY` |
 | Roo Code | run `roo` or set your provider API key |
+| Kilo Code | `kilocode auth` |
 
 ---
 

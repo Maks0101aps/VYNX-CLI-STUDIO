@@ -5,6 +5,16 @@ All notable changes to VYNX are documented in this file.
 ## [0.5.0.1.9] - 2026-12-27
 
 ### Added
+- **Cursor Agent CLI provider (`cursor` / `cursor-agent`)**: added `ProviderId::Cursor` (with `cursor-agent`, `cursor-cli` aliases), `CursorAdapter` (`--print`, `--output-format json`, `--mode plan` / `--force`, `--model`, `-- <task>`), JSON result/usage/cost parser, TUI presets (`sonnet-4`, `gpt-5`, `composer-1`), Studio UI integration, and end-to-end tests.
+
+## [0.5.0.1.10] - 2026-12-27
+
+### Added
+- **Kilo Code CLI provider (`kilo` / `kilocode`)**: added `ProviderId::Kilo` (with `kilocode`, `kilo-code` aliases), `KiloAdapter` (`kilocode run --json`, `--mode ask | code`, `--auto`, `--model`, `-- <task>`), NDJSON event/usage/cost parser, npm installer metadata (`@kilocode/cli`), TUI presets, Studio UI integration, and end-to-end tests.
+
+## [0.5.0.1.9] - 2026-12-27
+
+### Added
 - **Roo Code CLI provider (`roo`)**: added `ProviderId::Roo` (with `roo-code`, `roocode` aliases), `RooAdapter` (`--print --json`, `--mode architect | code`, `--yolo`, `--model`, `--prompt`), JSON result/usage/cost parser, npm installer metadata (`@quantum-ai/roo-code-cli`), TUI presets, Studio UI integration, and end-to-end tests.
 
 ## [0.5.0.1.8] - 2026-12-27

@@ -28,6 +28,7 @@ fn provider_to_arg(provider: ProviderId) -> AgentArg {
         ProviderId::Goose => AgentArg::Goose,
         ProviderId::Vibe => AgentArg::Vibe,
         ProviderId::Roo => AgentArg::Roo,
+        ProviderId::Kilo => AgentArg::Kilo,
     }
 }
 

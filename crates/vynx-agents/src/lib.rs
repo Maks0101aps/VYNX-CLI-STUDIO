@@ -14,6 +14,7 @@ pub mod codex;
 pub mod copilot;
 pub mod goose;
 pub mod install;
+pub mod kilo;
 pub mod kimi;
 pub mod opencode;
 pub mod parser;
@@ -39,6 +40,7 @@ pub use cline::ClineAdapter;
 pub use codex::CodexAdapter;
 pub use copilot::CopilotAdapter;
 pub use goose::GooseAdapter;
+pub use kilo::KiloAdapter;
 pub use kimi::KimiAdapter;
 pub use opencode::OpenCodeAdapter;
 pub use parser::{AgentEvent, OutputParser, ParseOutcome, strip_ansi};
@@ -67,6 +69,7 @@ static CLINE: ClineAdapter = ClineAdapter;
 static GOOSE: GooseAdapter = GooseAdapter;
 static VIBE: VibeAdapter = VibeAdapter;
 static ROO: RooAdapter = RooAdapter;
+static KILO: KiloAdapter = KiloAdapter;
 
 /// Adapter for the selected provider.
 pub fn adapter_for(provider: ProviderId) -> &'static dyn AgentAdapter {
@@ -85,5 +88,6 @@ pub fn adapter_for(provider: ProviderId) -> &'static dyn AgentAdapter {
         ProviderId::Goose => &GOOSE,
         ProviderId::Vibe => &VIBE,
         ProviderId::Roo => &ROO,
+        ProviderId::Kilo => &KILO,
     }
 }

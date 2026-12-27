@@ -61,6 +61,7 @@ pub fn provider_color(provider: ProviderId) -> Color {
         ProviderId::Goose => Color::Rgb(251, 146, 60),
         ProviderId::Vibe => Color::Rgb(249, 115, 22),
         ProviderId::Roo => Color::Rgb(168, 85, 247),
+        ProviderId::Kilo => Color::Rgb(250, 204, 21),
     }
 }
 

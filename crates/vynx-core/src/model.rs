@@ -49,10 +49,13 @@ pub enum ProviderId {
     /// Roo Code CLI (`roo`).
     #[serde(alias = "roo-code", alias = "roocode")]
     Roo,
+    /// Kilo Code CLI (`kilocode`).
+    #[serde(alias = "kilocode", alias = "kilo-code")]
+    Kilo,
 }
 
 impl ProviderId {
-    pub const ALL: [ProviderId; 14] = [
+    pub const ALL: [ProviderId; 15] = [
         ProviderId::Codex,
         ProviderId::Antigravity,
         ProviderId::Opencode,
@@ -67,6 +70,7 @@ impl ProviderId {
         ProviderId::Goose,
         ProviderId::Vibe,
         ProviderId::Roo,
+        ProviderId::Kilo,
     ];
 
     /// Default command name and string representation in configs.
@@ -86,6 +90,7 @@ impl ProviderId {
             ProviderId::Goose => "goose",
             ProviderId::Vibe => "vibe",
             ProviderId::Roo => "roo",
+            ProviderId::Kilo => "kilo",
         }
     }
 
@@ -106,6 +111,7 @@ impl ProviderId {
             ProviderId::Goose => "goose",
             ProviderId::Vibe => "vibe",
             ProviderId::Roo => "roo",
+            ProviderId::Kilo => "kilocode",
         }
     }
 
@@ -126,6 +132,7 @@ impl ProviderId {
             ProviderId::Goose => "Goose",
             ProviderId::Vibe => "Mistral Vibe",
             ProviderId::Roo => "Roo Code",
+            ProviderId::Kilo => "Kilo Code",
         }
     }
 }
@@ -157,8 +164,9 @@ impl FromStr for ProviderId {
             "goose" | "goose-cli" | "block-goose" => Ok(ProviderId::Goose),
             "vibe" | "mistral" | "mistral-vibe" => Ok(ProviderId::Vibe),
             "roo" | "roo-code" | "roocode" => Ok(ProviderId::Roo),
+            "kilo" | "kilocode" | "kilo-code" => Ok(ProviderId::Kilo),
             other => Err(format!(
-                "unknown agent '{other}' (expected codex, antigravity, opencode, claude, workbuddy, zcode, kimi, qwen, copilot, aider, cline, goose, vibe, or roo)"
+                "unknown agent '{other}' (expected codex, antigravity, opencode, claude, workbuddy, zcode, kimi, qwen, copilot, aider, cline, goose, vibe, roo, or kilo)"
             )),
         }
     }

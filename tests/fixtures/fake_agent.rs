@@ -200,6 +200,7 @@ fn main() -> ExitCode {
                 || args.iter().any(|arg| arg == "--auto-approve")
         }
         "roo" => args.windows(2).any(|pair| pair == ["--mode", "code"]),
+        "kilo" => args.windows(2).any(|pair| pair == ["--mode", "code"]),
         _ => false,
     };
     let provider_key = provider.to_uppercase();
@@ -248,6 +249,7 @@ fn main() -> ExitCode {
         "goose" => emit_goose(&args, written_file.as_deref()),
         "vibe" => emit_vibe(&args, written_file.as_deref()),
         "roo" => emit_roo(&args, written_file.as_deref()),
+        "kilo" => emit_kilo(&args, written_file.as_deref()),
         other => {
             eprintln!("fake agent: unknown provider {other}");
             return ExitCode::from(2);
@@ -277,6 +279,7 @@ fn emit_missing_answer(provider: &str) {
         "goose" => println!("{{\"messages\":[]}}"),
         "vibe" => println!("{{\"response\":\"\"}}"),
         "roo" => println!("{{\"result\":\"\"}}"),
+        "kilo" => println!("{{\"type\":\"say\",\"say\":\"completion_result\",\"text\":\"\"}}"),
         "opencode" => {
             println!("{{\"type\":\"step_start\",\"part\":{{\"type\":\"step-start\"}}}}");
             println!(
@@ -519,6 +522,19 @@ fn emit_roo(args: &[String], written_file: Option<&str>) {
     }
     println!(
         "{{\"result\":{},\"cost_usd\":0.0019,\"usage\":{{\"input_tokens\":72,\"output_tokens\":24}}}}",
+        json_string(&answer)
+    );
+}
+
+fn emit_kilo(args: &[String], written_file: Option<&str>) {
+    let prompt = opencode_prompt(args);
+    let answer = format!("FAKE kilo response. Task: {prompt}");
+    if let Some(path) = written_file {
+        eprintln!("fake note: kilo modified file {path}");
+    }
+    println!("{{\"type\":\"tool\",\"tool\":\"apply_diff\"}}");
+    println!(
+        "{{\"type\":\"say\",\"say\":\"completion_result\",\"text\":{},\"tokensIn\":95,\"tokensOut\":32,\"cost\":0.0028}}",
         json_string(&answer)
     );
 }

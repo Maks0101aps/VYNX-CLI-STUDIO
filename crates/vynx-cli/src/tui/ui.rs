@@ -810,6 +810,7 @@ fn login_hint_for(p: ProviderId) -> &'static str {
         ProviderId::Goose => "run `goose configure` to set up your provider and API key",
         ProviderId::Vibe => "run `vibe` to configure or set MISTRAL_API_KEY",
         ProviderId::Roo => "configure `roo` or set your provider API key",
+        ProviderId::Kilo => "run `kilocode auth` and sign in with your Kilo Code account",
     }
 }
 

@@ -211,6 +211,9 @@ pub enum AgentArg {
     /// Roo Code CLI (`roo`).
     #[value(alias = "roo-code", alias = "roocode")]
     Roo,
+    /// Kilo Code CLI (`kilocode`).
+    #[value(alias = "kilocode", alias = "kilo-code")]
+    Kilo,
 }
 
 impl From<AgentArg> for ProviderId {
@@ -230,6 +233,7 @@ impl From<AgentArg> for ProviderId {
             AgentArg::Goose => ProviderId::Goose,
             AgentArg::Vibe => ProviderId::Vibe,
             AgentArg::Roo => ProviderId::Roo,
+            AgentArg::Kilo => ProviderId::Kilo,
         }
     }
 }

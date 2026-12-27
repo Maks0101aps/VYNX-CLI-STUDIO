@@ -229,6 +229,9 @@ impl ModelPicker {
                 ProviderId::Roo => {
                     "model ID for `roo` (e.g. anthropic/claude-sonnet-4-6, openai/gpt-5)".into()
                 }
+                ProviderId::Kilo => {
+                    "provider/model ID for `kilocode` (e.g. anthropic/claude-sonnet-4.6)".into()
+                }
             },
             value: None,
             manual: true,
@@ -292,6 +295,9 @@ impl ModelPicker {
             }
             ProviderId::Roo => {
                 "Model IDs supported by Roo Code CLI (`roo --model`, e.g. anthropic/claude-sonnet-4-6)."
+            }
+            ProviderId::Kilo => {
+                "Model IDs supported by Kilo Code CLI (`kilocode run --model`, e.g. anthropic/claude-sonnet-4.6)."
             }
         }
     }
@@ -397,6 +403,14 @@ fn presets_for(provider: ProviderId) -> &'static [(&'static str, &'static str)] 
             ),
             ("openai/gpt-5", "GPT-5 · via Roo Code"),
             ("google/gemini-2.5-pro", "Gemini 2.5 Pro · via Roo Code"),
+        ],
+        ProviderId::Kilo => &[
+            (
+                "anthropic/claude-sonnet-4.6",
+                "Claude Sonnet 4.6 · via Kilo Code",
+            ),
+            ("openai/gpt-5.4-mini", "GPT-5.4 Mini · via Kilo Code"),
+            ("google/gemini-2.5-pro", "Gemini 2.5 Pro · via Kilo Code"),
         ],
     }
 }

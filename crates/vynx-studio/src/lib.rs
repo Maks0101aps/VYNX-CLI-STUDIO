@@ -275,6 +275,7 @@ fn sync_editors(window: &MainWindow, state: &StudioViewState) {
     window.set_model_goose(SharedString::from(models[11].model.clone()));
     window.set_model_vibe(SharedString::from(models[12].model.clone()));
     window.set_model_roo(SharedString::from(models[13].model.clone()));
+    window.set_model_kilo(SharedString::from(models[14].model.clone()));
 }
 
 fn sync_from_storage(window: &MainWindow) {
@@ -677,6 +678,7 @@ pub fn run(project_arg: Option<PathBuf>) -> Result<(), slint::PlatformError> {
                 window.get_model_goose().to_string(),
                 window.get_model_vibe().to_string(),
                 window.get_model_roo().to_string(),
+                window.get_model_kilo().to_string(),
             ];
             let cmd = with_ui_state(|st| {
                 let access = st.selected_default_access();
