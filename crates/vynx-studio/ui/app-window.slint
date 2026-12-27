@@ -1,0 +1,1061 @@
+import { Palette, ScrollView } from "std-widgets.slint";
+import { DownloadButton, ActionButton, Panel, Field, Tag, Theme, Label, Note, Hit, Divider, TabButton, Tool } from "theme.slint";
+
+import { Icon, Icons, AgentIcon, Mark } from "icons.slint";
+import { Conversation, Composer, Message } from "conversation.slint";
+export { Message }
+
+export struct SearchResult {
+    title: string,
+    tab: int,
+    index: int,
+}
+
+export struct AgentCard {
+    key: string,
+    title: string,
+    state-label: string,
+    state-color: color,
+    detail: string,
+    login-hint: string,
+    available: bool,
+    checking: bool,
+    installing: bool,
+    install-error: string,
+    package: string,
+    custom-binary: bool,
+}
+
+export struct StepCard {
+    index: int,
+    name: string,
+    agent: string,
+    access: string,
+    status: string,
+    status-color: color,
+    answer: string,
+}
+
+export struct RunCard {
+    id: string,
+    task: string,
+    status: string,
+    status-color: color,
+    mode: string,
+    duration: string,
+}
+
+export struct UsageCard {
+    provider: string,
+    calls: string,
+    input: string,
+    output: string,
+    cost: string,
+}
+
+export struct QuotaCard {
+    provider: string,
+    state-label: string,
+    state-color: color,
+    summary: string,
+    detail: string,
+}
+
+export struct NavItem {
+    index: int,
+    label: string,
+    active: bool,
+}
+
+export component MainWindow inherits Window {
+    title: "VYNX Studio";
+    preferred-width: 1290px;
+    preferred-height: 790px;
+    min-width: 940px;
+    min-height: 620px;
+    background: Theme.canvas;
+    default-font-family: "Segoe UI";
+    default-font-size: 13px;
+    // Track the actual viewport independently of the layout's preferred size.
+    private property <length> view-width: 1290px;
+    private property <length> view-height: 790px;
+    changed width => { view-width = self.width; }
+    changed height => { view-height = self.height; }
+    changed tab => { Theme.hint = ""; if (tab != 1) { step-detail = false; } }
+    private property <bool> step-detail;
+    private property <bool> show-step: step-detail && tab == 1 && selected-step < team-steps.length;
+    private property <bool> collapsed;
+    private property <bool> hide-details;
+    private property <bool> workspace: tab == 0 || tab == 1;
+    private property <bool> show-details: workspace && !hide-details;
+    private property <bool> sidebar: !collapsed && (!show-details || root.view-width >= 1080px);
+    in-out property <string> search-text;
+    in property <[SearchResult]> results;
+    in property <[string]> activity;
+    in property <bool> team-running;
+    callback search();
+    callback new-chat();
+
+    in property <string> app-version: "0.5.0";
+    in property <string> project-path: "";
+    in property <string> project-name: "";
+    in property <string> trust-label: "";
+    in property <color> trust-color: #fbbf24;
+    in property <string> trust-detail: "";
+    in property <bool> trust-can-grant: false;
+    in property <bool> trust-can-revoke: false;
+    in property <string> status-text: "Loading…";
+    in property <string> active-run-label: "";
+    in property <bool> busy: false;
+    in property <[NavItem]> nav: [];
+    in property <[AgentCard]> agents: [];
+    in property <[StepCard]> team-steps: [];
+    in property <[RunCard]> runs: [];
+    in property <[UsageCard]> usage-rows: [];
+    in property <[QuotaCard]> quota-rows: [];
+    in property <[Message]> messages;
+    in property <[Message]> team-messages;
+    in property <string> history-detail: "";
+    in property <string> access-result: "";
+    in property <string> merge-label: "auto";
+    in property <string> default-access-label: "read-only";
+    in property <string> jobs-label: "2";
+    in property <bool> dirty-config: false;
+    in property <bool> parallel: false;
+    in property <bool> isolated: false;
+    in property <bool> history-all: false;
+    in property <bool> history-show-diff: false;
+    in property <string> history-status-label: "All statuses";
+    in-out property <string> history-search: "";
+    in property <int> selected-agent: 0;
+    in property <int> selected-step: 0;
+    in property <int> selected-run: 0;
+    in-out property <int> tab: 0;
+    in-out property <string> prompt-text: "";
+    in-out property <string> chat-model: "";
+    in-out property <string> team-task: "";
+    in-out property <string> project-input: "";
+    in-out property <string> model-codex: "";
+    in-out property <string> model-antigravity: "";
+    in-out property <string> model-opencode: "";
+    in-out property <string> model-claude: "";
+    in-out property <int> default-access-index: 0;
+
+    callback select-tab(int);
+    callback refresh-probes();
+    callback refresh-quotas();
+    callback install(int);
+    in property <bool> installing;
+    in property <bool> missing;
+    callback select-agent(int);
+    callback send-prompt();
+    callback cancel-run();
+    callback toggle-isolated();
+    callback start-team();
+    callback cancel-step(int);
+    callback select-step(int);
+    callback toggle-parallel();
+    callback cycle-merge();
+    callback cycle-access();
+    callback cycle-team-step-agent(int);
+    callback cycle-team-step-access(int);
+    callback add-team-step();
+    callback remove-team-step(int);
+    callback save-settings();
+    callback grant-trust();
+    callback revoke-trust();
+    callback load-history();
+    callback toggle-history-scope();
+    callback toggle-history-diff();
+    callback cycle-history-status();
+    callback history-search-changed();
+    callback export-selected-run();
+    callback delete-selected-run();
+    callback select-run(int);
+    callback prune-worktrees();
+    callback run-access-check();
+    callback switch-project();
+
+    init => {
+        Palette.color-scheme = ColorScheme.dark;
+    }
+
+    VerticalLayout {
+        HorizontalLayout {
+            vertical-stretch: 1;
+            Rectangle {
+                width: 44px;
+                background: Theme.sidebar;
+                VerticalLayout {
+                    padding-left: 7px; padding-right: 7px;
+                    padding-top: 10px; padding-bottom: 8px; spacing: 7px;
+                    HorizontalLayout { alignment: center; Mark {} }
+                    Rectangle { height: 6px; }
+                    Tool {
+                        glyph: Icons.left; icon-size: 17px; size: 30px;
+                        hint: root.sidebar ? "Hide sidebar" : "Show sidebar";
+                        clicked => {
+                            if (root.sidebar) { root.collapsed = true; }
+                            else {
+                                root.collapsed = false;
+                                if (root.view-width < 1080px) { root.hide-details = true; }
+                            }
+                        }
+                    }
+                    for i in [0, 1, 4, 6] : Tool {
+                        glyph: Icons.nav(i); size: 30px; icon-size: 17px;
+                        hint: root.nav[i].label; active: root.tab == i;
+                        clicked => { root.select-tab(i); }
+                    }
+                    HorizontalLayout { alignment: center; Divider { width: 22px; background: #343439; } }
+                    for i in [2, 7, 8] : Tool {
+                        glyph: Icons.nav(i); size: 30px; icon-size: 17px;
+                        hint: root.nav[i].label; active: root.tab == i;
+                        clicked => { root.select-tab(i); }
+                    }
+                    Rectangle { vertical-stretch: 1; }
+                    Tool {
+                        glyph: Icons.shield; size: 30px; icon-size: 17px;
+                        tint: root.trust-can-grant ? root.trust-color : Theme.muted;
+                        hint: root.nav[5].label; active: root.tab == 5;
+                        clicked => { root.select-tab(5); }
+                    }
+                    Tool {
+                        glyph: Icons.gear; size: 30px; icon-size: 17px;
+                        hint: root.nav[3].label; active: root.tab == 3;
+                        clicked => { root.select-tab(3); }
+                    }
+                }
+            }
+            Rectangle { width: 1px; background: #303035; }
+            if root.sidebar : Rectangle {
+                width: root.view-width < 1200px ? 228px : 241px;
+                background: Theme.sidebar;
+                VerticalLayout {
+                    padding-left: 10px; padding-right: 10px;
+                    spacing: 6px;
+                    HorizontalLayout {
+                        height: 40px; padding-top: 5px; padding-bottom: 5px; padding-left: 7px; spacing: 5px;
+                        Label { text: "VYNX Studio"; font-size: 13px; font-weight: 600; horizontal-stretch: 1; }
+                        Tool { glyph: Icons.plus; hint: "New chat"; enabled: !root.busy; clicked => { root.new-chat(); } }
+                    }
+                    Field {
+                        search: true; text <=> root.search-text; placeholder: "Search tasks and sections";
+                        edited => { root.search(); }
+                    }
+                    if root.search-text != "" : ScrollView {
+                        viewport-width: self.visible-width;
+                        VerticalLayout {
+                            alignment: start; spacing: 3px;
+                            if root.results.length == 0 : Note { text: "Nothing found"; height: 40px; horizontal-alignment: center; }
+                            for result in root.results : Rectangle {
+                                height: 36px; border-radius: 7px;
+                                background: result-hit.has-hover ? #393939 : transparent;
+                                HorizontalLayout {
+                                    padding-left: 7px; spacing: 8px;
+                                    Icon { glyph: Icons.nav(result.tab); }
+                                    Label { text: result.title; horizontal-stretch: 1; }
+                                }
+                                result-hit := Hit {
+                                    hint: result.title;
+                                    clicked => {
+                                        if (result.index >= 0) {
+                                            if (result.tab == 4) { root.select-run(result.index); }
+                                            else if (!root.busy) { root.select-agent(result.index); }
+                                        }
+                                        root.select-tab(result.tab);
+                                        root.search-text = "";
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if root.search-text == "" : VerticalLayout {
+                        spacing: 5px;
+                        HorizontalLayout {
+                            height: 33px; padding-left: 7px;
+                            Note { text: "Project"; font-weight: 600; horizontal-stretch: 1; }
+                            Tool { glyph: Icons.folder; size: 26px; hint: "Switch project"; clicked => { root.select-tab(8); } }
+                        }
+                        Rectangle {
+                            height: 32px; border-radius: 6px;
+                            background: project-hit.has-hover ? #303035 : #252529;
+                            border-color: #343439; border-width: 1px;
+                            HorizontalLayout {
+                                padding-left: 9px; padding-right: 8px; spacing: 8px;
+                                Icon { glyph: Icons.folder; tint: Theme.accent; }
+                                Label { text: root.project-name; font-weight: 600; horizontal-stretch: 1; }
+                                Icon { glyph: Icons.next; size: 13px; }
+                            }
+                            project-hit := Hit { hint: root.project-path; clicked => { root.select-tab(8); } }
+                        }
+                        for i in [0,1] : Rectangle {
+                            height: 32px; border-radius: 6px;
+                            background: root.tab == i ? #303035 : nav-hit.has-hover ? #29292e : transparent;
+                            HorizontalLayout {
+                                padding-left: 12px; spacing: 9px;
+                                Icon { glyph: Icons.nav(i); size: 16px; tint: root.tab == i ? #fff : Theme.muted; }
+                                Label { text: i == 0 ? "Agent chat" : root.nav[i].label; font-weight: root.tab == i ? 600 : 400; horizontal-stretch: 1; }
+                            }
+                            nav-hit := Hit { hint: root.nav[i].label; clicked => { root.select-tab(i); } }
+                        }
+                        Rectangle { height: 6px; }
+                        Divider { background: #303035; }
+                        HorizontalLayout {
+                            height: 32px; padding-left: 7px;
+                            Note { text: root.history-all ? "All projects" : "Recent tasks"; font-weight: 600; horizontal-stretch: 1; }
+                            Tool { glyph: Icons.history; size: 26px; hint: "Open history"; clicked => { root.select-tab(4); } }
+                        }
+                        ScrollView {
+                            vertical-stretch: 1;
+                            viewport-width: self.visible-width;
+                            VerticalLayout {
+                                alignment: start; spacing: 3px;
+                                if root.runs.length == 0 : Note { text: "Your tasks will appear here"; height: 30px; horizontal-alignment: center; }
+                                for i in min(root.runs.length, 10) : Rectangle {
+                                    height: 51px; border-radius: 8px;
+                                    background: root.tab == 4 && root.selected-run == i ? #343439 : recent.has-hover ? #353535 : transparent;
+                                    VerticalLayout {
+                                        padding: 8px; spacing: 3px;
+                                        Label { text: root.runs[i].task; }
+                                        HorizontalLayout {
+                                            spacing: 6px;
+                                            Rectangle { width: 6px; Rectangle { width: 6px; height: 6px; border-radius: 3px; background: root.runs[i].status-color; } }
+                                            Note { text: root.runs[i].status; font-size: 11px; horizontal-stretch: 1; }
+                                            Note { text: root.runs[i].duration; font-size: 11px; }
+                                        }
+                                    }
+                                    recent := Hit {
+                                        hint: root.runs[i].task;
+                                        clicked => { root.select-run(i); root.select-tab(4); }
+                                    }
+                                }
+                            }
+                        }
+                        Divider { background: #303035; }
+                        HorizontalLayout {
+                            height: 30px; padding-left: 7px;
+                            Note { text: "CLI Agents"; font-weight: 500; horizontal-stretch: 1; }
+                            Tool { glyph: Icons.download; size: 26px; hint: "Install and update CLIs"; clicked => { root.select-tab(2); } }
+                            Tool { glyph: Icons.refresh; enabled: !root.installing; size: 26px; hint: "Refresh CLI status"; clicked => { root.refresh-probes(); } }
+                        }
+                        for agent[i] in root.agents : Rectangle {
+                            height: 36px; border-radius: 6px;
+                            background: root.tab == 0 && root.selected-agent == i ? #303035 : agent-hit.has-hover ? #333 : transparent;
+                            agent-hit := Hit {
+                                enabled: !root.busy; hint: agent.state-label;
+                                clicked => { root.select-agent(i); root.select-tab(0); }
+                            }
+                            HorizontalLayout {
+                                padding-left: 8px; padding-right: 5px; spacing: 7px;
+                                padding-top: 5px; padding-bottom: 5px;
+                                AgentIcon { agent: agent.title; size: 17px; }
+                                Label { text: agent.title; font-weight: 500; horizontal-stretch: 1; }
+                                if (agent.available && !agent.installing) || agent.checking : HorizontalLayout {
+                                    horizontal-stretch: 0; spacing: 6px; padding-right: 5px;
+                                    Note { text: agent.checking ? "Checking" : "Ready"; font-size: 11px; }
+                                    Rectangle { width: 6px; Rectangle { width: 6px; height: 6px; border-radius: 3px; background: agent.state-color; } }
+                                }
+                                if (!agent.available && !agent.checking) || agent.installing : DownloadButton {
+                                    working: agent.installing;
+                                    enabled: !root.busy && !root.installing && !agent.checking;
+                                    hint: "Install " + agent.package + "@latest from npm for VYNX";
+                                    clicked => { root.install(i); }
+                                }
+                            }
+                        }
+                        Rectangle { height: 4px; }
+                    }
+                }
+            }
+            Rectangle { width: 1px; background: #2e2e33; }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                HorizontalLayout {
+                    height: 36px; padding-top: 5px; padding-left: 8px; padding-right: 9px; spacing: 5px;
+                    TabButton {
+                        label: "Chat"; glyph: Icons.chat; active: root.tab == 0;
+                        clicked => { root.select-tab(0); }
+                    }
+                    TabButton {
+                        label: "Team"; glyph: Icons.team; active: root.tab == 1;
+                        clicked => { root.select-tab(1); }
+                    }
+                    if !root.workspace : TabButton {
+                        label: root.nav[root.tab].label; glyph: Icons.nav(root.tab);
+                        active: true;
+                    }
+                    Tool { glyph: Icons.plus; hint: "New chat"; enabled: !root.busy; clicked => { root.new-chat(); } }
+                    Rectangle { horizontal-stretch: 1; }
+                    if root.busy : ActionButton {
+                        label: "Stop"; button-width: 100px; button-height: 28px;
+                        clicked => { root.cancel-run(); }
+                    }
+                    if root.workspace : Tool {
+                        glyph: Icons.right; icon-size: 17px;
+                        hint: root.show-details ? "Hide details" : "Show details";
+                        clicked => { root.hide-details = !root.hide-details; }
+                    }
+                }
+                Divider {}
+                if root.workspace : VerticalLayout {
+                    vertical-stretch: 1;
+                    padding-left: 16px;
+                    padding-right: 16px;
+                    Conversation {
+                        vertical-stretch: 1;
+                        messages: root.tab == 0 ? root.messages : root.team-messages;
+                        team: root.tab == 1; busy: root.busy;
+                        suggest(prompt) => {
+                            if (root.tab == 0) { root.prompt-text = prompt; }
+                            else { root.team-task = prompt; }
+                            if (root.tab == 0) { chat-input.focus(); } else { team-input.focus(); }
+                        }
+                    }
+                    if root.busy : HorizontalLayout {
+                        height: 39px; spacing: 7px;
+                        Icon { glyph: Icons.pulse; tint: Theme.accent; }
+                        Note { text: root.active-run-label; horizontal-stretch: 1; }
+                    }
+                    if root.tab == 1 : HorizontalLayout {
+                        height: 45px; padding-top: 8px; padding-bottom: 8px; spacing: 6px;
+                        if root.parallel : ActionButton {
+                            label: "Merge: " + root.merge-label;
+                            button-width: 192px; button-height: 29px;
+                            enabled: !root.busy; clicked => { root.cycle-merge(); }
+                        }
+                        if root.parallel && root.view-width > 1200px : Note { text: "Jobs: " + root.jobs-label; }
+                        Rectangle { horizontal-stretch: 1; }
+                        ActionButton {
+                            label: "Prune worktrees"; button-width: 144px; button-height: 29px;
+                            enabled: !root.busy; clicked => { root.prune-worktrees(); }
+                        }
+                    }
+                    if root.tab == 0 : HorizontalLayout {
+                        height: 34px; spacing: 8px;
+                        Text { text: "Session model"; color: Theme.muted; font-size: 12px; vertical-alignment: center; }
+                        Field { horizontal-stretch: 1; text <=> root.chat-model; placeholder: "default from config / CLI (auto)"; }
+                    }
+                    Rectangle {
+                        height: 98px;
+                        chat-input := Composer {
+                            visible: root.tab == 0;
+                            busy: root.busy; installing: root.installing;
+                            text <=> root.prompt-text;
+                            isolated: root.isolated;
+                            agent: root.agents[root.selected-agent].title;
+                            names: [root.agents[0].title, root.agents[1].title, root.agents[2].title, root.agents[3].title];
+                            select(i) => { root.select-agent(i); }
+                            toggle => { root.toggle-isolated(); }
+                            submit => { root.send-prompt(); }
+                            stop => { root.cancel-run(); }
+                        }
+                        team-input := Composer {
+                            visible: root.tab == 1;
+                            team: true; busy: root.busy; installing: root.installing;
+                            text <=> root.team-task;
+                            parallel: root.parallel;
+                            toggle => { root.toggle-parallel(); }
+                            submit => { root.start-team(); }
+                            stop => { root.cancel-run(); }
+                        }
+                    }
+                    HorizontalLayout {
+                        height: 35px; padding-left: 8px; padding-right: 8px; spacing: 6px;
+                        Icon { glyph: Icons.folder; size: 14px; }
+                        Note { text: root.project-name; horizontal-stretch: 1; font-size: 11px; }
+                        Rectangle {
+                            width: 172px;
+                            HorizontalLayout {
+                                alignment: end; spacing: 6px;
+                                Icon { glyph: Icons.shield; size: 14px; tint: root.trust-can-grant ? root.trust-color : Theme.muted; }
+                                Text {
+                                    text: root.trust-can-grant ? "Review permissions" : root.tab == 1 ? "Role-based access" : root.default-access-label;
+                                    font-size: 12px; color: permissions.has-hover ? Theme.text : Theme.muted;
+                                    vertical-alignment: center;
+                                }
+                            }
+                            permissions := Hit { hint: root.trust-label; clicked => { root.select-tab(5); } }
+                        }
+                    }
+                }
+                if !root.workspace : VerticalLayout {
+                    vertical-stretch: 1;
+                    padding: 18px;
+                    spacing: 16px;
+                    Label { text: root.nav[root.tab].label; font-weight: 600; font-size: 20px; height: 32px; }
+                    // ── 2. CLI Diagnostics ──
+                    if root.tab == 2 : VerticalLayout {
+                        vertical-stretch: 1;
+                        spacing: 12px;
+                        HorizontalLayout {
+                            height: 30px; spacing: 8px;
+                            Note { text: "Official npm packages  ·  latest"; horizontal-stretch: 1; }
+                            ActionButton {
+                                label: "Check versions"; button-width: 144px; button-height: 30px;
+                                enabled: !root.installing; clicked => { root.refresh-probes(); }
+                            }
+                            if root.missing || root.installing : ActionButton {
+                                label: root.installing ? "Installing…" : "Install missing";
+                                primary: true; button-width: 175px; button-height: 30px;
+                                enabled: !root.busy && !root.installing && !root.agents[0].checking && !root.agents[1].checking && !root.agents[2].checking;
+                                clicked => { root.install(-1); }
+                            }
+                        }
+                        ScrollView {
+                            viewport-width: self.visible-width;
+                            vertical-stretch: 1;
+                            VerticalLayout {
+                                alignment: start;
+                                spacing: 10px;
+                                for card[idx] in root.agents : Panel {
+                                    VerticalLayout {
+                                        padding: 14px; spacing: 7px;
+                                        HorizontalLayout {
+                                            height: 26px; spacing: 10px;
+                                            AgentIcon { agent: card.title; size: 18px; }
+                                            Text { text: card.title; vertical-alignment: center; color: Theme.text; font-size: 14px; font-weight: 600; }
+                                            Note { text: card.package; horizontal-stretch: 1; }
+                                            if !card.installing : Note { text: card.state-label; color: card.state-color; }
+                                            DownloadButton {
+                                                working: card.installing;
+                                                update: card.available;
+                                                enabled: !root.busy && !root.installing && !card.checking;
+                                                hint: "Install " + card.package + "@latest for VYNX";
+                                                clicked => { root.install(idx); }
+                                            }
+                                        }
+                                        if card.custom-binary : Text {
+                                            text: "A custom CLI path is configured in settings. It will keep priority after installation.";
+                                            color: Theme.accent; font-size: 12px; wrap: word-wrap;
+                                        }
+                                        if card.install-error != "" || !card.available || card.installing : Text {
+                                            text: card.installing ? "Installing and verifying version…" : card.install-error != "" ? card.install-error : card.detail;
+                                            color: card.install-error != "" ? #f59087 : Theme.muted; font-size: 12px; wrap: word-wrap;
+                                        }
+                                        if card.available && card.login-hint != "" : TextInput {
+                                            text: "Sign in  ·  " + card.login-hint;
+                                            read-only: true; single-line: false; min-width: 0px;
+                                            color: #bbbbc3; font-size: 12px; wrap: word-wrap;
+                                        }
+                                    }
+                                }
+                                Text {
+                                    text: "Codex and OpenCode require Node.js and npm; Antigravity uses its official installer. VYNX stores CLIs separately from system programs. Sign in via your terminal.";
+                                    wrap: word-wrap; color: Theme.muted; font-size: 12px;
+                                }
+                            }
+                        }
+                    }
+
+                    // ── 3. Models & Roles ──
+                    if root.tab == 3 : VerticalLayout {
+                        vertical-stretch: 1;
+                        spacing: 10px;
+                        Panel {
+                            vertical-stretch: 1;
+                            VerticalLayout {
+                                padding: 16px;
+                                spacing: 12px;
+                                Text { text: "MODELS BY PROVIDER"; color: Theme.muted; font-size: 11px; font-weight: 600; }
+                                HorizontalLayout {
+                                    spacing: 10px;
+                                    Text { text: "Codex"; width: 90px; color: Theme.text; font-size: 13px; vertical-alignment: center; }
+                                    Field { horizontal-stretch: 1; text <=> root.model-codex; placeholder: "default (auto)"; }
+                                }
+                                HorizontalLayout {
+                                    spacing: 10px;
+                                    Text { text: "Antigravity"; width: 90px; color: Theme.text; font-size: 13px; vertical-alignment: center; }
+                                    Field { horizontal-stretch: 1; text <=> root.model-antigravity; placeholder: "default (auto)"; }
+                                }
+                                HorizontalLayout {
+                                    spacing: 10px;
+                                    Text { text: "OpenCode"; width: 90px; color: Theme.text; font-size: 13px; vertical-alignment: center; }
+                                    Field { horizontal-stretch: 1; text <=> root.model-opencode; placeholder: "default (auto)"; }
+                                }
+                                HorizontalLayout {
+                                    spacing: 10px;
+                                    Text { text: "Claude Code"; width: 90px; color: Theme.text; font-size: 13px; vertical-alignment: center; }
+                                    Field { horizontal-stretch: 1; text <=> root.model-claude; placeholder: "default (auto)"; }
+                                }
+                                HorizontalLayout {
+                                    spacing: 10px;
+                                    Text { text: "Default access"; width: 170px; color: Theme.muted; font-size: 12px; vertical-alignment: center; }
+                                    ActionButton {
+                                        label: root.default-access-label;
+                                        button-width: 210px;
+                                        clicked => { root.cycle-access(); }
+                                    }
+                                    Rectangle { horizontal-stretch: 1; }
+                                }
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    Text { text: "TEAM PIPELINE"; color: Theme.muted; font-size: 11px; font-weight: 600; vertical-alignment: center; }
+                                    Rectangle { horizontal-stretch: 1; }
+                                    ActionButton { label: "+ Add step"; button-width: 110px; button-height: 26px; clicked => { root.add-team-step(); } }
+                                }
+                                ScrollView {
+                                    vertical-stretch: 1;
+                                    VerticalLayout {
+                                        spacing: 6px;
+                                        for step[idx] in root.team-steps : HorizontalLayout {
+                                            spacing: 8px;
+                                            Text { text: step.index + ". " + step.name; width: 120px; color: Theme.text; font-size: 12px; vertical-alignment: center; }
+                                            ActionButton { label: step.agent; button-width: 120px; button-height: 28px; clicked => { root.cycle-team-step-agent(idx); } }
+                                            ActionButton { label: step.access; button-width: 140px; button-height: 28px; clicked => { root.cycle-team-step-access(idx); } }
+                                            Rectangle { horizontal-stretch: 1; }
+                                            ActionButton { label: "Remove"; button-width: 78px; button-height: 28px; enabled: root.team-steps.length > 1; clicked => { root.remove-team-step(idx); } }
+                                        }
+                                    }
+                                }
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    if root.dirty-config : Tag { text: "unsaved changes"; tint: #fbbf24; }
+                                    Rectangle { horizontal-stretch: 1; }
+                                    ActionButton {
+                                        label: "Save (.vynx/config.json)";
+                                        primary: true;
+                                        button-width: 250px;
+                                        clicked => { root.save-settings(); }
+                                    }
+                                }
+                                Text {
+                                    text: "Saving checks whether the config file was modified externally. New permissions require trust confirmation.";
+                                    color: Theme.muted;
+                                    font-size: 11px;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+                    }
+
+                    // ── 4. Task History ──
+                    if root.tab == 4 : HorizontalLayout {
+                        vertical-stretch: 1;
+                        spacing: 10px;
+                        Panel {
+                            width: 276px;
+                            VerticalLayout {
+                                padding: 10px;
+                                spacing: 6px;
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    ActionButton { label: root.history-all ? "All projects" : "This project"; button-width: 128px; button-height: 30px; clicked => { root.toggle-history-scope(); } }
+                                    ActionButton { label: "Refresh"; button-width: 90px; button-height: 30px; clicked => { root.load-history(); } }
+                                }
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    Field {
+                                        search: true;
+                                        horizontal-stretch: 1;
+                                        text <=> root.history-search;
+                                        placeholder: "Filter tasks…";
+                                        edited => { root.history-search-changed(); }
+                                    }
+                                    ActionButton {
+                                        label: root.history-status-label;
+                                        button-width: 96px;
+                                        button-height: 30px;
+                                        clicked => { root.cycle-history-status(); }
+                                    }
+                                }
+                                ScrollView {
+                                    VerticalLayout {
+                                        spacing: 6px;
+                                        for run[i] in root.runs : Rectangle {
+                                            border-radius: 7px;
+                                            border-width: 1px;
+                                            border-color: root.selected-run == i ? #525252 : #353535;
+                                            background: root.selected-run == i ? #303035 : #252525;
+                                            min-height: 58px;
+                                            VerticalLayout {
+                                                padding: 8px;
+                                                spacing: 2px;
+                                                HorizontalLayout {
+                                                    Text { text: run.id; color: Theme.accent; font-size: 11px; font-weight: 600; }
+                                                    Rectangle { horizontal-stretch: 1; }
+                                                    Text { text: run.status; color: run.status-color; font-size: 11px; }
+                                                }
+                                                Text { text: run.task; color: Theme.text; font-size: 12px; wrap: word-wrap; overflow: elide; }
+                                                Text { text: run.mode + " · " + run.duration; color: Theme.muted; font-size: 10px; }
+                                            }
+                                            run-touch := TouchArea { clicked => { root.select-run(i); } }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        Panel {
+                            horizontal-stretch: 1;
+                            VerticalLayout {
+                                padding: 14px;
+                                spacing: 8px;
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    Text { text: "RUN DETAILS"; color: Theme.muted; font-size: 11px; font-weight: 600; vertical-alignment: center; }
+                                    Rectangle { horizontal-stretch: 1; }
+                                    ActionButton {
+                                        label: root.history-show-diff ? "Hide diff" : "Show diff";
+                                        button-width: 100px;
+                                        button-height: 28px;
+                                        clicked => { root.toggle-history-diff(); }
+                                    }
+                                    ActionButton {
+                                        label: "Export .md";
+                                        button-width: 96px;
+                                        button-height: 28px;
+                                        enabled: root.runs.length > 0;
+                                        clicked => { root.export-selected-run(); }
+                                    }
+                                    ActionButton {
+                                        label: "Delete";
+                                        button-width: 78px;
+                                        button-height: 28px;
+                                        enabled: root.runs.length > 0 && !root.busy;
+                                        clicked => { root.delete-selected-run(); }
+                                    }
+                                }
+                                ScrollView {
+                                    VerticalLayout {
+                                        Text { text: root.history-detail; color: Theme.text; font-size: 12px; wrap: word-wrap; }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // ── 5. Project Trust ──
+                    if root.tab == 5 : VerticalLayout {
+                        vertical-stretch: 1;
+                        spacing: 12px;
+                        Panel {
+                            VerticalLayout {
+                                padding: 22px;
+                                spacing: 10px;
+                                HorizontalLayout {
+                                    spacing: 9px;
+                                    Icon { glyph: Icons.shield; size: 20px; tint: root.trust-color; }
+                                    Text { text: root.trust-label; wrap: word-wrap; horizontal-stretch: 1; color: Theme.text; font-size: 16px; font-weight: 700; }
+                                }
+                                Text { text: root.trust-detail; color: Theme.muted; font-size: 13px; wrap: word-wrap; }
+                                if root.trust-can-grant || root.trust-can-revoke : HorizontalLayout {
+                                    spacing: 10px;
+                                    if root.trust-can-grant : ActionButton { label: "Approve current permissions"; primary: true; button-width: 250px; clicked => { root.grant-trust(); } }
+                                    if root.trust-can-revoke : ActionButton { label: "Revoke trust"; button-width: 180px; clicked => { root.revoke-trust(); } }
+                                    Rectangle { horizontal-stretch: 1; }
+                                }
+                            }
+                        }
+                        Rectangle { vertical-stretch: 1; }
+                        Text {
+                            text: "Trust is granted before running, stored locally, and never gives VYNX access to provider tokens or quotas.";
+                            color: Theme.muted;
+                            font-size: 11px;
+                            wrap: word-wrap;
+                        }
+                    }
+
+                    // ── 6. Token Usage ──
+                    if root.tab == 6 : VerticalLayout {
+                        vertical-stretch: 1;
+                        spacing: 12px;
+                        Text {
+                            text: "Data comes only from local history and only where the CLI reported counters. Gaps mean no data was reported.";
+                            color: Theme.muted;
+                            font-size: 12px;
+                            wrap: word-wrap;
+                        }
+                        Panel {
+                            VerticalLayout {
+                                padding: 14px;
+                                spacing: 8px;
+                                HorizontalLayout {
+                                    spacing: 10px;
+                                    Text { text: "Agent"; width: 120px; color: Theme.muted; font-size: 12px; font-weight: 600; }
+                                    Text { text: "Runs"; width: 90px; color: Theme.muted; font-size: 12px; font-weight: 600; }
+                                    Text { text: "Input"; width: 110px; color: Theme.muted; font-size: 12px; font-weight: 600; }
+                                    Text { text: "Output"; width: 110px; color: Theme.muted; font-size: 12px; font-weight: 600; }
+                                    Text { text: "Cost"; color: Theme.muted; font-size: 12px; font-weight: 600; }
+                                }
+                                for u in root.usage-rows : HorizontalLayout {
+                                    spacing: 10px;
+                                    Text { text: u.provider; width: 120px; color: Theme.text; font-size: 13px; }
+                                    Text { text: u.calls; width: 90px; color: Theme.text; font-size: 13px; }
+                                    Text { text: u.input; width: 110px; color: Theme.text; font-size: 13px; }
+                                    Text { text: u.output; width: 110px; color: Theme.text; font-size: 13px; }
+                                    Text { text: u.cost; color: #34d399; font-size: 13px; }
+                                }
+                                if root.usage-rows.length == 0 : Text {
+                                    text: "No token usage data yet — load history or run a task.";
+                                    color: Theme.muted;
+                                    font-size: 12px;
+                                }
+                            }
+                        }
+                        Panel {
+                            VerticalLayout {
+                                padding: 14px;
+                                spacing: 8px;
+                                Text { text: "ACCOUNT QUOTAS (VIA OFFICIAL CLIS)"; color: Theme.muted; font-size: 11px; font-weight: 600; }
+                                for q in root.quota-rows : VerticalLayout {
+                                    spacing: 2px;
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        Text { text: q.provider; width: 110px; color: Theme.text; font-size: 13px; font-weight: 600; }
+                                        Text { text: q.state-label; color: q.state-color; font-size: 12px; }
+                                        Rectangle { horizontal-stretch: 1; }
+                                    }
+                                    if q.summary != "" : Text { text: q.summary; color: Theme.text; font-size: 12px; wrap: word-wrap; }
+                                    if q.detail != "" : Text { text: q.detail; color: Theme.muted; font-size: 11px; wrap: word-wrap; }
+                                }
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            ActionButton { label: "Load history & counters"; button-width: 240px; clicked => { root.load-history(); } }
+                            ActionButton { label: "Refresh quotas"; button-width: 170px; clicked => { root.refresh-quotas(); } }
+                            Rectangle { horizontal-stretch: 1; }
+                        }
+                        Rectangle { vertical-stretch: 1; }
+                    }
+
+                    // ── 7. Access Check ──
+                    if root.tab == 7 : VerticalLayout {
+                        vertical-stretch: 1;
+                        spacing: 12px;
+                        Panel {
+                            VerticalLayout {
+                                padding: 22px;
+                                spacing: 10px;
+                                Text {
+                                    text: "This check sends one read-only request and uses a small amount of the agent's quota.";
+                                    color: Theme.text;
+                                    font-size: 13px;
+                                    wrap: word-wrap;
+                                }
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    for agent[idx] in root.agents : ActionButton {
+                                        label: agent.title;
+                                        primary: root.selected-agent == idx;
+                                        button-width: 130px;
+                                        enabled: !root.busy;
+                                        clicked => { root.select-agent(idx); }
+                                    }
+                                    Rectangle { horizontal-stretch: 1; }
+                                }
+                                HorizontalLayout {
+                                    ActionButton {
+                                        label: "Check selected agent access";
+                                        primary: true;
+                                        button-width: 300px;
+                                        enabled: !root.busy && !root.installing && root.agents[root.selected-agent].available;
+                                        clicked => { root.run-access-check(); }
+                                    }
+                                    Rectangle { horizontal-stretch: 1; }
+                                }
+                            }
+                        }
+                        Panel {
+                            vertical-stretch: 1;
+                            VerticalLayout {
+                                padding: 14px;
+                                ScrollView {
+                                    VerticalLayout {
+                                        Text { text: root.access-result == "" ? "Check result will appear here." : root.access-result; color: Theme.text; font-size: 13px; wrap: word-wrap; }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // ── 8. Switch Project ──
+                    if root.tab == 8 : VerticalLayout {
+                        vertical-stretch: 1;
+                        spacing: 12px;
+                        Panel {
+                            VerticalLayout {
+                                padding: 22px;
+                                spacing: 10px;
+                                Text { text: "Current project"; color: Theme.muted; font-size: 11px; font-weight: 600; }
+                                Text { text: root.project-path; color: Theme.text; font-size: 14px; wrap: word-wrap; }
+                                Text { text: "New project directory"; color: Theme.muted; font-size: 11px; font-weight: 600; }
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    Field { horizontal-stretch: 1; text <=> root.project-input; placeholder: "C:\\path\\to\\project"; }
+                                    ActionButton {
+                                        label: "Switch";
+                                        primary: true;
+                                        button-width: 140px;
+                                        enabled: !root.busy && !root.installing && root.project-input != "";
+                                        clicked => { root.switch-project(); }
+                                    }
+                                }
+                                Text {
+                                    text: "Switching projects is only available while idle and does not grant trust automatically.";
+                                    color: Theme.muted;
+                                    font-size: 11px;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+                        Rectangle { vertical-stretch: 1; }
+                    }
+                }
+            }
+            if root.show-details : Rectangle { width: 1px; background: Theme.line; }
+            if root.show-details : VerticalLayout {
+                width: clamp(root.view-width * 0.305, 315px, 510px);
+                HorizontalLayout {
+                    height: 36px; padding-top: 5px; padding-left: 8px; padding-right: 8px;
+                    TabButton { glyph: Icons.layers; label: "Team steps"; active: true; clicked => { root.select-tab(1); } }
+                    Rectangle { horizontal-stretch: 1; }
+                    Tool { glyph: Icons.sliders; hint: "Models & roles"; clicked => { root.select-tab(3); } }
+                }
+                Divider {}
+                VerticalLayout {
+                    height: clamp(root.view-height * 0.39, 284px, 364px);
+                    padding: 14px;
+                    spacing: 10px;
+                    HorizontalLayout {
+                        height: 24px; spacing: 8px;
+                        Note { text: root.parallel ? "Parallel" : "Role chain"; font-weight: 600; horizontal-stretch: 1; }
+                        Note { text: "Steps: " + root.team-steps.length; }
+                    }
+                    ScrollView {
+                        viewport-width: self.visible-width;
+                        vertical-stretch: 1;
+                        VerticalLayout {
+                            alignment: start;
+                            spacing: 5px;
+                            for step[i] in root.team-steps : Rectangle {
+                                height: 54px; border-radius: 6px;
+                                background: step-area.has-hover ? #222226 : root.tab == 1 && root.selected-step == i ? #202024 : transparent;
+                                if i + 1 < root.team-steps.length : Rectangle {
+                                    x: 21px; y: 40px; width: 1px; height: 32px; background: #39393f;
+                                }
+                                HorizontalLayout {
+                                    spacing: 10px; padding-left: 10px; padding-right: 10px; padding-top: 10px; padding-bottom: 10px;
+                                    Rectangle {
+                                        width: 23px; height: 33px;
+                                        AgentIcon { agent: step.agent; size: 19px; }
+                                    }
+                                    VerticalLayout {
+                                        alignment: center; spacing: 3px;
+                                        horizontal-stretch: 1;
+                                        HorizontalLayout {
+                                            spacing: 6px;
+                                            Label { text: step.name; font-weight: 500; horizontal-stretch: 1; }
+                                            Note { text: step.status; color: step.status-color; font-size: 11px; }
+                                        }
+                                        Note { text: step.agent + "  ·  " + step.access; }
+                                    }
+                                }
+                                step-area := Hit {
+                                    hint: "Step " + step.index + " · " + step.name;
+                                    clicked => { root.select-step(i); root.select-tab(1); root.step-detail = true; }
+                                }
+                            }
+                        }
+                    }
+                    if root.team-running : ActionButton {
+                        label: "Stop step " + (root.selected-step + 1); button-width: 176px; button-height: 30px;
+                        clicked => { root.cancel-step(root.selected-step + 1); }
+                    }
+                    if root.tab == 0 : Rectangle {
+                        height: 29px; border-radius: 6px; border-width: 1px; border-color: #303035;
+                        background: team-hit.has-hover ? #28282d : #1b1b1e;
+                        HorizontalLayout {
+                            alignment: center; spacing: 7px;
+                            Text { text: "Open team"; font-size: 12px; font-weight: 500; color: Theme.text; vertical-alignment: center; }
+                            Icon { glyph: Icons.arrow; size: 14px; }
+                        }
+                        team-hit := Hit { hint: "Open team"; clicked => { root.select-tab(1); } }
+                    }
+                }
+                Divider {}
+                HorizontalLayout {
+                    height: 36px; padding-top: 5px; padding-left: 8px; padding-right: 8px;
+                    TabButton { glyph: Icons.pulse; label: "Activity"; active: !root.show-step; clicked => { root.step-detail = false; } }
+                    if root.tab == 1 : TabButton {
+                        glyph: Icons.file; label: "Step " + (root.selected-step + 1); active: root.show-step;
+                        clicked => { root.step-detail = true; }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    Tool { glyph: Icons.history; hint: "Task history"; clicked => { root.select-tab(4); } }
+                }
+                Divider {}
+                if root.show-step : ScrollView {
+                    vertical-stretch: 1;
+                    viewport-width: self.visible-width;
+                    VerticalLayout {
+                        alignment: start; padding: 18px; spacing: 12px;
+                        HorizontalLayout {
+                            spacing: 8px;
+                            AgentIcon { agent: root.team-steps[root.selected-step].agent; }
+                            Label { text: root.team-steps[root.selected-step].name; font-weight: 600; horizontal-stretch: 1; }
+                            Note { text: root.team-steps[root.selected-step].status; color: root.team-steps[root.selected-step].status-color; }
+                        }
+                        Note { text: root.team-steps[root.selected-step].agent + "  ·  " + root.team-steps[root.selected-step].access; }
+                        TextInput {
+                            read-only: true; single-line: false; min-width: 0px;
+                            color: Theme.text; wrap: word-wrap; font-size: 13px;
+                            text: root.team-steps[root.selected-step].answer == "" ? "Step result will appear here." : root.team-steps[root.selected-step].answer;
+                        }
+                    }
+                }
+                if !root.show-step : ScrollView {
+                    vertical-stretch: 1;
+                    viewport-width: self.visible-width;
+                    VerticalLayout {
+                        alignment: start; padding: 18px; spacing: 17px;
+                        HorizontalLayout {
+                            spacing: 9px;
+                            Icon { glyph: Icons.terminal; size: 16px; tint: Theme.accent; }
+                            Label { text: root.busy ? root.active-run-label : "VYNX Studio"; font-weight: 600; horizontal-stretch: 1; }
+                        }
+                        for entry in root.activity : HorizontalLayout {
+                            spacing: 10px;
+                            Icon { glyph: Icons.list; size: 15px; }
+                            Text { text: entry; font-size: 13px; color: #bfbfbf; wrap: word-wrap; min-width: 0px; horizontal-stretch: 1; }
+                        }
+                        HorizontalLayout {
+                            spacing: 9px;
+                            Icon { glyph: Icons.folder; size: 16px; }
+                            Note { text: "Project open  ·  " + root.project-name; horizontal-stretch: 1; }
+                        }
+                    }
+                }
+            }
+        }
+        Divider { background: #363636; }
+        Rectangle {
+            background: #1a1a1d; height: 25px;
+            HorizontalLayout {
+                padding-left: 16px; padding-right: 14px; spacing: 9px;
+                Icon { glyph: Icons.terminal; size: 15px; }
+                Note {
+                    text: Theme.hint == "" || root.installing ? root.status-text : Theme.hint;
+                    color: Theme.hint == "" ? #bfbfbf : Theme.text;
+                    horizontal-stretch: 1;
+                }
+                Icon { glyph: Icons.shield; size: 14px; tint: root.trust-color; }
+                Note { text: root.trust-can-grant ? "Approval required" : root.trust-can-revoke ? "Project trusted" : "Safe permissions"; }
+                Rectangle { width: 1px; Rectangle { height: 14px; background: #454545; } }
+                Note { text: "VYNX  " + root.app-version; }
+            }
+        }
+    }
+    if Theme.rail-hint-y > 0px && Theme.hint != "" : Rectangle {
+        x: 51px;
+        y: Theme.rail-hint-y + 3px;
+        height: 28px;
+        width: caption.preferred-width + 20px;
+        border-width: 1px; border-color: #505050;
+        background: #2e2e33; border-radius: 6px;
+        caption := Text {
+            text: Theme.hint; color: Theme.text; font-size: 12px;
+            horizontal-alignment: center; vertical-alignment: center;
+        }
+    }
+}

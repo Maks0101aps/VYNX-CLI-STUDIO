@@ -1,16 +1,16 @@
-//! Доверие к локальной конфигурации проекта.
+//! Trust for local project configuration.
 //!
-//! Конфиг проекта лежит в репозитории и может прийти из чужого репозитория.
-//! Поэтому опасные разрешения — свой `binary`, непустые `extra_args`, доступ
-//! выше `read-only` в `default_access` или шагах явной команды `team` —
-//! действуют только после явного подтверждения пользователем командой
+//! Project configs live inside the repository and may come from an untrusted
+//! repo. Therefore, sensitive permissions — custom `binary`, non-empty
+//! `extra_args`, access above `read-only` in `default_access` or explicit
+//! `team` steps — only take effect after explicit user approval via
 //! `vynx trust --grant`.
 //!
-//! Доверие хранится вне проекта: `$VYNX_HOME/trusted_projects.json` (или
-//! `~/.vynx/trusted_projects.json`) и привязано к отпечатку списка разрешений.
-//! Если разрешения в конфиге изменились, доверие считается устаревшим и
-//! требует повторного подтверждения; изменение только модели или инструкций
-//! доверие не сбрасывает.
+//! Trust is stored outside the project at `$VYNX_HOME/trusted_projects.json`
+//! (or `~/.vynx/trusted_projects.json`) and is tied to a fingerprint of the
+//! requested permissions. If permissions in the config change, trust becomes
+//! stale and requires re-approval; changing only the model or instructions
+//! does not invalidate trust.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -25,26 +25,26 @@ use crate::model::AccessMode;
 use crate::run::now_rfc3339;
 use crate::store::state_home;
 
-/// Поддерживаемая версия файла доверия.
+/// Supported trust store format version.
 pub const TRUST_STORE_VERSION: u32 = 1;
 
-/// Имя файла доверия в каталоге состояния VYNX.
+/// Trust store filename inside the VYNX state directory.
 pub const TRUST_STORE_FILE: &str = "trusted_projects.json";
 
-/// Подтверждённые разрешения одного проекта.
+/// Approved permissions for a single project.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TrustRecord {
-    /// Время подтверждения в UTC (RFC 3339).
+    /// Approval timestamp in UTC (RFC 3339).
     pub trusted_at: String,
-    /// SHA-256 от канонического списка разрешений.
+    /// SHA-256 of the canonical permission list.
     pub fingerprint: String,
-    /// Разрешения на момент подтверждения — чтобы показать, что изменилось.
+    /// Permissions at approval time, used to show what changed.
     #[serde(default)]
     pub permissions: Vec<String>,
 }
 
-/// Хранилище доверия: путь проекта → подтверждённые разрешения.
+/// Trust store: project path → approved permissions.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct TrustStore {
@@ -61,17 +61,17 @@ impl Default for TrustStore {
     }
 }
 
-/// Адрес файла доверия: `$VYNX_HOME/trusted_projects.json` или `~/.vynx/trusted_projects.json`.
+/// Trust store path: `$VYNX_HOME/trusted_projects.json` or `~/.vynx/trusted_projects.json`.
 pub fn trust_store_path() -> PathBuf {
     state_home().join(TRUST_STORE_FILE)
 }
 
-/// Ключ проекта в хранилище доверия. CLI передаёт канонический путь.
+/// Project key in the trust store. The CLI passes a canonical path.
 pub fn project_key(project: &Path) -> String {
     project.to_string_lossy().into_owned()
 }
 
-/// Загрузить хранилище доверия. Отсутствие файла — пустое хранилище.
+/// Load the trust store. A missing file returns an empty store.
 pub fn load_trust_store(path: &Path) -> Result<TrustStore, VynxError> {
     let text = match fs::read_to_string(path) {
         Ok(text) => text,
@@ -79,19 +79,19 @@ pub fn load_trust_store(path: &Path) -> Result<TrustStore, VynxError> {
         Err(err) => {
             return Err(VynxError::Config {
                 path: path.to_path_buf(),
-                message: format!("не удалось прочитать файл доверия: {err}"),
+                message: format!("failed to read trust file: {err}"),
             });
         }
     };
     let store: TrustStore = serde_json::from_str(&text).map_err(|err| VynxError::Config {
         path: path.to_path_buf(),
-        message: format!("некорректный JSON: {err}"),
+        message: format!("invalid JSON: {err}"),
     })?;
     if store.version != TRUST_STORE_VERSION {
         return Err(VynxError::Config {
             path: path.to_path_buf(),
             message: format!(
-                "неподдерживаемая версия хранилища доверия {} (ожидается {TRUST_STORE_VERSION})",
+                "unsupported trust store version {} (expected {TRUST_STORE_VERSION})",
                 store.version
             ),
         });
@@ -99,13 +99,13 @@ pub fn load_trust_store(path: &Path) -> Result<TrustStore, VynxError> {
     Ok(store)
 }
 
-/// Атомарно сохранить хранилище доверия.
+/// Atomically save the trust store.
 pub fn save_trust_store(path: &Path, store: &TrustStore) -> Result<(), VynxError> {
     if store.version != TRUST_STORE_VERSION {
         return Err(VynxError::Config {
             path: path.to_path_buf(),
             message: format!(
-                "неподдерживаемая версия хранилища доверия {} (ожидается {TRUST_STORE_VERSION})",
+                "unsupported trust store version {} (expected {TRUST_STORE_VERSION})",
                 store.version
             ),
         });
@@ -113,12 +113,11 @@ pub fn save_trust_store(path: &Path, store: &TrustStore) -> Result<(), VynxError
     write_json_atomic(path, store)
 }
 
-/// Список опасных разрешений, которые запрашивает локальный конфиг проекта.
+/// List of sensitive permissions requested by the local project config.
 ///
-/// Встроенная команда по умолчанию (`team` не задан) сюда не входит: она
-/// является поведением самого VYNX, а не данными из репозитория. Как только
-/// проект явно перечисляет `team`, доступы его шагов становятся запрошенными
-/// разрешениями.
+/// The built-in default team (when `team` is omitted) is excluded because it is
+/// VYNX's own behavior rather than repository data. Once a project explicitly
+/// specifies `team`, its step access modes become requested permissions.
 pub fn requested_permissions(config: &ProjectConfig) -> Vec<String> {
     let mut lines = Vec::new();
     for (provider, cfg) in &config.providers {
@@ -172,12 +171,12 @@ pub fn requested_permissions(config: &ProjectConfig) -> Vec<String> {
     lines
 }
 
-/// Нужно ли подтверждение доверия для этой конфигурации.
+/// Whether this configuration requires trust approval.
 pub fn requires_trust(config: &ProjectConfig) -> bool {
     !requested_permissions(config).is_empty()
 }
 
-/// Стабильный отпечаток списка разрешений (SHA-256, hex).
+/// Stable fingerprint of a permission list (SHA-256, hex).
 pub fn permissions_fingerprint(permissions: &[String]) -> String {
     let mut hasher = Sha256::new();
     for line in permissions {
@@ -192,16 +191,16 @@ pub fn permissions_fingerprint(permissions: &[String]) -> String {
     hex
 }
 
-/// Текущее состояние доверия проекта.
+/// Current trust state of a project.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TrustState {
-    /// Опасных разрешений нет — доверие не требуется.
+    /// No sensitive permissions — trust is not required.
     NotRequired,
-    /// Разрешения подтверждены и не менялись.
+    /// Permissions are approved and unchanged.
     Trusted { record: TrustRecord },
-    /// Опасные разрешения есть, но проект не подтверждён.
+    /// Sensitive permissions are requested, but the project is not trusted.
     Untrusted,
-    /// Разрешения изменились после подтверждения.
+    /// Permissions changed after approval.
     Changed {
         record: TrustRecord,
         added: Vec<String>,
@@ -219,7 +218,7 @@ impl TrustState {
         }
     }
 
-    /// Можно ли сейчас использовать конфигурацию без новых подтверждений.
+    /// Whether the configuration can be used without new approval.
     pub fn allowed(&self) -> bool {
         matches!(self, TrustState::NotRequired | TrustState::Trusted { .. })
     }
@@ -246,7 +245,7 @@ impl TrustState {
     }
 }
 
-/// Оценить доверие к каноническому пути проекта по текущей конфигурации.
+/// Evaluate trust for a canonical project path against its current config.
 pub fn evaluate_trust(project: &Path, config: &ProjectConfig, store: &TrustStore) -> TrustState {
     let current = requested_permissions(config);
     if current.is_empty() {
@@ -279,7 +278,7 @@ pub fn evaluate_trust(project: &Path, config: &ProjectConfig, store: &TrustStore
     }
 }
 
-/// Подтвердить доверие к проекту с его текущими разрешениями.
+/// Grant trust to a project for its current permissions.
 pub fn grant_trust(store: &mut TrustStore, project: &Path, config: &ProjectConfig) -> TrustRecord {
     let permissions = requested_permissions(config);
     let record = TrustRecord {
@@ -291,13 +290,13 @@ pub fn grant_trust(store: &mut TrustStore, project: &Path, config: &ProjectConfi
     record
 }
 
-/// Отозвать доверие. Возвращает `true`, если запись была.
+/// Revoke trust. Returns `true` if a record existed.
 pub fn revoke_trust(store: &mut TrustStore, project: &Path) -> bool {
     store.projects.remove(&project_key(project)).is_some()
 }
 
-/// Проверить доверие и вернуть ошибку с инструкциями, если проект не доверен
-/// или его разрешения изменились после подтверждения.
+/// Check trust and return an error with instructions if the project is
+/// untrusted or its permissions changed after approval.
 pub fn check_trust(
     project: &Path,
     config: &ProjectConfig,
@@ -320,20 +319,20 @@ pub fn check_trust(
 fn trust_commands(project: &Path) -> String {
     let path = project.display();
     format!(
-        "Проверьте разрешения: vynx trust --project \"{path}\"\nПодтвердите доверие: vynx trust --project \"{path}\" --grant"
+        "Inspect permissions: vynx trust --project \"{path}\"\nGrant trust: vynx trust --project \"{path}\" --grant"
     )
 }
 
 fn untrusted_message(project: &Path, permissions: &[String]) -> String {
     let mut message = format!(
-        "Проект не доверен: локальная конфигурация {} запрашивает опасные разрешения:\n",
+        "Project is not trusted: local config {} requests sensitive permissions:\n",
         project_config_path(project).display()
     );
     for line in permissions {
         message.push_str(&format!("  - {line}\n"));
     }
     message.push_str(
-        "Без подтверждения VYNX не использует свои binary/extra_args из конфига проекта и доступ выше read-only.\n",
+        "Without approval, VYNX will not use custom binary/extra_args from the project config or access above read-only.\n",
     );
     message.push_str(&trust_commands(project));
     message
@@ -341,33 +340,33 @@ fn untrusted_message(project: &Path, permissions: &[String]) -> String {
 
 fn changed_message(project: &Path, added: &[String], removed: &[String]) -> String {
     let mut message = format!(
-        "Доверие к проекту устарело: разрешения локальной конфигурации {} изменились после подтверждения.\n",
+        "Project trust is outdated: permissions in local config {} changed after approval.\n",
         project_config_path(project).display()
     );
     if !added.is_empty() {
-        message.push_str("Добавлены:\n");
+        message.push_str("Added:\n");
         for line in added {
             message.push_str(&format!("  + {line}\n"));
         }
     }
     if !removed.is_empty() {
-        message.push_str("Удалены:\n");
+        message.push_str("Removed:\n");
         for line in removed {
             message.push_str(&format!("  - {line}\n"));
         }
     }
     if added.is_empty() && removed.is_empty() {
-        message.push_str("Список разрешений изменился.\n");
+        message.push_str("The permission list has changed.\n");
     }
     message.push_str(&trust_commands(project));
     message
 }
 
-/// Строка-подсказка после `vynx init`, если шаблон запрашивает разрешения.
+/// Hint shown after `vynx init` when the template requests permissions.
 pub fn init_trust_hint(project: &Path) -> Option<String> {
     let path = project.display();
     Some(format!(
-        "Шаблон разрешает builder менять файлы (workspace-write). Подтвердите разрешения проекта:\n  vynx trust --project \"{path}\"\n  vynx trust --project \"{path}\" --grant"
+        "The template allows builder to modify files (workspace-write). Approve project permissions:\n  vynx trust --project \"{path}\"\n  vynx trust --project \"{path}\" --grant"
     ))
 }
 
@@ -488,7 +487,7 @@ mod tests {
             TrustState::Trusted { .. }
         ));
 
-        // Изменение модели не сбрасывает доверие.
+        // Changing the model does not invalidate trust.
         let mut with_model = config.clone();
         with_model
             .providers
@@ -500,7 +499,7 @@ mod tests {
             TrustState::Trusted { .. }
         ));
 
-        // Изменение опасного поля — доверие устарело, видно что добавилось/удалилось.
+        // Changing a sensitive field makes trust outdated and reports added/removed entries.
         let mut changed = config.clone();
         changed
             .providers
@@ -523,7 +522,7 @@ mod tests {
                 );
                 assert_eq!(removed, ["providers.codex.binary = /bin/codex"]);
             }
-            other => panic!("ожидалось Changed, получено {other:?}"),
+            other => panic!("expected Changed, got {other:?}"),
         }
 
         assert!(revoke_trust(&mut store, &project));
@@ -533,7 +532,7 @@ mod tests {
             TrustState::Untrusted
         );
 
-        // Без опасных разрешений состояние NotRequired.
+        // Without sensitive permissions, state is NotRequired.
         assert_eq!(
             evaluate_trust(&project, &ProjectConfig::default(), &store),
             TrustState::NotRequired
@@ -561,12 +560,12 @@ mod tests {
         let err = check_trust(&dir.join("other"), &config, &path)
             .unwrap_err()
             .to_string();
-        assert!(err.contains("не доверен"), "{err}");
+        assert!(err.contains("not trusted"), "{err}");
         assert!(err.contains("vynx trust"), "{err}");
 
         fs::write(&path, r#"{"version": 2, "projects": {}}"#).unwrap();
         let err = load_trust_store(&path).unwrap_err().to_string();
-        assert!(err.contains("версия хранилища доверия"), "{err}");
+        assert!(err.contains("trust store version"), "{err}");
 
         fs::write(&path, "{ broken").unwrap();
         assert!(load_trust_store(&path).is_err());

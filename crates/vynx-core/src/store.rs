@@ -8,7 +8,7 @@ use crate::config::write_json_atomic;
 use crate::error::VynxError;
 use crate::run::RunRecord;
 
-/// Домашняя папка пользователя без внешних зависимостей.
+/// User home directory without external dependencies.
 pub fn home_dir() -> Option<PathBuf> {
     #[cfg(windows)]
     {
@@ -22,10 +22,10 @@ pub fn home_dir() -> Option<PathBuf> {
     }
 }
 
-/// Корень состояния VYNX: `$VYNX_HOME` или `~/.vynx`.
+/// VYNX state root: `$VYNX_HOME` or `~/.vynx`.
 ///
-/// Здесь живут глобальный конфиг и история запусков. `VYNX_HOME` удобно
-/// использовать для тестов и переносимых установок.
+/// Stores global config and run history. `VYNX_HOME` is useful for tests and
+/// portable installations.
 pub fn state_home() -> PathBuf {
     if let Some(value) = env::var_os("VYNX_HOME")
         && !value.is_empty()
@@ -37,18 +37,18 @@ pub fn state_home() -> PathBuf {
         .join(".vynx")
 }
 
-/// Папка истории запусков: `<state_home>/history`.
+/// Run history directory: `<state_home>/history`.
 pub fn history_dir() -> PathBuf {
     state_home().join("history")
 }
 
-/// Новый идентификатор запуска: `ГГГГММДД-ЧЧММСС-xxxxxx` в UTC.
+/// New run ID: `YYYYMMDD-HHMMSS-xxxxxx` in UTC.
 pub fn new_run_id() -> String {
     let suffix = Uuid::new_v4().simple().to_string();
     format!("{}-{}", Utc::now().format("%Y%m%d-%H%M%S"), &suffix[..6])
 }
 
-/// Проверка идентификатора запуска, чтобы он не мог вывести за пределы истории.
+/// Validate run ID so it cannot escape the history directory.
 pub fn validate_run_id(id: &str) -> Result<(), VynxError> {
     let valid = !id.is_empty()
         && id.len() <= 80
@@ -62,7 +62,7 @@ pub fn validate_run_id(id: &str) -> Result<(), VynxError> {
     }
 }
 
-/// Хранилище запусков: одна папка на запуск с файлом `run.json` и логами.
+/// Run store: one directory per run containing `run.json` and logs.
 #[derive(Debug, Clone)]
 pub struct RunStore {
     root: PathBuf,
@@ -73,7 +73,7 @@ impl RunStore {
         Self { root: root.into() }
     }
 
-    /// Хранилище в `~/.vynx/history` (с учётом `VYNX_HOME`).
+    /// Store in `~/.vynx/history` (respecting `VYNX_HOME`).
     pub fn from_env() -> Self {
         Self::new(history_dir())
     }
@@ -86,14 +86,14 @@ impl RunStore {
         self.root.join(id)
     }
 
-    /// Создать папку запуска и сохранить начальную запись.
+    /// Create the run directory and save the initial record.
     pub fn create(&self, record: &RunRecord) -> Result<(), VynxError> {
         validate_run_id(&record.id)?;
         std::fs::create_dir_all(self.run_dir(&record.id))?;
         self.save(record)
     }
 
-    /// Атомарно перезаписать `run.json`.
+    /// Atomically overwrite `run.json`.
     pub fn save(&self, record: &RunRecord) -> Result<(), VynxError> {
         validate_run_id(&record.id)?;
         let dir = self.run_dir(&record.id);
@@ -115,20 +115,42 @@ impl RunStore {
         match std::fs::read_to_string(&path) {
             Ok(text) => serde_json::from_str(&text).map_err(|err| VynxError::Config {
                 path,
-                message: format!("повреждённая запись запуска: {err}"),
+                message: format!("corrupted run record: {err}"),
             }),
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
                 Err(VynxError::RunNotFound { id: id.to_string() })
             }
             Err(err) => Err(VynxError::Config {
                 path,
-                message: format!("не удалось прочитать запись запуска: {err}"),
+                message: format!("failed to read run record: {err}"),
             }),
         }
     }
 
-    /// Все запуски, сначала новые. Повреждённые папки пропускаются, чтобы
-    /// одна битая запись не ломала всю историю.
+    /// Delete a saved run directory and its logs by ID.
+    pub fn delete(&self, id: &str) -> Result<(), VynxError> {
+        validate_run_id(id)?;
+        let dir = self.run_dir(id);
+        if !dir.is_dir() {
+            return Err(VynxError::RunNotFound { id: id.to_string() });
+        }
+        std::fs::remove_dir_all(&dir)?;
+        Ok(())
+    }
+
+    /// Keep the `keep` newest runs and delete older run directories, returning deleted IDs.
+    pub fn prune(&self, keep: usize) -> Result<Vec<String>, VynxError> {
+        let records = self.list()?;
+        let mut deleted = Vec::new();
+        for record in records.into_iter().skip(keep) {
+            self.delete(&record.id)?;
+            deleted.push(record.id);
+        }
+        Ok(deleted)
+    }
+
+    /// All runs, newest first. Corrupted directories are skipped so a single
+    /// broken record does not break the entire history.
     pub fn list(&self) -> Result<Vec<RunRecord>, VynxError> {
         let entries = match std::fs::read_dir(&self.root) {
             Ok(entries) => entries,
@@ -212,7 +234,7 @@ mod tests {
         let mut record = RunRecord::new_pending(
             id.to_string(),
             RunKind::Single,
-            "задача".into(),
+            "task".into(),
             ProjectRef {
                 name: "demo".into(),
                 path: "/tmp/demo".into(),
@@ -234,11 +256,11 @@ mod tests {
         store.create(&older).unwrap();
         store.save(&newer).unwrap();
 
-        // Мусорная папка без run.json не ломает список.
+        // A junk directory without run.json does not break listing.
         std::fs::create_dir_all(store.root().join("broken")).unwrap();
 
         let loaded = store.load(&older.id).unwrap();
-        assert_eq!(loaded.task, "задача");
+        assert_eq!(loaded.task, "task");
         assert_eq!(loaded.status, RunStatus::Succeeded);
 
         let list = store.list().unwrap();
@@ -277,7 +299,7 @@ mod tests {
         let step = StepRecord::new_pending(
             1,
             "planner",
-            ProviderId::Gemini,
+            ProviderId::Antigravity,
             crate::model::AccessMode::ReadOnly,
             None,
         );
@@ -298,5 +320,49 @@ mod tests {
         let id = new_run_id();
         validate_run_id(&id).unwrap();
         assert_eq!(id.len(), 15 + 1 + 6);
+    }
+
+    #[test]
+    fn delete_removes_run_and_rejects_invalid_or_missing_ids() {
+        let store = temp_store("delete");
+        let record = sample_record("run-del-1", "2026-01-01T00:00:00.000Z");
+        store.create(&record).unwrap();
+        assert!(store.load("run-del-1").is_ok());
+
+        store.delete("run-del-1").unwrap();
+        assert!(matches!(
+            store.load("run-del-1"),
+            Err(VynxError::RunNotFound { .. })
+        ));
+        assert!(matches!(
+            store.delete("run-del-1"),
+            Err(VynxError::RunNotFound { .. })
+        ));
+        assert!(matches!(
+            store.delete("../escape"),
+            Err(VynxError::InvalidRunId { .. })
+        ));
+        std::fs::remove_dir_all(store.root()).unwrap();
+    }
+
+    #[test]
+    fn prune_keeps_newest_runs_and_deletes_older() {
+        let store = temp_store("prune");
+        store
+            .create(&sample_record("run-1", "2026-01-01T00:00:00.000Z"))
+            .unwrap();
+        store
+            .create(&sample_record("run-2", "2026-01-02T00:00:00.000Z"))
+            .unwrap();
+        store
+            .create(&sample_record("run-3", "2026-01-03T00:00:00.000Z"))
+            .unwrap();
+
+        let deleted = store.prune(1).unwrap();
+        assert_eq!(deleted, vec!["run-2".to_string(), "run-1".to_string()]);
+        let remaining = store.list().unwrap();
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].id, "run-3");
+        std::fs::remove_dir_all(store.root()).unwrap();
     }
 }

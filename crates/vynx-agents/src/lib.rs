@@ -1,42 +1,49 @@
-//! Адаптеры официальных CLI для VYNX.
+//! Official CLI adapters for VYNX.
 //!
-//! `vynx-agents` не обращается к API провайдеров и не хранит токены: модуль
-//! находит установленный CLI, собирает для него аргументы, запускает процесс
-//! напрямую (без shell) и разбирает структурированный вывод в общие события.
+//! `vynx-agents` does not call provider APIs and does not store tokens: it
+//! locates the installed CLI, builds its arguments, spawns the process
+//! directly (without a shell), and parses structured output into common events.
 
 pub mod adapter;
+pub mod antigravity;
 pub mod classify;
+pub mod claude;
 pub mod codex;
-pub mod gemini;
+pub mod install;
 pub mod opencode;
 pub mod parser;
 pub mod process;
 mod process_tree;
+pub mod quota;
 
 use vynx_core::ProviderId;
 
 pub use adapter::{
     AgentAdapter, AgentError, CliVersion, Invocation, InvocationContext, VersionCompatibility,
 };
+pub use antigravity::AntigravityAdapter;
 pub use classify::classify_failure;
+pub use claude::ClaudeAdapter;
 pub use codex::CodexAdapter;
-pub use gemini::GeminiAdapter;
 pub use opencode::OpenCodeAdapter;
 pub use parser::{AgentEvent, OutputParser, ParseOutcome, strip_ansi};
 pub use process::{
     AgentRunRequest, DEFAULT_STEP_TIMEOUT_SECS, ProviderStatus, RunEvent, StepOutcome, probe,
     resolve_binary, run_agent,
 };
+pub use quota::{QuotaReport, QuotaWindow, fetch_quota};
 
 static CODEX: CodexAdapter = CodexAdapter;
-static GEMINI: GeminiAdapter = GeminiAdapter;
+static ANTIGRAVITY: AntigravityAdapter = AntigravityAdapter;
 static OPENCODE: OpenCodeAdapter = OpenCodeAdapter;
+static CLAUDE: ClaudeAdapter = ClaudeAdapter;
 
-/// Адаптер для выбранного провайдера.
+/// Adapter for the selected provider.
 pub fn adapter_for(provider: ProviderId) -> &'static dyn AgentAdapter {
     match provider {
         ProviderId::Codex => &CODEX,
-        ProviderId::Gemini => &GEMINI,
+        ProviderId::Antigravity => &ANTIGRAVITY,
         ProviderId::Opencode => &OPENCODE,
+        ProviderId::Claude => &CLAUDE,
     }
 }

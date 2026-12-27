@@ -1,36 +1,36 @@
-//! Фейковый CLI-агент для интеграционных тестов VYNX.
+//! Fake CLI agent for VYNX integration tests.
 //!
-//! Собирается тестами через `rustc` без внешних зависимостей. Определяет, кого
-//! изображает, по аргументам, которые передаёт адаптер VYNX:
-//!   * codex    — первый аргумент `exec`;
-//!   * gemini   — есть аргумент `--prompt=...`;
-//!   * opencode — первый аргумент `run`.
+//! Compiled by tests via `rustc` without external dependencies. Detects which
+//! provider it is impersonating from the arguments passed by the VYNX adapter:
+//!   * codex       — first argument is `exec`;
+//!   * antigravity — has `--output-format json` / `-p`;
+//!   * opencode    — first argument is `run`.
 //!
-//! Управление поведением через переменные окружения:
-//!   FAKE_LOG            — файл, куда дописывается JSON-строка о каждом вызове;
+//! Controlled via environment variables:
+//!   FAKE_LOG            — file where a JSON line is appended for each call;
 //!   FAKE_MODE           — ok | quota | auth | exit1 | empty | sleep | malformed | plain | missing
-//!                         (по умолчанию ok);
-//!                         malformed — битый JSON при коде 0, plain — обычный текст,
-//!                         missing — структурированный вывод без итогового ответа;
-//!   FAKE_VERSION        — строка, которую печатает `--version` (по умолчанию `fake-agent 1.0.0`);
-//!   FAKE_FAIL_PROVIDER  — если задан, режим из FAKE_FAIL_MODE применяется только к нему;
-//!   FAKE_FAIL_MODE      — режим сбоя для FAKE_FAIL_PROVIDER;
-//!   FAKE_WRITE_FILE     — файл в папке проекта, который «меняет» Codex в режиме
-//!                         workspace-write / danger-full-access;
-//!   FAKE_WRITE_CONTENT  — содержимое этого файла;
-//!   FAKE_WRITE_FILE_<PROVIDER> / FAKE_WRITE_CONTENT_<PROVIDER> — то же самое для
-//!                         конкретного провайдера (CODEX, GEMINI, OPENCODE);
-//!                         запись происходит только при праве на изменения;
-//!   FAKE_SLEEP_MS       — задержка в миллисекундах перед ответом (общая);
-//!   FAKE_SLEEP_<PROVIDER>_MS — задержка для конкретного провайдера.
+//!                         (default: ok);
+//!                         malformed — broken JSON with exit code 0, plain — plain text,
+//!                         missing — structured output without a final answer;
+//!   FAKE_VERSION        — string printed for `--version` (default: `fake-agent 2.0.0`);
+//!   FAKE_FAIL_PROVIDER  — if set, FAKE_FAIL_MODE applies only to this provider;
+//!   FAKE_FAIL_MODE      — failure mode for FAKE_FAIL_PROVIDER;
+//!   FAKE_WRITE_FILE     — file in the project directory modified by Codex in
+//!                         workspace-write / danger-full-access mode;
+//!   FAKE_WRITE_CONTENT  — content written to that file;
+//!   FAKE_WRITE_FILE_<PROVIDER> / FAKE_WRITE_CONTENT_<PROVIDER> — same for a
+//!                         specific provider (CODEX, ANTIGRAVITY, OPENCODE);
+//!                         writing occurs only when write access is granted;
+//!   FAKE_SLEEP_MS       — delay in milliseconds before responding (global);
+//!   FAKE_SLEEP_<PROVIDER>_MS — delay for a specific provider.
 //!
-//! Специальный аргумент `--vynx-fake-sleep` заставляет агента спать 30 секунд
-//! (используется в тесте отмены).
+//! The special argument `--vynx-fake-sleep` makes the agent sleep for 30 seconds
+//! (used in cancellation tests).
 //!
-//! Аргументы `--vynx-fake-spawn <файл-маркер> [--vynx-fake-delay-ms <мс>]`
-//! заставляют агента запустить фонового потомка, который через задержку
-//! (по умолчанию 700 мс) пишет маркер. Если дерево процессов остановлено
-//! правильно, маркер не появляется.
+//! Arguments `--vynx-fake-spawn <marker-file> [--vynx-fake-delay-ms <ms>]`
+//! spawn a background grandchild process that writes the marker after a delay
+//! (default 700 ms). If the process tree is terminated properly, the marker
+//! never appears.
 
 use std::env;
 use std::fs::{self, OpenOptions};
@@ -43,7 +43,7 @@ use std::time::Duration;
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
 
-    // Фоновый потомок: спит и пишет маркер, если его не убили вместе с родителем.
+    // Background grandchild: sleeps and writes the marker if not killed with its parent.
     if args.first().map(String::as_str) == Some("--vynx-fake-grandchild") {
         let marker = args.get(1).cloned().unwrap_or_default();
         let delay_ms = args
@@ -57,11 +57,11 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
 
-    // Проверка доступности из VYNX: `fake-agent --version`.
+    // Availability probe from VYNX: `fake-agent --version`.
     if args.iter().any(|arg| arg == "--version") {
         println!(
             "{}",
-            env::var("FAKE_VERSION").unwrap_or_else(|_| "fake-agent 1.0.0".to_string())
+            env::var("FAKE_VERSION").unwrap_or_else(|_| "fake-agent 2.0.0".to_string())
         );
         return ExitCode::SUCCESS;
     }
@@ -76,7 +76,7 @@ fn main() -> ExitCode {
         append_log(&path, &provider, &args, &cwd, &stdin_text);
     }
 
-    // Режим работы: общий FAKE_MODE или отдельный FAKE_FAIL_MODE для одного провайдера.
+    // Execution mode: global FAKE_MODE or per-provider FAKE_FAIL_MODE.
     let global_mode = env::var("FAKE_MODE").unwrap_or_else(|_| "ok".to_string());
     let mode = match env::var("FAKE_FAIL_PROVIDER") {
         Ok(fail_provider) if fail_provider == provider => {
@@ -86,8 +86,8 @@ fn main() -> ExitCode {
         Err(_) => global_mode,
     };
 
-    // Запустить фонового потомка, который переживёт родителя, если VYNX
-    // не завершает дерево процессов.
+    // Spawn a background grandchild that will outlive the parent if VYNX
+    // fails to terminate the process tree.
     if let Some(index) = args.iter().position(|arg| arg == "--vynx-fake-spawn")
         && let Some(marker) = args.get(index + 1)
         && let Ok(exe) = env::current_exe()
@@ -107,12 +107,12 @@ fn main() -> ExitCode {
             .stderr(std::process::Stdio::null())
             .spawn();
         if spawned.is_ok() {
-            // Сигнал тесту, что потомок уже запущен и его точно нужно убить.
+            // Signal to the test that the grandchild has started and must be killed.
             let _ = fs::write(format!("{marker}.started"), "started\n");
         }
     }
 
-    // Специальный флаг из extra_args для теста отмены.
+    // Special extra_args flag for cancellation tests.
     if args.iter().any(|arg| arg == "--vynx-fake-sleep") || mode == "sleep" {
         thread::sleep(Duration::from_secs(30));
     } else {
@@ -148,7 +148,7 @@ fn main() -> ExitCode {
             return ExitCode::SUCCESS;
         }
         "plain" => {
-            println!("обычный текст от фейкового агента {provider} (не JSON)");
+            println!("plain text from fake agent {provider} (not JSON)");
             return ExitCode::SUCCESS;
         }
         "missing" => {
@@ -158,15 +158,22 @@ fn main() -> ExitCode {
         _ => {}
     }
 
-    // «Изменение файла» агентом: только с правом записи в проект.
+    // Simulated file edit by the agent: only allowed with write access to the project.
     let writable = match provider.as_str() {
         "codex" => args.windows(2).any(|pair| {
             pair[0] == "--sandbox"
                 && (pair[1] == "workspace-write" || pair[1] == "danger-full-access")
         }),
-        "gemini" => args.iter().any(|arg| {
-            arg == "--approval-mode=auto_edit" || arg == "--approval-mode=yolo"
-        }),
+        "antigravity" => {
+            args.windows(2)
+                .any(|pair| pair[0] == "--mode" && pair[1] == "accept-edits")
+                || args.iter().any(|arg| arg == "--dangerously-skip-permissions")
+        }
+        "claude" => {
+            args.windows(2)
+                .any(|pair| pair[0] == "--permission-mode" && pair[1] == "acceptEdits")
+                || args.iter().any(|arg| arg == "--dangerously-skip-permissions")
+        }
         "opencode" => !args.windows(2).any(|pair| pair == ["--agent", "plan"]),
         _ => false,
     };
@@ -193,20 +200,21 @@ fn main() -> ExitCode {
         let content = env::var(&content_env)
             .ok()
             .or_else(|| content_default.and_then(|key| env::var(key).ok()))
-            .unwrap_or_else(|| "изменено фейковым агентом\n".to_string());
+            .unwrap_or_else(|| "modified by fake agent\n".to_string());
         if fs::write(&path, content).is_ok() {
             written_file = Some(relative);
         }
     }
 
-    eprintln!("fake progress: {provider}: начинаю работу");
+    eprintln!("fake progress: {provider}: starting work");
 
     match provider.as_str() {
         "codex" => emit_codex(&args, &stdin_text, written_file.as_deref()),
-        "gemini" => emit_gemini(&args, written_file.as_deref()),
+        "antigravity" => emit_antigravity(&args, written_file.as_deref()),
         "opencode" => emit_opencode(&args, written_file.as_deref()),
+        "claude" => emit_claude(&args, written_file.as_deref()),
         other => {
-            eprintln!("fake agent: неизвестный провайдер {other}");
+            eprintln!("fake agent: unknown provider {other}");
             return ExitCode::from(2);
         }
     }
@@ -221,7 +229,10 @@ fn emit_missing_answer(provider: &str) {
                 "{{\"type\":\"turn.completed\",\"usage\":{{\"input_tokens\":5,\"output_tokens\":0}}}}"
             );
         }
-        "gemini" => println!("{{\"session_id\":\"fake-gemini\",\"stats\":{{}}}}"),
+        "antigravity" => println!(
+            "{{\"conversation_id\":\"fake-antigravity\",\"status\":\"SUCCESS\",\"response\":\"\",\"usage\":{{}}}}"
+        ),
+        "claude" => println!("{{\"type\":\"result\",\"is_error\":false,\"result\":\"\"}}"),
         "opencode" => {
             println!("{{\"type\":\"step_start\",\"part\":{{\"type\":\"step-start\"}}}}");
             println!(
@@ -235,8 +246,20 @@ fn emit_missing_answer(provider: &str) {
 fn detect_provider(args: &[String]) -> String {
     if args.first().map(String::as_str) == Some("exec") {
         "codex".to_string()
-    } else if args.iter().any(|arg| arg.starts_with("--prompt=")) {
-        "gemini".to_string()
+    } else if args
+        .iter()
+        .any(|arg| arg == "--permission-mode" || arg.starts_with("--permission-mode="))
+    {
+        "claude".to_string()
+    } else if args.iter().any(|arg| {
+        arg == "-p"
+            || arg == "--print"
+            || arg == "--prompt"
+            || arg.starts_with("--prompt=")
+            || arg == "--output-format"
+            || arg.starts_with("--output-format=")
+    }) {
+        "antigravity".to_string()
     } else if args.first().map(String::as_str) == Some("run") {
         "opencode".to_string()
     } else {
@@ -244,10 +267,19 @@ fn detect_provider(args: &[String]) -> String {
     }
 }
 
-fn prompt_from_args<'a>(args: &'a [String], prefix: &str) -> &'a str {
-    args.iter()
-        .find_map(|arg| arg.strip_prefix(prefix))
-        .unwrap_or("")
+fn antigravity_prompt(args: &[String]) -> String {
+    let mut index = 0;
+    while index < args.len() {
+        let arg = &args[index];
+        if matches!(arg.as_str(), "-p" | "--print" | "--prompt") {
+            return args.get(index + 1).cloned().unwrap_or_default();
+        }
+        if let Some(prompt) = arg.strip_prefix("--prompt=") {
+            return prompt.to_string();
+        }
+        index += 1;
+    }
+    String::new()
 }
 
 fn opencode_prompt(args: &[String]) -> String {
@@ -259,7 +291,7 @@ fn opencode_prompt(args: &[String]) -> String {
 
 fn emit_codex(args: &[String], stdin_text: &str, written_file: Option<&str>) {
     let answer = format!(
-        "FAKE codex ответ. Задача (stdin): {}",
+        "FAKE codex response. Task (stdin): {}",
         stdin_text.trim()
     );
     let args_json: Vec<String> = args.iter().map(|arg| json_string(arg)).collect();
@@ -285,26 +317,38 @@ fn emit_codex(args: &[String], stdin_text: &str, written_file: Option<&str>) {
     println!(
         "{{\"type\":\"turn.completed\",\"usage\":{{\"input_tokens\":100,\"cached_input_tokens\":10,\"output_tokens\":20}}}}"
     );
-    eprintln!("fake progress: codex: аргументы {}", args_json.join(" "));
+    eprintln!("fake progress: codex: args {}", args_json.join(" "));
 }
 
-fn emit_gemini(args: &[String], written_file: Option<&str>) {
-    let prompt = prompt_from_args(args, "--prompt=");
-    let answer = format!("FAKE gemini ответ. Задача: {prompt}");
+fn emit_antigravity(args: &[String], written_file: Option<&str>) {
+    let prompt = antigravity_prompt(args);
+    let answer = format!("FAKE antigravity response. Task: {prompt}");
     if let Some(path) = written_file {
-        eprintln!("fake note: gemini изменил файл {path}");
+        eprintln!("fake note: antigravity modified file {path}");
     }
     println!(
-        "{{\"session_id\":\"fake-gemini\",\"response\":{},\"stats\":{{\"models\":{{\"gemini-fake\":{{\"tokens\":{{\"input\":50,\"candidates\":10,\"total\":60,\"cached\":5}}}}}}}}}}",
+        "{{\"conversation_id\":\"fake-antigravity\",\"status\":\"SUCCESS\",\"response\":{},\"usage\":{{\"input_tokens\":50,\"output_tokens\":10,\"thinking_tokens\":5,\"cache_read_tokens\":5,\"total_tokens\":60}}}}",
+        json_string(&answer)
+    );
+}
+
+fn emit_claude(args: &[String], written_file: Option<&str>) {
+    let prompt = antigravity_prompt(args);
+    let answer = format!("FAKE claude response. Task: {prompt}");
+    if let Some(path) = written_file {
+        eprintln!("fake note: claude modified file {path}");
+    }
+    println!(
+        "{{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":{},\"total_cost_usd\":0.002,\"usage\":{{\"input_tokens\":40,\"output_tokens\":15,\"cache_read_input_tokens\":4}}}}",
         json_string(&answer)
     );
 }
 
 fn emit_opencode(args: &[String], written_file: Option<&str>) {
     let prompt = opencode_prompt(args);
-    let answer = format!("FAKE opencode ответ. Задача: {prompt}");
+    let answer = format!("FAKE opencode response. Task: {prompt}");
     if let Some(path) = written_file {
-        eprintln!("fake note: opencode изменил файл {path}");
+        eprintln!("fake note: opencode modified file {path}");
     }
     println!("{{\"type\":\"step_start\",\"part\":{{\"type\":\"step-start\"}}}}");
     println!(

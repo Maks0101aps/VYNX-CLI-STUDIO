@@ -3,41 +3,59 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
-/// Официальные CLI, которые умеет запускать VYNX.
+/// Official CLIs that VYNX can launch.
 ///
-/// `ProviderId` — это не модель и не аккаунт, а конкретная установленная
-/// программа. Авторизация и выбор модели остаются на стороне самого CLI.
+/// `ProviderId` is not a model or an account, but a specific installed
+/// program. Authentication and model selection remain on the CLI side.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ProviderId {
     Codex,
-    Gemini,
+    /// Google Antigravity CLI (`agy`). The legacy name `gemini` is accepted
+    /// when reading configs and maps to this provider.
+    #[serde(alias = "gemini", alias = "agy")]
+    Antigravity,
     Opencode,
+    /// Anthropic Claude Code CLI (`claude`).
+    #[serde(alias = "claude-code")]
+    Claude,
 }
 
 impl ProviderId {
-    pub const ALL: [ProviderId; 3] = [ProviderId::Codex, ProviderId::Gemini, ProviderId::Opencode];
+    pub const ALL: [ProviderId; 4] = [
+        ProviderId::Codex,
+        ProviderId::Antigravity,
+        ProviderId::Opencode,
+        ProviderId::Claude,
+    ];
 
-    /// Имя команды по умолчанию и строковое представление в конфигах.
+    /// Default command name and string representation in configs.
     pub fn as_str(self) -> &'static str {
         match self {
             ProviderId::Codex => "codex",
-            ProviderId::Gemini => "gemini",
+            ProviderId::Antigravity => "antigravity",
             ProviderId::Opencode => "opencode",
+            ProviderId::Claude => "claude",
         }
     }
 
-    /// Команда, которая ищется в PATH, если в конфиге не указан `binary`.
+    /// Command searched in PATH if `binary` is not specified in config.
     pub fn default_program(self) -> &'static str {
-        self.as_str()
+        match self {
+            ProviderId::Codex => "codex",
+            ProviderId::Antigravity => "agy",
+            ProviderId::Opencode => "opencode",
+            ProviderId::Claude => "claude",
+        }
     }
 
-    /// Название для интерфейса.
+    /// Display name for the UI.
     pub fn title(self) -> &'static str {
         match self {
             ProviderId::Codex => "Codex",
-            ProviderId::Gemini => "Gemini",
+            ProviderId::Antigravity => "Antigravity",
             ProviderId::Opencode => "OpenCode",
+            ProviderId::Claude => "Claude Code",
         }
     }
 }
@@ -54,28 +72,29 @@ impl FromStr for ProviderId {
     fn from_str(value: &str) -> Result<Self, Self::Err> {
         match value.trim().to_ascii_lowercase().as_str() {
             "codex" => Ok(ProviderId::Codex),
-            "gemini" => Ok(ProviderId::Gemini),
+            "antigravity" | "agy" | "gemini" => Ok(ProviderId::Antigravity),
             "opencode" | "open-code" => Ok(ProviderId::Opencode),
+            "claude" | "claude-code" => Ok(ProviderId::Claude),
             other => Err(format!(
-                "неизвестный агент «{other}» (ожидается codex, gemini или opencode)"
+                "unknown agent '{other}' (expected codex, antigravity, opencode, or claude)"
             )),
         }
     }
 }
 
-/// Режим доступа агента к проекту.
+/// Agent access mode for the project.
 ///
-/// Уровни намеренно простые и явные: чтение, изменения в рабочей копии и
-/// полный доступ. Конкретные флаги для каждого CLI выбирает адаптер.
+/// Levels are intentionally simple and explicit: read-only, workspace writes,
+/// and full access. The adapter selects the specific flags for each CLI.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum AccessMode {
-    /// Только чтение: агент изучает проект, но не меняет файлы.
+    /// Read-only: agent inspects the project without modifying files.
     ReadOnly,
-    /// Изменения в проекте: агент может править файлы, но не получает
-    /// неограниченный доступ к системе.
+    /// Workspace write: agent can edit project files without unrestricted
+    /// system access.
     WorkspaceWrite,
-    /// Полный доступ: агент может выполнять команды без подтверждений.
+    /// Full access: agent can run commands without confirmation.
     FullAccess,
 }
 
@@ -94,23 +113,23 @@ impl AccessMode {
         }
     }
 
-    pub fn label_ru(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            AccessMode::ReadOnly => "только чтение",
-            AccessMode::WorkspaceWrite => "изменения в проекте",
-            AccessMode::FullAccess => "полный доступ",
+            AccessMode::ReadOnly => "read-only",
+            AccessMode::WorkspaceWrite => "workspace-write",
+            AccessMode::FullAccess => "full-access",
         }
     }
 
-    /// Короткое пояснение для пользователя перед запуском.
-    pub fn description_ru(self) -> &'static str {
+    /// Short explanation shown to the user before a run.
+    pub fn description(self) -> &'static str {
         match self {
-            AccessMode::ReadOnly => "агент изучает проект и не должен менять файлы",
+            AccessMode::ReadOnly => "agent inspects the project and should not modify files",
             AccessMode::WorkspaceWrite => {
-                "агент может менять файлы проекта; команды вне разрешённого — по правилам CLI"
+                "agent can modify project files; other commands follow CLI rules"
             }
             AccessMode::FullAccess => {
-                "агент может менять файлы и выполнять команды без подтверждений — используйте осознанно"
+                "agent can modify files and run commands without confirmation — use with care"
             }
         }
     }
@@ -131,21 +150,21 @@ impl FromStr for AccessMode {
             "workspace-write" | "workspace" | "write" => Ok(AccessMode::WorkspaceWrite),
             "full-access" | "full" | "danger-full-access" => Ok(AccessMode::FullAccess),
             other => Err(format!(
-                "неизвестный режим доступа «{other}» (ожидается read-only, workspace-write или full-access)"
+                "unknown access mode '{other}' (expected read-only, workspace-write, or full-access)"
             )),
         }
     }
 }
 
-/// Стратегия сведения результатов из изолированных worktree.
+/// Strategy for merging results from isolated worktrees.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MergeStrategy {
-    /// Автоматически вливать ветки шагов в текущую ветку проекта.
+    /// Automatically merge step branches into the current project branch.
     Auto,
-    /// Оставить ветки шагов для ручного слияния или cherry-pick.
+    /// Keep step branches for manual merge or cherry-pick.
     Manual,
-    /// Не сводить и не сохранять изменения шагов (только отчёт и логи).
+    /// Do not merge or keep step changes (report and logs only).
     None,
 }
 
@@ -164,11 +183,11 @@ impl MergeStrategy {
         }
     }
 
-    pub fn label_ru(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            MergeStrategy::Auto => "автоматически",
-            MergeStrategy::Manual => "вручную (ветки сохраняются)",
-            MergeStrategy::None => "не сводить",
+            MergeStrategy::Auto => "auto",
+            MergeStrategy::Manual => "manual",
+            MergeStrategy::None => "none",
         }
     }
 }
@@ -188,40 +207,40 @@ impl FromStr for MergeStrategy {
             "manual" => Ok(MergeStrategy::Manual),
             "none" | "off" => Ok(MergeStrategy::None),
             other => Err(format!(
-                "неизвестная стратегия сведения «{other}» (ожидается auto, manual или none)"
+                "unknown merge strategy '{other}' (expected auto, manual, or none)"
             )),
         }
     }
 }
 
-/// Итог сведения одного шага или запуска в целом.
+/// Merge outcome for a single step or an entire run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MergeStatus {
-    /// Ветка шага влита в проект.
+    /// Step branch was merged into the project.
     Merged,
-    /// Ветка сохранена, слияние выполняет пользователь.
+    /// Branch was kept; the user performs the merge.
     Manual,
-    /// Сведение не выполнялось (стратегия `none` или шаг не завершён).
+    /// Merge was skipped (`none` strategy or incomplete step).
     Skipped,
-    /// Возник конфликт слияния; ветка сохранена, слияние отменено.
+    /// Merge conflict occurred; branch was kept and merge was aborted.
     Conflict,
-    /// Не удалось выполнить слияние по технической причине.
+    /// Merge failed due to a technical error.
     Failed,
 }
 
 impl MergeStatus {
-    pub fn label_ru(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            MergeStatus::Merged => "сведено",
-            MergeStatus::Manual => "вручную (ветка сохранена)",
-            MergeStatus::Skipped => "не сводилось",
-            MergeStatus::Conflict => "конфликт",
-            MergeStatus::Failed => "ошибка сведения",
+            MergeStatus::Merged => "merged",
+            MergeStatus::Manual => "manual",
+            MergeStatus::Skipped => "skipped",
+            MergeStatus::Conflict => "conflict",
+            MergeStatus::Failed => "error",
         }
     }
 
-    /// Конфликт или ошибка сведения делают запуск неуспешным.
+    /// A merge conflict or error marks the run as failed.
     pub fn is_success(self) -> bool {
         matches!(
             self,
@@ -230,7 +249,7 @@ impl MergeStatus {
     }
 }
 
-/// Тип запуска: один агент или цепочка ролей.
+/// Run type: single agent or a chain of roles.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RunKind {
@@ -239,19 +258,19 @@ pub enum RunKind {
 }
 
 impl RunKind {
-    pub fn label_ru(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            RunKind::Single => "один агент",
-            RunKind::Team => "команда",
+            RunKind::Single => "single",
+            RunKind::Team => "team",
         }
     }
 }
 
-/// Состояние запуска или шага.
+/// Status of a run or step.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RunStatus {
-    /// Шаг запланирован, но ещё не начинался.
+    /// Step is scheduled but has not started yet.
     Pending,
     Running,
     Succeeded,
@@ -260,13 +279,13 @@ pub enum RunStatus {
 }
 
 impl RunStatus {
-    pub fn label_ru(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            RunStatus::Pending => "ожидает",
-            RunStatus::Running => "выполняется",
-            RunStatus::Succeeded => "успешно",
-            RunStatus::Failed => "ошибка",
-            RunStatus::Cancelled => "остановлен",
+            RunStatus::Pending => "pending",
+            RunStatus::Running => "running",
+            RunStatus::Succeeded => "succeeded",
+            RunStatus::Failed => "failed",
+            RunStatus::Cancelled => "cancelled",
         }
     }
 
@@ -282,10 +301,10 @@ impl RunStatus {
     }
 }
 
-/// Типовая причина сбоя, распознанная по тексту ошибки.
+/// Common failure category inferred from error text.
 ///
-/// Это только подсказка пользователю: VYNX не знает точных квот и не пытается
-/// обойти лимиты провайдера.
+/// This is only a hint for the user: VYNX does not know exact quotas and does
+/// not attempt to bypass provider limits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FailureKind {
@@ -293,21 +312,21 @@ pub enum FailureKind {
     Auth,
     CommandNotFound,
     Timeout,
-    /// CLI завершился успешно, но его вывод не удалось разобрать как
-    /// ожидаемый структурированный ответ (битый JSON, нет итогового поля).
+    /// CLI exited successfully, but its output could not be parsed as the
+    /// expected structured response (malformed JSON, missing final field).
     InvalidResponse,
     Other,
 }
 
 impl FailureKind {
-    pub fn label_ru(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            FailureKind::Quota => "похоже на лимит или квоту провайдера",
-            FailureKind::Auth => "похоже, требуется вход в аккаунт",
-            FailureKind::CommandNotFound => "похоже, не найдена команда",
-            FailureKind::Timeout => "похоже на таймаут",
-            FailureKind::InvalidResponse => "некорректный или неполный структурированный ответ CLI",
-            FailureKind::Other => "ошибка",
+            FailureKind::Quota => "quota",
+            FailureKind::Auth => "auth",
+            FailureKind::CommandNotFound => "missing CLI",
+            FailureKind::Timeout => "timeout",
+            FailureKind::InvalidResponse => "invalid output",
+            FailureKind::Other => "error",
         }
     }
 }
@@ -325,6 +344,25 @@ mod tests {
             assert_eq!(parsed, provider);
             assert_eq!(provider.as_str().parse::<ProviderId>().unwrap(), provider);
         }
+    }
+
+    #[test]
+    fn provider_id_accepts_legacy_gemini_and_agy_aliases() {
+        for alias in ["gemini", "agy", "antigravity", "Antigravity"] {
+            assert_eq!(
+                alias.parse::<ProviderId>().unwrap(),
+                ProviderId::Antigravity
+            );
+        }
+        for alias in ["\"gemini\"", "\"agy\""] {
+            let parsed: ProviderId = serde_json::from_str(alias).unwrap();
+            assert_eq!(parsed, ProviderId::Antigravity);
+        }
+        let map: std::collections::BTreeMap<ProviderId, u32> =
+            serde_json::from_str(r#"{"gemini": 1}"#).unwrap();
+        assert_eq!(map[&ProviderId::Antigravity], 1);
+        assert_eq!(ProviderId::Antigravity.default_program(), "agy");
+        assert_eq!(ProviderId::Antigravity.title(), "Antigravity");
     }
 
     #[test]

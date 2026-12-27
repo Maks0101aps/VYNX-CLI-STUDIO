@@ -1,10 +1,10 @@
 use vynx_core::FailureKind;
 
-/// Распознать типовую причину сбоя по тексту ошибки и stderr.
+/// Recognize a typical failure cause from error text and stderr.
 ///
-/// Это эвристика для подсказки пользователю, а не источник фактов о квотах:
-/// VYNX не знает остаток лимитов и не пытается обойти ограничения провайдера.
-/// Возвращает вид сбоя и пояснение, что делать.
+/// This is a heuristic to give the user a hint, not a source of truth about quotas:
+/// VYNX does not know remaining limits and does not try to bypass provider restrictions.
+/// Returns the failure kind and guidance on what to do.
 pub fn classify_failure(text: &str) -> Option<(FailureKind, &'static str)> {
     let lower = text.to_lowercase();
     let has = |needles: &[&str]| needles.iter().any(|needle| lower.contains(needle));
@@ -30,7 +30,7 @@ pub fn classify_failure(text: &str) -> Option<(FailureKind, &'static str)> {
     ]) {
         return Some((
             FailureKind::Quota,
-            "Похоже, у провайдера закончился лимит или сработало ограничение частоты запросов. VYNX не обходит лимиты: проверьте остаток квоты и время сброса в аккаунте провайдера или повторите позже.",
+            "It looks like the provider quota was exhausted or rate limiting was triggered. VYNX does not bypass limits: check your remaining quota and reset time in your provider account, or try again later.",
         ));
     }
 
@@ -57,7 +57,7 @@ pub fn classify_failure(text: &str) -> Option<(FailureKind, &'static str)> {
     ]) {
         return Some((
             FailureKind::Auth,
-            "Похоже, агент не авторизован. VYNX не хранит логины и токены — войдите через официальный CLI.",
+            "It looks like the agent is not authenticated. VYNX does not store logins or tokens — sign in through the official CLI.",
         ));
     }
 
@@ -70,14 +70,14 @@ pub fn classify_failure(text: &str) -> Option<(FailureKind, &'static str)> {
     ]) {
         return Some((
             FailureKind::CommandNotFound,
-            "Похоже, агенту не удалось найти нужную команду. Проверьте, установлены ли инструменты проекта и доступны ли они в PATH.",
+            "It looks like the agent could not find the required command. Check that project tools are installed and available in PATH.",
         ));
     }
 
     if has(&["timed out", "timeout", "deadline exceeded"]) {
         return Some((
             FailureKind::Timeout,
-            "Похоже, операция не уложилась в отведённое время. Можно повторить запуск или упростить задачу.",
+            "It looks like the operation timed out. You can retry the run or simplify the task.",
         ));
     }
 
@@ -97,9 +97,9 @@ mod tests {
             "RESOURCE_EXHAUSTED: rate_limit",
         ] {
             let (kind, hint) =
-                classify_failure(text).unwrap_or_else(|| panic!("не распознано: {text}"));
+                classify_failure(text).unwrap_or_else(|| panic!("not recognized: {text}"));
             assert_eq!(kind, FailureKind::Quota, "{text}");
-            assert!(hint.contains("не обходит лимиты"));
+            assert!(hint.contains("does not bypass limits"));
         }
     }
 

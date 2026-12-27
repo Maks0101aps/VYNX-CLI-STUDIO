@@ -4,7 +4,6 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
-use tokio::process::Command;
 use tokio::sync::{mpsc, watch};
 use vynx_core::config::ProviderConfig;
 use vynx_core::{AccessMode, FailureKind, ProviderId, RunStatus, Usage};
@@ -12,46 +11,46 @@ use vynx_core::{AccessMode, FailureKind, ProviderId, RunStatus, Usage};
 use crate::adapter::{AgentError, InvocationContext, VersionCompatibility};
 use crate::adapter_for;
 use crate::classify::classify_failure;
+use crate::install::{agent_command, managed_binary};
 use crate::parser::{AgentEvent, clean_text, shorten, strip_ansi};
 use crate::process_tree::ProcessTree;
 
-/// Максимум байт stdout/stderr, которые VYNX держит в памяти для одного шага.
-/// Логи на диске обрезаются с явной пометкой, если лимит превышен.
+/// Maximum stdout/stderr bytes VYNX keeps in memory for a single step.
+/// Logs on disk are truncated with an explicit marker if the limit is exceeded.
 pub const MAX_CAPTURE_BYTES: usize = 16 * 1024 * 1024;
 
-/// Сколько ждём `--version` при проверке агента.
+/// How long to wait for `--version` when probing an agent.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// Сколько ждём закрытия потоков после завершения процесса.
+/// How long to wait for pipes to close after the process exits.
 const PIPE_DRAIN_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// Лимит времени на один шаг агента по умолчанию, если он не задан
-/// в конфиге и не передан через `--timeout`.
+/// Default per-step agent timeout when not set in config or via `--timeout`.
 pub const DEFAULT_STEP_TIMEOUT_SECS: u64 = 600;
 
-/// Результат проверки установленного CLI.
+/// Result of probing an installed CLI.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProviderStatus {
     pub provider: ProviderId,
-    /// Команда или путь, который VYNX искал (из конфига или по умолчанию).
+    /// Command or path VYNX looked for (from config or default).
     pub requested: String,
-    /// Найденный исполняемый файл.
+    /// Resolved executable path.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub binary: Option<String>,
-    /// Найден и успешно ответил на `--version`.
+    /// Found and responded successfully to `--version`.
     pub available: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
-    /// Как войти через официальный CLI (VYNX не хранит токены).
+    /// How to sign in through the official CLI (VYNX does not store tokens).
     pub login_hint: String,
-    /// Предупреждение проверки (например, версию CLI не удалось распознать).
+    /// Probe warning (e.g., the CLI version could not be recognized).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub warning: Option<String>,
 }
 
-/// Событие хода работы агента для интерфейса (CLI сейчас, Studio позже).
+/// Agent progress event for the UI (CLI and Studio).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RunEvent {
     Agent {
@@ -64,7 +63,7 @@ pub enum RunEvent {
     },
 }
 
-/// Параметры запуска одного агента.
+/// Parameters for running a single agent.
 #[derive(Debug, Clone)]
 pub struct AgentRunRequest {
     pub provider: ProviderId,
@@ -72,23 +71,23 @@ pub struct AgentRunRequest {
     pub prompt: String,
     pub access: AccessMode,
     pub config: ProviderConfig,
-    /// Модель из `--model`; перекрывает `config.model`.
+    /// Model from `--model`; overrides `config.model`.
     pub model_override: Option<String>,
-    /// Режим совместимости: принимать обычный текст stdout как ответ,
-    /// если CLI не дал структурированного ответа.
+    /// Compatibility mode: accept plain stdout text as the answer if the CLI
+    /// did not return a structured response.
     pub plain_text: bool,
-    /// Лимит времени на шаг в секундах (минимум 1). По истечении агент
-    /// и всё его дерево процессов останавливаются, шаг получает `Timeout`.
+    /// Step timeout in seconds (minimum 1). When exceeded, the agent and its
+    /// entire process tree are terminated and the step gets `Timeout`.
     pub timeout_secs: u64,
-    /// Папка для `stdout.log` и `stderr.log` этого шага.
+    /// Directory for this step's `stdout.log` and `stderr.log`.
     pub log_dir: PathBuf,
-    /// Сигнал остановки: `true` — остановить процесс.
+    /// Cancellation signal: `true` stops the process.
     pub cancel: watch::Receiver<bool>,
-    /// Канал событий; если получатель отключён, запуск продолжается.
+    /// Event channel; if the receiver is dropped, execution continues.
     pub events: Option<mpsc::UnboundedSender<RunEvent>>,
 }
 
-/// Итог одного шага.
+/// Outcome of a single step.
 #[derive(Debug, Clone)]
 pub struct StepOutcome {
     pub status: RunStatus,
@@ -101,32 +100,37 @@ pub struct StepOutcome {
     pub duration_ms: u64,
 }
 
-/// Найти исполняемый файл агента: путь/имя из конфига или команду по умолчанию.
+/// Resolve the agent executable: configured path/name or the default command.
 pub fn resolve_binary(
     provider: ProviderId,
     config: &ProviderConfig,
 ) -> Result<PathBuf, AgentError> {
     let adapter = adapter_for(provider);
-    let requested = config
+    let configured = config
         .binary
         .as_deref()
         .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .unwrap_or_else(|| adapter.default_program());
+        .filter(|value| !value.is_empty());
+    if configured.is_none()
+        && let Some(binary) = managed_binary(provider)
+    {
+        return Ok(binary);
+    }
+    let requested = configured.unwrap_or_else(|| adapter.default_program());
     which::which(requested).map_err(|_| AgentError::NotFound {
         provider,
         reason: format!(
-            "команда `{requested}` не найдена в PATH. Установите {} CLI или укажите путь в providers.{}.binary в конфиге",
+            "command `{requested}` not found in PATH. Install {} CLI or set providers.{}.binary in config",
             provider.title(),
             provider
         ),
     })
 }
 
-/// Проверить, установлен ли CLI и отвечает ли он на `--version`.
+/// Check whether the CLI is installed and responds to `--version`.
 ///
-/// Авторизация не проверяется: VYNX не читает и не хранит токены. `login_hint`
-/// подсказывает, какой официальной командой войти.
+/// Authentication is not checked: VYNX does not read or store tokens. `login_hint`
+/// tells the user which official command to use to sign in.
 pub async fn probe(provider: ProviderId, config: &ProviderConfig) -> ProviderStatus {
     let adapter = adapter_for(provider);
     let requested = config
@@ -176,7 +180,7 @@ pub async fn probe(provider: ProviderId, config: &ProviderConfig) -> ProviderSta
                 VersionCompatibility::TooOld { found, minimum } => (
                     false,
                     Some(format!(
-                        "версия CLI ({version}) ниже минимальной поддерживаемой {minimum}: найдено {found}, нужно не ниже {minimum}; обновите {} CLI",
+                        "CLI version ({version}) is below the minimum supported {minimum}: found {found}, need at least {minimum}; update {} CLI",
                         provider.title()
                     )),
                     None,
@@ -185,7 +189,7 @@ pub async fn probe(provider: ProviderId, config: &ProviderConfig) -> ProviderSta
                     true,
                     None,
                     Some(format!(
-                        "не удалось распознать версию CLI «{version}»; совместимость не проверена (ожидается версия не ниже {minimum})"
+                        "could not recognize CLI version \"{version}\"; compatibility was not verified (expected version {minimum} or newer)"
                     )),
                 ),
             };
@@ -213,8 +217,8 @@ pub async fn probe(provider: ProviderId, config: &ProviderConfig) -> ProviderSta
     }
 }
 
-async fn probe_version(binary: &Path) -> Result<String, String> {
-    let future = Command::new(binary)
+pub(crate) async fn probe_version(binary: &Path) -> Result<String, String> {
+    let future = agent_command(binary)
         .arg("--version")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -224,10 +228,10 @@ async fn probe_version(binary: &Path) -> Result<String, String> {
 
     let output = match tokio::time::timeout(PROBE_TIMEOUT, future).await {
         Ok(Ok(output)) => output,
-        Ok(Err(err)) => return Err(format!("не удалось запустить: {err}")),
+        Ok(Err(err)) => return Err(format!("failed to start: {err}")),
         Err(_) => {
             return Err(format!(
-                "не ответил на --version за {} с",
+                "did not respond to --version within {}s",
                 PROBE_TIMEOUT.as_secs()
             ));
         }
@@ -248,25 +252,26 @@ async fn probe_version(binary: &Path) -> Result<String, String> {
         .map(|line| shorten(line, 200));
 
     if output.status.success() {
-        Ok(first_line.unwrap_or_else(|| "версия не указана".to_string()))
+        Ok(first_line.unwrap_or_else(|| "version not reported".to_string()))
     } else {
         let code = output
             .status
             .code()
-            .map(|code| format!("код {code}"))
-            .unwrap_or_else(|| "сигнал".to_string());
+            .map(|code| format!("exit {code}"))
+            .unwrap_or_else(|| "signal".to_string());
         match first_line {
-            Some(line) => Err(format!("--version завершился с ошибкой ({code}): {line}")),
-            None => Err(format!("--version завершился с ошибкой ({code})")),
+            Some(line) => Err(format!("--version failed ({code}): {line}")),
+            None => Err(format!("--version failed ({code})")),
         }
     }
 }
 
-/// Запустить одного агента и вернуть итог шага.
+/// Run a single agent and return the step outcome.
 ///
-/// Процесс запускается напрямую, без shell: `program` + массив аргументов,
-/// рабочий каталог — папка проекта. Stdout и stderr читаются одновременно,
-/// события хода работы отправляются в `events`. По `cancel` процесс убивается.
+/// The process is spawned directly, without a shell: `program` + argument array,
+/// with the project directory as working directory. Stdout and stderr are read
+/// concurrently, and progress events are forwarded to `events`. On `cancel`, the
+/// process is terminated.
 pub async fn run_agent(req: AgentRunRequest) -> StepOutcome {
     let started = Instant::now();
     let adapter = adapter_for(req.provider);
@@ -280,7 +285,7 @@ pub async fn run_agent(req: AgentRunRequest) -> StepOutcome {
                 err.to_string(),
                 Some(FailureKind::CommandNotFound),
                 Some(format!(
-                    "Проверьте установку {} CLI и PATH или укажите путь в providers.{}.binary в настройках.",
+                    "Check that {} CLI is installed and in PATH, or set providers.{}.binary in settings.",
                     provider.title(),
                     provider
                 )),
@@ -309,10 +314,10 @@ pub async fn run_agent(req: AgentRunRequest) -> StepOutcome {
     };
 
     let program_display = binary.to_string_lossy().into_owned();
-    // Job Object на Windows / отдельная группа процессов на Unix, чтобы
-    // остановка завершала и внуков, которых запустил агент.
+    // Job Object on Windows / dedicated process group on Unix so stopping
+    // also terminates any descendants spawned by the agent.
     let mut tree = ProcessTree::prepare();
-    let mut command = Command::new(&binary);
+    let mut command = agent_command(&binary);
     command
         .args(&invocation.args)
         .current_dir(&req.project)
@@ -333,7 +338,7 @@ pub async fn run_agent(req: AgentRunRequest) -> StepOutcome {
         Ok(child) => child,
         Err(err) => {
             let message =
-                format!("не удалось запустить агента «{provider}» ({program_display}): {err}");
+                format!("failed to launch agent \"{provider}\" ({program_display}): {err}");
             write_log_stub(&req.log_dir, &message);
             let kind = (err.kind() == std::io::ErrorKind::NotFound)
                 .then_some(FailureKind::CommandNotFound);
@@ -342,8 +347,8 @@ pub async fn run_agent(req: AgentRunRequest) -> StepOutcome {
     };
     tree.attach(&child);
 
-    // --- stdout: потоковый разбор строк ---
-    let stdout_pipe = child.stdout.take().expect("stdout должен быть piped");
+    // --- stdout: streaming line parser ---
+    let stdout_pipe = child.stdout.take().expect("stdout must be piped");
     let stdout_events = req.events.clone();
     let stdout_task = tokio::spawn(async move {
         let mut reader = BufReader::new(stdout_pipe);
@@ -390,8 +395,8 @@ pub async fn run_agent(req: AgentRunRequest) -> StepOutcome {
         (parser, raw, truncated)
     });
 
-    // --- stderr: строки для прогресса и полный лог ---
-    let stderr_pipe = child.stderr.take().expect("stderr должен быть piped");
+    // --- stderr: progress lines and full log ---
+    let stderr_pipe = child.stderr.take().expect("stderr must be piped");
     let stderr_events = req.events.clone();
     let stderr_task = tokio::spawn(async move {
         let mut reader = BufReader::new(stderr_pipe);
@@ -443,10 +448,10 @@ pub async fn run_agent(req: AgentRunRequest) -> StepOutcome {
         (raw, truncated)
     });
 
-    // --- stdin: текст задания, затем закрытие потока ---
+    // --- stdin: task prompt, then close pipe ---
     let stdin_task = match invocation.stdin {
         Some(text) => {
-            let mut stdin = child.stdin.take().expect("stdin должен быть piped");
+            let mut stdin = child.stdin.take().expect("stdin must be piped");
             Some(tokio::spawn(async move {
                 let _ = stdin.write_all(text.as_bytes()).await;
                 let _ = stdin.shutdown().await;
@@ -458,7 +463,7 @@ pub async fn run_agent(req: AgentRunRequest) -> StepOutcome {
         }
     };
 
-    // --- ожидание процесса: остановка, таймаут, выход ---
+    // --- wait for process: cancel, timeout, exit ---
     let timeout_secs = req.timeout_secs.max(1);
     let deadline = tokio::time::Instant::now() + Duration::from_secs(timeout_secs);
     let timeout_sleep = tokio::time::sleep_until(deadline);
@@ -485,7 +490,7 @@ pub async fn run_agent(req: AgentRunRequest) -> StepOutcome {
             }
             Ok(None) => {}
             Err(err) => {
-                wait_error = Some(format!("не удалось дождаться завершения агента: {err}"));
+                wait_error = Some(format!("failed to wait for agent to exit: {err}"));
                 tree.kill(&mut child);
                 break;
             }
@@ -504,18 +509,18 @@ pub async fn run_agent(req: AgentRunRequest) -> StepOutcome {
             }
             _ = &mut timeout_sleep, if !timed_out => {
                 timed_out = true;
-                // Завершаем всё дерево: и агента, и запущенных им потомков.
+                // Terminate the entire tree: both the agent and any spawned descendants.
                 tree.kill(&mut child);
             }
             _ = tokio::time::sleep(Duration::from_millis(20)) => {}
         }
     }
     drop(child);
-    // Если агент оставил фоновых потомков, они не должны держать pipes
-    // (в том числе после таймаута или отмены).
+    // If the agent left background descendants, they must not keep pipes open
+    // (including after a timeout or cancellation).
     tree.kill_remaining();
 
-    // --- дождаться чтения потоков ---
+    // --- wait for pipe readers to drain ---
     let stdout_result = tokio::time::timeout(PIPE_DRAIN_TIMEOUT, stdout_task).await;
     let stderr_result = tokio::time::timeout(PIPE_DRAIN_TIMEOUT, stderr_task).await;
     if let Some(task) = stdin_task {
@@ -531,7 +536,7 @@ pub async fn run_agent(req: AgentRunRequest) -> StepOutcome {
     let (parser, stdout_raw, stdout_truncated) = match stdout_result {
         Ok(Ok(value)) => value,
         _ => {
-            let message = "не удалось дочитать вывод агента после завершения процесса".to_string();
+            let message = "failed to finish reading agent output after process exit".to_string();
             write_log_stub(&req.log_dir, &message);
             return quick_failure(started, message, None, None);
         }
@@ -564,7 +569,7 @@ pub async fn run_agent(req: AgentRunRequest) -> StepOutcome {
     } else if timed_out {
         status = RunStatus::Failed;
         error = Some(format!(
-            "агент остановлен по таймауту: превышен лимит времени выполнения {timeout_secs} с"
+            "agent timed out: exceeded {timeout_secs}s execution limit"
         ));
     } else if let Some(message) = wait_error {
         status = RunStatus::Failed;
@@ -575,8 +580,8 @@ pub async fn run_agent(req: AgentRunRequest) -> StepOutcome {
     } else if exit_code != Some(0) {
         status = RunStatus::Failed;
         let base = match exit_code {
-            Some(code) => format!("агент завершился с кодом {code}"),
-            None => "агент завершился аварийно (без кода выхода)".to_string(),
+            Some(code) => format!("agent exited with code {code}"),
+            None => "agent terminated abnormally (no exit code)".to_string(),
         };
         error = Some(match &last_stderr_line {
             Some(line) => format!("{base}: {}", shorten(line, 300)),
@@ -585,10 +590,10 @@ pub async fn run_agent(req: AgentRunRequest) -> StepOutcome {
     } else if stdout_truncated {
         status = RunStatus::Failed;
         invalid_response = true;
-        error = Some("Вывод агента неполный или превышает лимит 16 МиБ".into());
+        error = Some("Agent output is incomplete or exceeds the 16 MiB limit".into());
     } else if !req.plain_text && parsed.invalid.is_some() {
-        // Строгий режим: битый JSON, неожиданный формат или отсутствие
-        // обязательного поля ответа не принимаются за итог шага.
+        // Strict mode: malformed JSON, unexpected format, or missing required
+        // response field is not accepted as a step result.
         status = RunStatus::Failed;
         error = parsed.invalid.clone();
         invalid_response = true;
@@ -596,8 +601,7 @@ pub async fn run_agent(req: AgentRunRequest) -> StepOutcome {
         status = RunStatus::Succeeded;
         final_response = Some(text);
     } else if req.plain_text {
-        // Явный режим совместимости: структурированного ответа нет —
-        // используем stdout как обычный текст.
+        // Explicit compatibility mode: no structured response — use stdout as plain text.
         match clean_text(&stdout_raw) {
             Some(text) => {
                 status = RunStatus::Succeeded;
@@ -605,23 +609,22 @@ pub async fn run_agent(req: AgentRunRequest) -> StepOutcome {
             }
             None => {
                 status = RunStatus::Failed;
-                error = Some("агент завершился без вывода".to_string());
+                error = Some("agent exited without output".to_string());
                 invalid_response = true;
             }
         }
     } else if parsed.saw_structured {
         status = RunStatus::Failed;
-        error =
-            Some("структурированный вывод CLI не содержал итогового текстового ответа".to_string());
+        error = Some("structured CLI output did not contain a final text response".to_string());
         invalid_response = true;
     } else if stdout_raw.trim().is_empty() {
         status = RunStatus::Failed;
-        error = Some("агент завершился без вывода".to_string());
+        error = Some("agent exited without output".to_string());
         invalid_response = true;
     } else {
         status = RunStatus::Failed;
         error = Some(
-            "агент вывел обычный текст вместо структурированного ответа; строгий режим VYNX не принимает такой вывод за итог".to_string(),
+            "agent printed plain text instead of a structured response; VYNX strict mode does not accept plain text as a result".to_string(),
         );
         invalid_response = true;
     }
@@ -632,12 +635,12 @@ pub async fn run_agent(req: AgentRunRequest) -> StepOutcome {
         if timed_out {
             failure_kind = Some(FailureKind::Timeout);
             hint = Some(format!(
-                "Агент не уложился в отведённое время ({timeout_secs} с) и был остановлен. Увеличьте лимит через --timeout или providers.{provider}.timeout_secs, либо упростите задачу."
+                "The agent exceeded the time limit ({timeout_secs}s) and was stopped. Increase the limit with --timeout or providers.{provider}.timeout_secs, or simplify the task."
             ));
         } else if invalid_response {
             failure_kind = Some(FailureKind::InvalidResponse);
             hint = Some(format!(
-                "Проверьте версию {} CLI (`vynx doctor`) и при необходимости обновите агента. Если CLI штатно выводит обычный текст, включите режим совместимости: --plain-text или providers.{provider}.plain_text = true.",
+                "Check the {} CLI version (`vynx doctor`) and update the agent if needed. If the CLI normally outputs plain text, enable compatibility mode: --plain-text or providers.{provider}.plain_text = true.",
                 provider.title()
             ));
         } else {
@@ -699,7 +702,7 @@ fn stdout_log_text(raw: &str, truncated: bool) -> String {
     let mut text = raw.to_string();
     if truncated {
         text.push_str(&format!(
-            "\n[VYNX] вывод обрезан: превышен лимит {} МиБ\n",
+            "\n[VYNX] output truncated: exceeded {} MiB limit\n",
             MAX_CAPTURE_BYTES / (1024 * 1024)
         ));
     }

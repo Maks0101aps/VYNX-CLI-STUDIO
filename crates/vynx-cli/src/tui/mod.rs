@@ -1,7 +1,6 @@
-//! Полноэкранный терминальный интерфейс VYNX на Ratatui + Crossterm (0.3.1).
+//! Full-screen terminal UI for VYNX built with Ratatui + Crossterm (0.3.1).
 pub(crate) mod app;
 pub(crate) mod input;
-pub(crate) mod runner;
 pub(crate) mod theme;
 pub(crate) mod ui;
 
@@ -17,9 +16,12 @@ use ratatui::crossterm::terminal::{
     EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
 };
 use tokio::sync::mpsc;
+use vynx_app::{
+    AppEvent, Command as ControllerCommand, Controller, ControllerContext, ControllerHandle,
+};
 
 pub(crate) use app::StartTab;
-use app::{App, AppCommand, TuiMsg};
+use app::{App, AppCommand};
 use vynx_core::VynxError;
 
 struct TerminalSession {
@@ -85,7 +87,7 @@ pub(crate) async fn run(
     let mut app = App::new(project, start_tab)?;
     app.reload_history();
 
-    // Пробуем открыть TUI. Если терминал не поддерживает alternate screen — уходим в построчный режим.
+    // Try to open the TUI. If the terminal doesn't support alternate screen, fall back to line-oriented mode.
     let mut session = match TerminalSession::enter() {
         Ok(session) => session,
         Err(_) => return run_fallback(initial_project, start_tab).await,
@@ -112,10 +114,18 @@ pub(crate) async fn run(
         }
     });
 
-    let (msg_tx, mut msg_rx) = mpsc::unbounded_channel::<TuiMsg>();
-    runner::spawn_probes(app.configs.clone(), msg_tx.clone());
+    let ControllerHandle {
+        commands: cmd_tx,
+        events: mut msg_rx,
+    } = Controller::spawn(ControllerContext::new(
+        app.run_store.clone(),
+        app.trust_store_path.clone(),
+    ));
+    let _ = cmd_tx.send(ControllerCommand::RefreshProbes {
+        configs: app.configs.clone(),
+    });
 
-    let result = event_loop(&mut terminal, &mut app, &mut key_rx, &msg_tx, &mut msg_rx).await;
+    let result = event_loop(&mut terminal, &mut app, &mut key_rx, &cmd_tx, &mut msg_rx).await;
     let _ = terminal.show_cursor();
     let restore_result = session.restore();
     match (result, restore_result) {
@@ -129,8 +139,8 @@ async fn event_loop(
     terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
     app: &mut App,
     key_rx: &mut mpsc::UnboundedReceiver<Event>,
-    msg_tx: &mpsc::UnboundedSender<TuiMsg>,
-    msg_rx: &mut mpsc::UnboundedReceiver<TuiMsg>,
+    cmd_tx: &mpsc::UnboundedSender<ControllerCommand>,
+    msg_rx: &mut mpsc::UnboundedReceiver<AppEvent>,
 ) -> io::Result<()> {
     let mut dirty = true;
     loop {
@@ -147,7 +157,7 @@ async fn event_loop(
                 match maybe_key {
                     Some(Event::Key(key)) => {
                         let commands = app.handle_key(key);
-                        execute_commands(app, commands, msg_tx);
+                        execute_commands(app, commands, cmd_tx);
                         dirty = true;
                     }
                     Some(Event::Resize(_, _)) => dirty = true,
@@ -166,10 +176,11 @@ async fn event_loop(
             }
             _ = tokio::time::sleep(Duration::from_millis(100)) => {
                 app.tick = app.tick.wrapping_add(1);
-                // Перерисовка для анимации спиннеров, таймеров и исчезновения уведомлений.
+                // Redraw to animate spinners, timers, and toast expiration.
                 if app.active_run.is_some()
                     || app.active_toast().is_some()
                     || app.probes.values().any(|p| matches!(p, app::ProbeView::Checking))
+                    || app.quotas.values().any(|q| matches!(q, app::QuotaView::Checking))
                 {
                     dirty = true;
                 }
@@ -177,35 +188,53 @@ async fn event_loop(
         }
     }
 
-    // При выходе во время активного запуска отменяем и ждём корректной остановки дерева процессов.
+    // When quitting during an active run, cancel via the controller and wait
+    // for graceful process-tree shutdown (up to 3s).
     if let Some(run) = app.active_run.take() {
-        let _ = run.cancel_tx.send(true);
+        let _ = cmd_tx.send(ControllerCommand::CancelRun {
+            run_id: run.id.clone(),
+        });
         let deadline = Instant::now() + Duration::from_secs(3);
         let _ = terminal.draw(|frame| ui::draw_closing(frame, app));
         while Instant::now() < deadline {
             match tokio::time::timeout(Duration::from_millis(200), msg_rx.recv()).await {
-                Ok(Some(TuiMsg::RunCompleted { run_id, .. })) if run_id == run.id => break,
+                Ok(Some(AppEvent::RunCompleted { run_id, .. })) if run_id == run.id => break,
                 Ok(Some(_)) | Err(_) => continue,
                 Ok(None) => break,
             }
         }
     }
+    let _ = cmd_tx.send(ControllerCommand::Shutdown);
     Ok(())
 }
 
 fn execute_commands(
     app: &mut App,
     commands: Vec<AppCommand>,
-    msg_tx: &mpsc::UnboundedSender<TuiMsg>,
+    cmd_tx: &mpsc::UnboundedSender<ControllerCommand>,
 ) {
     for command in commands {
         match command {
             AppCommand::RefreshProbes => {
                 app.refresh_probes_state();
-                runner::spawn_probes(app.configs.clone(), msg_tx.clone());
+                let _ = cmd_tx.send(ControllerCommand::RefreshProbes {
+                    configs: app.configs.clone(),
+                });
+            }
+            AppCommand::RefreshQuotas => {
+                app.mark_quotas_checking();
+                let _ = cmd_tx.send(ControllerCommand::RefreshQuotas {
+                    configs: app.configs.clone(),
+                });
             }
             AppCommand::StartRun(spec) => {
-                runner::spawn_run(spec, app.run_store.clone(), msg_tx.clone());
+                let _ = cmd_tx.send(ControllerCommand::StartRun(spec));
+            }
+            AppCommand::CancelRun { run_id } => {
+                let _ = cmd_tx.send(ControllerCommand::CancelRun { run_id });
+            }
+            AppCommand::CancelStep { run_id, step } => {
+                let _ = cmd_tx.send(ControllerCommand::CancelStep { run_id, step });
             }
             AppCommand::Quit => app.should_quit = true,
         }

@@ -3,7 +3,7 @@ name = "vynx-core"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "Ядро VYNX: проекты, настройки, роли, история запусков и git-снимки"
+description = "VYNX core: projects, settings, roles, run history, and git snapshots"
 
 [dependencies]
 chrono.workspace = true

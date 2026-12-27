@@ -3,7 +3,7 @@ name = "vynx-cli"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "VYNX CLI — один терминал для Codex, Gemini и OpenCode"
+description = "VYNX CLI — one terminal for Codex, Antigravity, and OpenCode"
 
 [[bin]]
 name = "vynx"
@@ -12,6 +12,7 @@ path = "src/main.rs"
 [dependencies]
 vynx-core.workspace = true
 vynx-agents.workspace = true
+vynx-app.workspace = true
 chrono.workspace = true
 clap.workspace = true
 crossterm.workspace = true
@@ -19,5 +20,4 @@ ratatui.workspace = true
 unicode-width.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
-dunce = "1"
 vynx-engine.workspace = true

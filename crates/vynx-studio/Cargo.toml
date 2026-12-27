@@ -1,0 +1,19 @@
+[package]
+name = "vynx-studio"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "vynx-studio"
+path = "src/main.rs"
+
+[dependencies]
+slint.workspace = true
+tokio.workspace = true
+vynx-agents.workspace = true
+vynx-app.workspace = true
+vynx-core.workspace = true
+
+[build-dependencies]
+slint-build.workspace = true

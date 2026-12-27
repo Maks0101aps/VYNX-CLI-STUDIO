@@ -20,7 +20,7 @@ fn provider_cfg(
     configs.get(&provider).cloned().unwrap_or_default()
 }
 
-/// Лимит времени шага: `--timeout` важнее конфига, иначе значение по умолчанию.
+/// Step timeout: `--timeout` takes precedence over config, otherwise the default is used.
 pub fn step_timeout(cli_timeout: Option<u64>, config: &ProviderConfig) -> u64 {
     cli_timeout
         .or(config.timeout_secs)
@@ -40,8 +40,8 @@ fn apply_outcome(step: &mut StepRecord, outcome: StepOutcome) {
     step.usage = outcome.usage;
 }
 
-/// Пробрасывает общую отмену запуска и отмену одного шага в отдельный
-/// `watch`-канал, который слушает `run_agent`.
+/// Forwards global run cancellation and per-step cancellation into a separate
+/// `watch` channel monitored by `run_agent`.
 async fn forward_step_cancel(
     mut global: watch::Receiver<bool>,
     mut per_step: Option<watch::Receiver<Option<usize>>>,
@@ -88,7 +88,7 @@ async fn forward_step_cancel(
     }
 }
 
-/// Задание для независимого шага: без результатов предыдущих шагов.
+/// Prompt for an independent step without outputs from previous steps.
 fn independent_prompt(team: Option<&[TeamStepConfig]>, index: usize, task: &str) -> String {
     match team {
         Some(team) => build_step_prompt(&team[index], task, &[]),
@@ -103,17 +103,17 @@ pub struct Execution<'a> {
     pub timeout: Option<u64>,
     pub plain_text: bool,
     pub cancel: watch::Receiver<bool>,
-    /// Отмена одного шага из интерфейса: `Some(номер шага, начиная с 1)`.
+    /// Cancels a single step from the UI: `Some(1-based step number)`.
     pub cancel_step: Option<watch::Receiver<Option<usize>>>,
     pub events: Option<mpsc::UnboundedSender<RunEvent>>,
-    /// Изолированный запуск в worktree (`vynx run --isolated`).
+    /// Isolated run in a worktree (`vynx run --isolated`).
     pub isolated: bool,
-    /// Независимые шаги команды параллельно, каждый в своём worktree
+    /// Independent team steps in parallel, each in its own worktree
     /// (`vynx team run --parallel`).
     pub parallel: bool,
-    /// Максимум одновременно выполняемых шагов в параллельном режиме.
+    /// Maximum number of concurrent steps in parallel mode.
     pub jobs: usize,
-    /// Что делать с изменениями worktree после шагов.
+    /// Strategy for handling worktree changes after steps complete.
     pub merge: MergeStrategy,
 }
 
@@ -127,7 +127,9 @@ impl Execution<'_> {
         mut finished: impl FnMut(&StepRecord),
     ) -> Result<(), VynxError> {
         if record.steps.is_empty() || self.team.map_or(1, |t| t.len()) != record.steps.len() {
-            return Err(VynxError::message("План не совпадает с шагами запуска"));
+            return Err(VynxError::message(
+                "Execution plan does not match run steps",
+            ));
         }
         if self.isolated || self.parallel {
             self.execute_isolated(record, store, before, &mut started, &mut finished)
@@ -138,7 +140,7 @@ impl Execution<'_> {
         }
     }
 
-    /// Обычный последовательный запуск прямо в рабочей копии проекта.
+    /// Standard sequential execution directly in the project working tree.
     async fn execute_in_place(
         &self,
         record: &mut RunRecord,
@@ -152,7 +154,7 @@ impl Execution<'_> {
         for index in 0..record.steps.len() {
             if *self.cancel.borrow() {
                 status = RunStatus::Cancelled;
-                error = Some("запуск остановлен пользователем".into());
+                error = Some("run cancelled by user".into());
                 break;
             }
             let prompt = if let Some(team) = self.team {
@@ -217,16 +219,13 @@ impl Execution<'_> {
                 error = if self.team.is_none() {
                     step.error.clone()
                 } else if status == RunStatus::Cancelled {
-                    Some(format!(
-                        "остановлено на шаге {} ({})",
-                        step.index, step.role
-                    ))
+                    Some(format!("cancelled at step {} ({})", step.index, step.role))
                 } else {
                     Some(format!(
-                        "шаг {} ({}) — {}",
+                        "step {} ({}) — {}",
                         step.index,
                         step.role,
-                        step.error.as_deref().unwrap_or("неизвестная ошибка")
+                        step.error.as_deref().unwrap_or("unknown error")
                     ))
                 };
                 break;
@@ -238,8 +237,8 @@ impl Execution<'_> {
         store.save(record)
     }
 
-    /// Запуск в изолированных worktree: одиночный агент (`--isolated`) или
-    /// независимые шаги команды параллельно (`--parallel`).
+    /// Execution in isolated worktrees: single agent (`--isolated`) or
+    /// independent team steps in parallel (`--parallel`).
     async fn execute_isolated(
         &self,
         record: &mut RunRecord,
@@ -350,7 +349,7 @@ impl Execution<'_> {
                         }
                         failed_any = true;
                         errors.push(format!(
-                            "шаг {} ({}) — {}",
+                            "step {} ({}) — {}",
                             record.steps[index].index, record.steps[index].role, message
                         ));
                         store.save(record)?;
@@ -361,7 +360,7 @@ impl Execution<'_> {
 
             if set.is_empty() {
                 if next < total {
-                    // Запуск отменён до старта оставшихся шагов.
+                    // Run was cancelled before remaining steps started.
                     while next < total {
                         let index = next;
                         next += 1;
@@ -369,8 +368,7 @@ impl Execution<'_> {
                             let step = &mut record.steps[index];
                             step.status = RunStatus::Cancelled;
                             step.finished_at = Some(now_rfc3339());
-                            step.error =
-                                Some("шаг не запускался: запуск отменён пользователем".into());
+                            step.error = Some("step not started: run cancelled by user".into());
                         }
                         cancelled_any = true;
                         store.save(record)?;
@@ -389,18 +387,18 @@ impl Execution<'_> {
                             RunStatus::Failed => {
                                 failed_any = true;
                                 errors.push(format!(
-                                    "шаг {} ({}) — {}",
+                                    "step {} ({}) — {}",
                                     step.index,
                                     step.role,
-                                    step.error.as_deref().unwrap_or("неизвестная ошибка")
+                                    step.error.as_deref().unwrap_or("unknown error")
                                 ));
                             }
                             RunStatus::Cancelled => cancelled_any = true,
                             _ => {}
                         }
                     }
-                    // Фиксируем изменения worktree даже при ошибке/отмене,
-                    // чтобы сохранить частичный результат в отчёте и diff.
+                    // Commit worktree changes even on error/cancellation
+                    // to preserve partial results in the report and diff.
                     let worktree_path = record.steps[index]
                         .worktree_path
                         .as_deref()
@@ -420,15 +418,14 @@ impl Execution<'_> {
                             Err(err) => {
                                 let step = &mut record.steps[index];
                                 step.status = RunStatus::Failed;
-                                step.error = Some(format!(
-                                    "не удалось зафиксировать изменения worktree: {err}"
-                                ));
+                                step.error =
+                                    Some(format!("failed to commit worktree changes: {err}"));
                                 failed_any = true;
                                 errors.push(format!(
-                                    "шаг {} ({}) — {}",
+                                    "step {} ({}) — {}",
                                     step.index,
                                     step.role,
-                                    step.error.as_deref().unwrap_or("ошибка worktree")
+                                    step.error.as_deref().unwrap_or("worktree error")
                                 ));
                             }
                         }
@@ -438,7 +435,7 @@ impl Execution<'_> {
                 }
                 Some(Err(join_err)) => {
                     failed_any = true;
-                    errors.push(format!("внутренняя ошибка выполнения шага: {join_err}"));
+                    errors.push(format!("internal step execution error: {join_err}"));
                     if let Some(step) = record
                         .steps
                         .iter_mut()
@@ -446,7 +443,7 @@ impl Execution<'_> {
                     {
                         step.status = RunStatus::Failed;
                         step.finished_at = Some(now_rfc3339());
-                        step.error = Some(format!("внутренняя ошибка выполнения шага: {join_err}"));
+                        step.error = Some(format!("internal step execution error: {join_err}"));
                     }
                     store.save(record)?;
                 }
@@ -454,7 +451,7 @@ impl Execution<'_> {
             }
         }
 
-        // Сведение результатов и очистка worktree.
+        // Merge results and clean up worktrees.
         let global_cancelled = *self.cancel.borrow();
         let report = apply_merge(
             self.project,
@@ -470,7 +467,7 @@ impl Execution<'_> {
             if let Some(message) = report.message.clone() {
                 if report.status == MergeStatus::Conflict && !report.conflicts.is_empty() {
                     errors.push(format!(
-                        "{message} Конфликтные файлы: {}.",
+                        "{message} Conflicting files: {}.",
                         report.conflicts.join(", ")
                     ));
                 } else {
@@ -484,14 +481,14 @@ impl Execution<'_> {
 
         let (status, error) = if global_cancelled || (cancelled_any && !failed_any) {
             let message = if global_cancelled {
-                "запуск остановлен пользователем".to_string()
+                "run cancelled by user".to_string()
             } else {
                 record
                     .steps
                     .iter()
                     .find(|s| s.status == RunStatus::Cancelled)
-                    .map(|s| format!("остановлено на шаге {} ({})", s.index, s.role))
-                    .unwrap_or_else(|| "запуск остановлен пользователем".into())
+                    .map(|s| format!("cancelled at step {} ({})", s.index, s.role))
+                    .unwrap_or_else(|| "run cancelled by user".into())
             };
             (RunStatus::Cancelled, Some(message))
         } else if failed_any {
@@ -502,7 +499,7 @@ impl Execution<'_> {
                     .find_map(|s| s.error.clone())
                     .or_else(|| errors.first().cloned())
             } else if errors.is_empty() {
-                Some("запуск завершился с ошибкой".to_string())
+                Some("run failed".to_string())
             } else {
                 Some(errors.join("; "))
             };
@@ -515,11 +512,11 @@ impl Execution<'_> {
     }
 }
 
-/// Свести ветки шагов в проект согласно стратегии и удалить worktree.
+/// Merge step branches into the project according to the strategy and remove worktrees.
 ///
-/// Ветки сохраняются только для статусов `manual`, `conflict` и `failed` —
-/// их пользователь сливает или удаляет сам. Для `merged` и `skipped` ветки
-/// удаляются вместе с worktree.
+/// Branches are preserved only for `manual`, `conflict`, and `failed` statuses —
+/// the user merges or deletes them manually. For `merged` and `skipped`, branches
+/// are deleted along with their worktrees.
 fn apply_merge(
     project: &Path,
     root: &Path,
@@ -554,44 +551,44 @@ fn apply_merge(
             MergeStrategy::None => {
                 entry.status = MergeStatus::Skipped;
                 entry.message = Some(if has_changes {
-                    "изменения не сохраняются (стратегия none)".into()
+                    "changes discarded (none strategy)".into()
                 } else {
-                    "без изменений".into()
+                    "no changes".into()
                 });
             }
             MergeStrategy::Manual => {
                 if succeeded && has_changes {
                     entry.status = MergeStatus::Manual;
                     entry.message = Some(format!(
-                        "ветка сохранена: git merge {branch} или git cherry-pick {}",
+                        "branch preserved: git merge {branch} or git cherry-pick {}",
                         worktree::short_commit(commit.as_deref().unwrap_or_default())
                     ));
                 } else if !has_changes {
                     entry.status = MergeStatus::Skipped;
-                    entry.message = Some("без изменений".into());
+                    entry.message = Some("no changes".into());
                 } else {
                     entry.status = MergeStatus::Skipped;
-                    entry.message = Some("шаг не завершён успешно — ветка не сохраняется".into());
+                    entry.message = Some("step did not succeed — branch not preserved".into());
                 }
             }
             MergeStrategy::Auto => {
                 if !succeeded {
                     entry.status = MergeStatus::Skipped;
                     entry.message = Some(if has_changes {
-                        "шаг не завершён успешно — изменения не сводятся".into()
+                        "step did not succeed — changes not merged".into()
                     } else {
-                        "без изменений".into()
+                        "no changes".into()
                     });
                 } else if !has_changes {
                     entry.status = MergeStatus::Skipped;
-                    entry.message = Some("без изменений".into());
+                    entry.message = Some("no changes".into());
                 } else if !allow_auto_merge {
                     entry.status = MergeStatus::Skipped;
-                    entry.message = Some("запуск отменён — изменения не сводятся".into());
+                    entry.message = Some("run cancelled — changes not merged".into());
                 } else if stop_merging {
                     entry.status = MergeStatus::Manual;
                     entry.message = Some(format!(
-                        "слияние отложено; ветка сохранена: git merge {branch} или git cherry-pick {}",
+                        "merge deferred; branch preserved: git merge {branch} or git cherry-pick {}",
                         worktree::short_commit(commit.as_deref().unwrap_or_default())
                     ));
                 } else {
@@ -601,7 +598,7 @@ fn apply_merge(
                         } => {
                             entry.status = MergeStatus::Merged;
                             entry.message = Some(format!(
-                                "влито в проект ({}), временная ветка удалена",
+                                "merged into project ({}), temporary branch deleted",
                                 worktree::short_commit(&merge_commit)
                             ));
                             current_head = merge_commit;
@@ -610,7 +607,7 @@ fn apply_merge(
                             entry.status = MergeStatus::Conflict;
                             entry.conflicts = files.clone();
                             entry.message =
-                                Some(format!("конфликт; ветка сохранена: git merge {branch}"));
+                                Some(format!("conflict; branch preserved: git merge {branch}"));
                             for file in &files {
                                 if !conflicts.contains(file) {
                                     conflicts.push(file.clone());
@@ -621,7 +618,7 @@ fn apply_merge(
                         MergeBranchOutcome::Failed { message } => {
                             entry.status = MergeStatus::Failed;
                             entry.message =
-                                Some(format!("{message}; ветка сохранена: git merge {branch}"));
+                                Some(format!("{message}; branch preserved: git merge {branch}"));
                             if merge_error.is_none() {
                                 merge_error = Some(message);
                             }
@@ -661,35 +658,35 @@ fn apply_merge(
                 .map(|s| s.branch.clone())
                 .unwrap_or_default();
             Some(format!(
-                "Конфликт слияния. Разрешите вручную: git merge {branch} (или git cherry-pick <коммит>), затем удалите временные ветки vynx-*."
+                "Merge conflict. Resolve manually: git merge {branch} (or git cherry-pick <commit>), then delete temporary vynx-* branches."
             ))
         }
         MergeStatus::Failed => Some(
-            merge_error.unwrap_or_else(|| "не удалось свести изменения worktree".into()),
+            merge_error.unwrap_or_else(|| "failed to merge worktree changes".into()),
         ),
         MergeStatus::Manual => Some(
-            "Ветки шагов сохранены. Слейте их вручную (git merge <ветка> или git cherry-pick <коммит>)."
+            "Step branches preserved. Merge them manually (git merge <branch> or git cherry-pick <commit>)."
                 .into(),
         ),
         MergeStatus::Skipped if strategy == MergeStrategy::None => Some(
-            "Изменения шагов не сводились и не сохранялись (стратегия none).".into(),
+            "Step changes were neither merged nor preserved (none strategy).".into(),
         ),
         MergeStatus::Skipped => {
-            Some("Запуск отменён — изменения шагов не сводились.".into())
+            Some("Run cancelled — step changes were not merged.".into())
         }
         MergeStatus::Merged => {
             if steps_report
                 .iter()
                 .any(|s| s.status == MergeStatus::Merged)
             {
-                Some("Изменения шагов влиты в текущую ветку проекта.".into())
+                Some("Step changes merged into the current project branch.".into())
             } else {
-                Some("Изменений в worktree нет — сливать нечего.".into())
+                Some("No changes in worktrees — nothing to merge.".into())
             }
         }
     };
 
-    // Очистка worktree; ветки сохраняем для manual / conflict / failed.
+    // Clean up worktrees; preserve branches for manual / conflict / failed.
     let mut cleanup_errors: Vec<String> = Vec::new();
     for step in &record.steps {
         let (Some(path), Some(branch)) = (
@@ -710,7 +707,7 @@ fn apply_merge(
     }
     if !cleanup_errors.is_empty() {
         let suffix = format!(
-            " Не удалось удалить часть worktree: {}",
+            " Failed to remove some worktrees: {}",
             cleanup_errors.join("; ")
         );
         message = Some(format!("{}{}", message.unwrap_or_default(), suffix));

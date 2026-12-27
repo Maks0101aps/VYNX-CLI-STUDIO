@@ -1,0 +1,4 @@
+# When resolving dependency versions, prefer releases compatible with
+# the workspace rust-version (1.88) rather than only the very latest.
+[resolver]
+incompatible-rust-versions = "fallback"

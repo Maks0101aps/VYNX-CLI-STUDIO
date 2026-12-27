@@ -1,22 +1,20 @@
-//! Состояние TUI и обработка клавиш без привязки к терминалу (удобно тестировать).
+//! Terminal-independent TUI state and key handling (easy to unit test).
 use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::time::{Duration, Instant};
 
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
-use tokio::sync::watch;
-use vynx_agents::{AgentEvent, ProviderStatus, RunEvent, strip_ansi};
+use vynx_agents::{AgentEvent, ProviderStatus, QuotaReport, RunEvent, strip_ansi};
+use vynx_app::AppEvent;
+use vynx_app::ops::{self, load_project_bundle};
+pub use vynx_app::{RunPurpose, RunSpec};
 
 use super::input::TextInput;
-use crate::commands::{canonical_project, provider_cfg};
 use crate::render::{display_path, short_text};
-use vynx_core::config::{
-    GlobalConfig, ProjectConfig, ProviderConfig, TeamStepConfig, global_config_path,
-    load_global_config, load_project_config, project_config_path, resolved_providers,
-    save_project_config,
-};
-use vynx_core::trust::{self, TrustState, TrustStore};
+use vynx_app::helpers::{canonical_project, provider_cfg};
+use vynx_core::config::{ProjectConfig, ProviderConfig};
+use vynx_core::trust::{self, TrustState};
 use vynx_core::worktree;
 use vynx_core::{
     AccessMode, MergeStrategy, ProviderId, RunKind, RunRecord, RunStatus, RunStore, StepRecord,
@@ -26,15 +24,15 @@ use vynx_core::{
 pub const MENU_COUNT: usize = 9;
 
 pub const MENU_LABELS: [&str; MENU_COUNT] = [
-    "Один агент · чат",
-    "Команда агентов",
-    "Диагностика",
-    "Модели и роли",
-    "История задач",
-    "Доверие проекту",
-    "Статистика токенов",
-    "Проверка доступа",
-    "Смена проекта",
+    "Single agent · chat",
+    "Agent team",
+    "Diagnostics",
+    "Models & roles",
+    "Task history",
+    "Project trust",
+    "Token usage",
+    "Access check",
+    "Switch project",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -49,68 +47,32 @@ pub enum Focus {
     Content,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum RunPurpose {
-    Chat,
-    Team,
-    AccessCheck(ProviderId),
-}
-
-#[derive(Debug, Clone)]
-pub struct RunSpec {
-    pub id: String,
-    pub purpose: RunPurpose,
-    pub project: PathBuf,
-    pub configs: BTreeMap<ProviderId, ProviderConfig>,
-    /// Пусто для одиночного запуска; иначе план цепочки.
-    pub team: Vec<TeamStepConfig>,
-    pub task: String,
-    pub provider: ProviderId,
-    pub model: Option<String>,
-    pub access: AccessMode,
-    /// Изолированный запуск в worktree (одиночный агент или параллельная команда).
-    pub isolated: bool,
-    /// Независимые шаги команды параллельно.
-    pub parallel: bool,
-    /// Максимум одновременно выполняемых шагов.
-    pub jobs: usize,
-    /// Стратегия сведения результатов worktree.
-    pub merge: MergeStrategy,
-    pub cancel: watch::Receiver<bool>,
-    /// Отмена одного шага: `Some(номер шага с 1)`.
-    pub cancel_step: watch::Receiver<Option<usize>>,
-}
-
+/// Local UI intents translated by `tui::mod` into `vynx-app` controller commands.
 #[derive(Debug)]
 pub enum AppCommand {
     RefreshProbes,
+    RefreshQuotas,
     StartRun(RunSpec),
+    CancelRun {
+        run_id: String,
+    },
+    /// Stop a single step (`step` is 1-based).
+    CancelStep {
+        run_id: String,
+        step: usize,
+    },
     Quit,
 }
 
-#[derive(Debug)]
-pub enum TuiMsg {
-    ProbeFinished(Box<ProviderStatus>),
-    RunPrepared {
-        run_id: String,
-    },
-    StepStarted {
-        run_id: String,
-        index: usize,
-    },
-    StepFinished {
-        run_id: String,
-        step: Box<StepRecord>,
-    },
-    RunEvent {
-        run_id: String,
-        event: RunEvent,
-    },
-    RunCompleted {
-        run_id: String,
-        record: Box<RunRecord>,
-        exec_error: Option<String>,
-    },
+/// Events from the `vynx-app` controller (formerly `TuiMsg`).
+pub type TuiMsg = AppEvent;
+
+#[derive(Debug, Clone)]
+pub enum QuotaView {
+    Idle,
+    Checking,
+    Done(QuotaReport),
+    Error(String),
 }
 
 #[derive(Debug, Clone)]
@@ -133,11 +95,11 @@ impl ProbeView {
 
     pub fn badge(&self) -> String {
         match self {
-            ProbeView::Checking => "проверка…".to_string(),
+            ProbeView::Checking => "checking…".to_string(),
             ProbeView::Done(s) if s.available => {
-                format!("готов · {}", s.version.as_deref().unwrap_or("версия ?"))
+                format!("ready · {}", s.version.as_deref().unwrap_or("version ?"))
             }
-            ProbeView::Done(_) => "недоступен".to_string(),
+            ProbeView::Done(_) => "unavailable".to_string(),
         }
     }
 }
@@ -171,11 +133,8 @@ pub struct StepLive {
 pub struct ActiveRun {
     pub id: String,
     pub purpose: RunPurpose,
-    pub cancel_tx: watch::Sender<bool>,
-    /// Отмена одного шага (номер шага с 1; `None` — сбросить выбор).
-    pub step_cancel_tx: watch::Sender<Option<usize>>,
     pub parallel: bool,
-    /// Выбранный шаг для отмены/подсветки в параллельном режиме.
+    /// Selected step for cancellation/highlighting in parallel mode.
     pub selected_step: usize,
     pub started: Instant,
     pub preflight: bool,
@@ -222,12 +181,12 @@ impl ModelPicker {
 
     pub fn all_choices(&self) -> Vec<ModelChoice> {
         let default_label = match self.target {
-            ModelTarget::Session => "Авто · модель из конфига проекта",
-            ModelTarget::ProjectConfig => "По умолчанию · выбор CLI",
+            ModelTarget::Session => "Auto · from project config",
+            ModelTarget::ProjectConfig => "Default · CLI choice",
         };
         let mut out = vec![ModelChoice {
             label: default_label.into(),
-            detail: "не передавать --model".into(),
+            detail: "do not pass --model".into(),
             value: None,
             manual: false,
         }];
@@ -240,13 +199,14 @@ impl ModelPicker {
             });
         }
         out.push(ModelChoice {
-            label: "Ввести модель вручную…".to_string(),
+            label: "Enter model manually…".to_string(),
             detail: match self.provider {
-                ProviderId::Codex => "точный ID модели из `codex`".into(),
-                ProviderId::Gemini => "например, ID из команды /model в Gemini".into(),
+                ProviderId::Codex => "exact model ID from `codex`".into(),
+                ProviderId::Antigravity => "e.g. model slug from `agy` (see list in /model)".into(),
                 ProviderId::Opencode => {
-                    "формат provider/model (например anthropic/claude-sonnet-5-5)".into()
+                    "provider/model format (e.g. anthropic/claude-sonnet-5-5)".into()
                 }
+                ProviderId::Claude => "exact model ID or alias from `claude` (e.g. sonnet)".into(),
             },
             value: None,
             manual: true,
@@ -270,13 +230,16 @@ impl ModelPicker {
     pub fn hint(&self) -> &'static str {
         match self.provider {
             ProviderId::Codex => {
-                "Полный список моделей вашего аккаунта показывает /model внутри Codex CLI."
+                "See all models available for your account with /model inside Codex CLI."
             }
-            ProviderId::Gemini => {
-                "Варианты из документации Gemini CLI. Доступность зависит от аккаунта."
+            ProviderId::Antigravity => {
+                "Options from Antigravity CLI docs. Availability depends on your account."
             }
             ProviderId::Opencode => {
-                "Формат provider/model. Подключённые провайдеры и модели: /models в OpenCode."
+                "Format: provider/model. Connected providers and models: /models in OpenCode."
+            }
+            ProviderId::Claude => {
+                "Aliases (sonnet, opus, haiku) or full model IDs supported by Claude Code CLI."
             }
         }
     }
@@ -284,25 +247,33 @@ impl ModelPicker {
 
 fn presets_for(provider: ProviderId) -> &'static [(&'static str, &'static str)] {
     match provider {
-        ProviderId::Codex => &[("gpt-6.2-sol", "пример из документации Codex CLI")],
-        ProviderId::Gemini => &[
+        ProviderId::Codex => &[("gpt-6.2-sol", "example from Codex CLI docs")],
+        ProviderId::Antigravity => &[
             (
-                "gemini-3-pro-preview",
-                "Pro · сложные задачи (Gemini CLI docs)",
+                "gemini-4-hydrogen-medium",
+                "example from Antigravity CLI docs",
             ),
             (
-                "gemini-3-flash-preview",
-                "Flash · быстрые задачи (Gemini CLI docs)",
+                "gemini-4-argon-high",
+                "Gemini Argon (High) · Antigravity CLI",
             ),
-            ("gemini-2.5-pro", "Gemini 2.5 Pro (Gemini CLI docs)"),
-            ("gemini-2.5-flash", "Gemini 2.5 Flash (Gemini CLI docs)"),
+            (
+                "gemini-3.8-flash-high",
+                "Gemini 3.8 Flash (High) · Antigravity CLI",
+            ),
+            (
+                "gemini-3.6-flash-medium",
+                "Gemini 3.6 Flash (Medium) · Antigravity CLI",
+            ),
         ],
         ProviderId::Opencode => &[
-            (
-                "anthropic/claude-sonnet-5-5",
-                "пример из документации OpenCode",
-            ),
-            ("openai/gpt-6.1-sol", "пример из документации OpenCode"),
+            ("anthropic/claude-sonnet-5-5", "example from OpenCode docs"),
+            ("openai/gpt-6.1-sol", "example from OpenCode docs"),
+        ],
+        ProviderId::Claude => &[
+            ("sonnet", "Claude Sonnet · balanced default"),
+            ("opus", "Claude Opus · complex reasoning"),
+            ("haiku", "Claude Haiku · fast lightweight tasks"),
         ],
     }
 }
@@ -323,7 +294,7 @@ pub enum Modal {
         lines: Vec<String>,
         action: ConfirmAction,
     },
-    /// Просмотр diff и конфликтов запуска (история / команда).
+    /// View run diffs and conflicts (history / team).
     Diff {
         title: String,
         lines: Vec<String>,
@@ -348,7 +319,7 @@ pub struct ChatState {
     pub model_override: Option<String>,
     pub model_is_override: bool,
     pub access: AccessMode,
-    /// Запускать одиночного агента в изолированном worktree.
+    /// Run a single agent in an isolated worktree.
     pub isolated: bool,
     pub scroll: usize,
     pub stick_bottom: bool,
@@ -361,6 +332,7 @@ pub struct App {
     pub dirty_config: bool,
     pub configs: BTreeMap<ProviderId, ProviderConfig>,
     pub probes: BTreeMap<ProviderId, ProbeView>,
+    pub quotas: BTreeMap<ProviderId, QuotaView>,
     pub trust_state: TrustState,
     pub trust_store_path: PathBuf,
     pub run_store: RunStore,
@@ -374,9 +346,9 @@ pub struct App {
     pub should_quit: bool,
     pub chat: ChatState,
     pub team_input: TextInput,
-    /// Запускать команду параллельно в отдельных worktree.
+    /// Run the team in parallel using separate worktrees.
     pub team_parallel: bool,
-    /// Стратегия сведения результатов worktree для команды.
+    /// Worktree merge strategy for team runs.
     pub team_merge: MergeStrategy,
     pub team_transcript: Vec<ChatMessage>,
     pub team_scroll: usize,
@@ -412,6 +384,10 @@ impl App {
         for id in ProviderId::ALL {
             probes.insert(id, ProbeView::Checking);
         }
+        let mut quotas = BTreeMap::new();
+        for id in [ProviderId::Codex, ProviderId::Antigravity] {
+            quotas.insert(id, QuotaView::Idle);
+        }
         let access = project_cfg.default_access.unwrap_or(AccessMode::ReadOnly);
         let selected = if start_tab == StartTab::Settings {
             3
@@ -421,8 +397,8 @@ impl App {
         let chat_messages = vec![ChatMessage {
             title: "VYNX".into(),
             kind: ChatMsgKind::System,
-            body: "Интерактивный чат агентов. Введите задачу и нажмите Enter. Tab — смена агента, \
-                   /model — выбор модели, /access — режим доступа, F1 — все горячие клавиши."
+            body: "Interactive agent chat. Type a task and press Enter. Tab — switch agent, \
+                   /model — pick model, /access — access mode, F1 — all hotkeys."
                 .into(),
             meta: String::new(),
         }];
@@ -433,6 +409,7 @@ impl App {
             dirty_config: false,
             configs,
             probes,
+            quotas,
             trust_state,
             trust_store_path,
             run_store,
@@ -491,24 +468,24 @@ impl App {
     }
 
     pub fn refresh_trust(&mut self) {
-        let store = trust::load_trust_store(&self.trust_store_path).unwrap_or_default();
-        self.trust_state = trust::evaluate_trust(&self.project, &self.project_cfg, &store);
+        self.trust_state =
+            ops::evaluate_trust_at(&self.project, &self.project_cfg, &self.trust_store_path);
     }
 
     pub fn reload_history(&mut self) {
-        match self.run_store.list() {
-            Ok(mut records) => {
-                if !self.history_all_projects {
-                    let path = self.project.to_string_lossy().into_owned();
-                    records.retain(|r| r.project.path == path);
-                }
-                records.truncate(100);
+        let filter = if self.history_all_projects {
+            None
+        } else {
+            Some(self.project.as_path())
+        };
+        match ops::list_history(&self.run_store, filter, 100) {
+            Ok(records) => {
                 self.history = records;
                 if self.history_selected >= self.history.len() {
                     self.history_selected = self.history.len().saturating_sub(1);
                 }
             }
-            Err(err) => self.toast(format!("Не удалось прочитать историю: {err}"), true),
+            Err(err) => self.toast(format!("Failed to read history: {err}"), true),
         }
     }
 
@@ -547,9 +524,9 @@ impl App {
         matches!(self.selected, 0 | 1 | 8)
     }
 
-    pub fn switch_menu(&mut self, index: usize) {
+    pub fn switch_menu(&mut self, index: usize) -> Vec<AppCommand> {
         if index >= MENU_COUNT {
-            return;
+            return Vec::new();
         }
         self.selected = index;
         if index == 8 {
@@ -564,10 +541,14 @@ impl App {
         if index == 5 {
             self.refresh_trust();
         }
+        if index == 6 && self.quotas.values().any(|q| matches!(q, QuotaView::Idle)) {
+            return vec![AppCommand::RefreshQuotas];
+        }
+        Vec::new()
     }
 
     // -----------------------------------------------------------------------
-    // Верхнеуровневый обработчик клавиш
+    // Top-level key handler
     // -----------------------------------------------------------------------
 
     pub fn handle_key(&mut self, key: KeyEvent) -> Vec<AppCommand> {
@@ -589,7 +570,7 @@ impl App {
             self.refresh_probes_state();
             self.refresh_trust();
             self.reload_history();
-            self.toast("Обновляю статусы агентов и историю…", false);
+            self.toast("Refreshing agent statuses and history…", false);
             return vec![AppCommand::RefreshProbes];
         }
 
@@ -606,8 +587,7 @@ impl App {
             && let Some(digit) = ch.to_digit(10)
             && (1..=9).contains(&digit)
         {
-            self.switch_menu((digit - 1) as usize);
-            return Vec::new();
+            return self.switch_menu((digit - 1) as usize);
         }
 
         if !self.is_input_focused()
@@ -616,8 +596,7 @@ impl App {
             && let Some(digit) = ch.to_digit(10)
             && (1..=9).contains(&digit)
         {
-            self.switch_menu((digit - 1) as usize);
-            return Vec::new();
+            return self.switch_menu((digit - 1) as usize);
         }
         if !self.is_input_focused()
             && key.modifiers.difference(KeyModifiers::SHIFT).is_empty()
@@ -655,11 +634,15 @@ impl App {
             KeyCode::Down => self.selected = (self.selected + 1) % MENU_COUNT,
             KeyCode::Enter | KeyCode::Right | KeyCode::Tab => {
                 self.focus = Focus::Content;
+                if self.selected == 6 && self.quotas.values().any(|q| matches!(q, QuotaView::Idle))
+                {
+                    return vec![AppCommand::RefreshQuotas];
+                }
             }
             KeyCode::Char('q') | KeyCode::Esc if key.modifiers.is_empty() => {
                 if self.active_run.is_some() {
                     self.toast(
-                        "Сначала остановите текущий запуск (Esc) или дождитесь его завершения",
+                        "Stop the active run first (Esc) or wait for it to finish",
                         true,
                     );
                 } else {
@@ -673,7 +656,7 @@ impl App {
     }
 
     // -----------------------------------------------------------------------
-    // 1. Чат с одним агентом
+    // 1. Single-agent chat
     // -----------------------------------------------------------------------
 
     fn handle_chat_key(&mut self, key: KeyEvent) -> Vec<AppCommand> {
@@ -724,9 +707,9 @@ impl App {
                 self.chat.isolated = !self.chat.isolated;
                 self.toast(
                     if self.chat.isolated {
-                        "Изолированный запуск: worktree (нужен чистый git-репозиторий)"
+                        "Isolated run: worktree (requires a clean git repository)"
                     } else {
-                        "Обычный запуск: рабочая копия проекта"
+                        "Standard run: project working tree"
                     },
                     false,
                 );
@@ -812,7 +795,7 @@ impl App {
 
     pub fn submit_chat(&mut self) -> Vec<AppCommand> {
         if self.active_run.is_some() {
-            self.toast("Агент уже выполняет задачу. Esc — остановить его.", true);
+            self.toast("An agent is already running. Press Esc to stop it.", true);
             return Vec::new();
         }
         let text = self.chat.input.text.trim().to_string();
@@ -822,10 +805,10 @@ impl App {
         if let Err(err) = self.ensure_trusted() {
             self.chat.input.clear();
             self.push_chat(ChatMessage {
-                title: "Доступ ограничен".into(),
+                title: "Access restricted".into(),
                 kind: ChatMsgKind::Error,
                 body: err.clone(),
-                meta: "Пункт 6 · Доверие проекту".into(),
+                meta: "Tab 6 · Project trust".into(),
             });
             self.toast(err, true);
             return Vec::new();
@@ -839,17 +822,33 @@ impl App {
             return self.run_slash_command(&text);
         }
 
+        let prior_turns: Vec<vynx_core::roles::ChatTurn<'_>> = self
+            .chat
+            .messages
+            .iter()
+            .filter_map(|msg| match msg.kind {
+                ChatMsgKind::User => Some(vynx_core::roles::ChatTurn {
+                    role: "User",
+                    content: &msg.body,
+                }),
+                ChatMsgKind::Agent(_) => Some(vynx_core::roles::ChatTurn {
+                    role: "Assistant",
+                    content: &msg.body,
+                }),
+                ChatMsgKind::System | ChatMsgKind::Error => None,
+            })
+            .collect();
+        let prompt_with_context = vynx_core::roles::build_followup_prompt(&prior_turns, &text);
+
         self.push_user_chat(&text);
-        self.chat.history.push(text.clone());
-        let (cancel_tx, cancel_rx) = watch::channel(false);
-        let (step_cancel_tx, step_cancel_rx) = watch::channel(None);
+        self.chat.history.push(text);
         let spec = RunSpec {
             id: new_run_id(),
             purpose: RunPurpose::Chat,
             project: self.project.clone(),
             configs: self.configs.clone(),
             team: Vec::new(),
-            task: text,
+            task: prompt_with_context,
             provider: self.chat.provider,
             model: self.effective_chat_model(),
             access: self.chat.access,
@@ -857,10 +856,9 @@ impl App {
             parallel: false,
             jobs: 1,
             merge: MergeStrategy::Auto,
-            cancel: cancel_rx,
-            cancel_step: step_cancel_rx,
+            timeout: None,
         };
-        self.begin_active_run(&spec, cancel_tx, step_cancel_tx);
+        self.begin_active_run(&spec);
         vec![AppCommand::StartRun(spec)]
     }
 
@@ -878,44 +876,44 @@ impl App {
                 } else if rest == "auto" || rest == "reset" {
                     self.chat.model_is_override = false;
                     self.chat.model_override = None;
-                    self.toast("Модель чата: из конфига проекта", false);
+                    self.toast("Chat model: from project config", false);
                 } else {
                     self.chat.model_override = Some(rest.to_string());
                     self.chat.model_is_override = true;
-                    self.toast(format!("Модель чата: {rest}"), false);
+                    self.toast(format!("Chat model: {rest}"), false);
                 }
             }
             "/agent" => match ProviderId::from_str(rest) {
                 Ok(provider) => {
                     self.chat.provider = provider;
                     self.chat.model_is_override = false;
-                    self.toast(format!("Агент чата: {}", provider.title()), false);
+                    self.toast(format!("Chat agent: {}", provider.title()), false);
                 }
                 Err(err) => self.toast(err, true),
             },
             "/access" => match AccessMode::from_str(rest) {
                 Ok(mode) => {
                     self.chat.access = mode;
-                    self.toast(format!("Доступ чата: {}", mode.label_ru()), false);
+                    self.toast(format!("Chat access: {}", mode.label()), false);
                 }
                 Err(err) => self.toast(err, true),
             },
             "/isolated" => {
                 let next = match rest.to_ascii_lowercase().as_str() {
                     "" => !self.chat.isolated,
-                    "on" | "1" | "true" | "вкл" => true,
-                    "off" | "0" | "false" | "выкл" => false,
+                    "on" | "1" | "true" => true,
+                    "off" | "0" | "false" => false,
                     _ => {
-                        self.toast("Использование: /isolated [on|off]", true);
+                        self.toast("Usage: /isolated [on|off]", true);
                         return Vec::new();
                     }
                 };
                 self.chat.isolated = next;
                 self.toast(
                     if next {
-                        "Изолированный запуск: worktree (нужен чистый git-репозиторий)"
+                        "Isolated run: worktree (requires a clean git repository)"
                     } else {
-                        "Обычный запуск: рабочая копия проекта"
+                        "Standard run: project working tree"
                     },
                     false,
                 );
@@ -924,7 +922,7 @@ impl App {
                 if rest.is_empty() {
                     self.selected = 1;
                     self.focus = Focus::Content;
-                    self.toast("Раздел «Команда агентов»: введите задачу", false);
+                    self.toast("Switched to Agent team: enter a task", false);
                 } else {
                     self.selected = 1;
                     self.focus = Focus::Content;
@@ -934,11 +932,11 @@ impl App {
             }
             _ => {
                 self.push_chat(ChatMessage {
-                    title: "Неизвестная команда".into(),
+                    title: "Unknown command".into(),
                     kind: ChatMsgKind::System,
-                    body: "Доступны: /model [имя|auto], /agent <codex|gemini|opencode>, \
+                    body: "Available: /model [name|auto], /agent <codex|antigravity|opencode>, \
                            /access <read-only|workspace-write|full-access>, \
-                           /isolated [on|off], /team <задача>, /clear, /help"
+                           /isolated [on|off], /team <task>, /clear, /help"
                         .into(),
                     meta: String::new(),
                 });
@@ -949,14 +947,14 @@ impl App {
 
     fn push_user_chat(&mut self, text: &str) {
         self.push_chat(ChatMessage {
-            title: "Вы".into(),
+            title: "You".into(),
             kind: ChatMsgKind::User,
             body: text.to_string(),
             meta: format!(
                 "{} · {} · {}{}",
                 self.chat.provider.title(),
                 self.effective_chat_model()
-                    .unwrap_or_else(|| "модель CLI".into()),
+                    .unwrap_or_else(|| "CLI default".into()),
                 self.chat.access.as_str(),
                 if self.chat.isolated {
                     " · worktree"
@@ -975,7 +973,7 @@ impl App {
     }
 
     // -----------------------------------------------------------------------
-    // 2. Команда агентов
+    // 2. Agent team
     // -----------------------------------------------------------------------
 
     fn handle_team_key(&mut self, key: KeyEvent) -> Vec<AppCommand> {
@@ -985,9 +983,9 @@ impl App {
                     self.team_parallel = !self.team_parallel;
                     self.toast(
                         if self.team_parallel {
-                            "Команда: параллельно в отдельных worktree (нужен чистый git-репозиторий)"
+                            "Team: parallel in separate worktrees (requires a clean git repository)"
                         } else {
-                            "Команда: последовательно в рабочей копии проекта"
+                            "Team: sequential in project working tree"
                         },
                         false,
                     );
@@ -1000,7 +998,7 @@ impl App {
                         MergeStrategy::None => MergeStrategy::Auto,
                     };
                     self.toast(
-                        format!("Сведение worktree: {}", self.team_merge.as_str()),
+                        format!("Worktree merge: {}", self.team_merge.as_str()),
                         false,
                     );
                     return Vec::new();
@@ -1017,7 +1015,7 @@ impl App {
                     if let Some(record) = self.last_record.clone() {
                         self.open_diff_modal(&record);
                     } else {
-                        self.toast("Пока нет завершённого запуска для просмотра diff", true);
+                        self.toast("No completed run yet to view diff", true);
                     }
                     return Vec::new();
                 }
@@ -1089,15 +1087,12 @@ impl App {
 
     pub fn submit_team(&mut self) -> Vec<AppCommand> {
         if self.active_run.is_some() {
-            self.toast(
-                "Дождитесь завершения или остановите текущий запуск (Esc).",
-                true,
-            );
+            self.toast("Wait for the current run to finish or stop it (Esc).", true);
             return Vec::new();
         }
         let task = self.team_input.text.trim().to_string();
         if task.is_empty() {
-            self.toast("Введите задачу для команды", true);
+            self.toast("Enter a task for the team", true);
             return Vec::new();
         }
         if let Err(err) = self.ensure_trusted() {
@@ -1106,15 +1101,13 @@ impl App {
         }
         let team = self.project_cfg.effective_team();
         let Some(first) = team.first() else {
-            self.toast("Команда пуста — проверьте настройки ролей", true);
+            self.toast("Team is empty — check role settings", true);
             return Vec::new();
         };
         let provider = first.agent;
         let model = provider_cfg(&self.configs, provider).model;
         let access = first.effective_access();
         self.team_input.clear();
-        let (cancel_tx, cancel_rx) = watch::channel(false);
-        let (step_cancel_tx, step_cancel_rx) = watch::channel(None);
         let parallel = self.team_parallel;
         let spec = RunSpec {
             id: new_run_id(),
@@ -1130,19 +1123,18 @@ impl App {
             parallel,
             jobs: 2,
             merge: self.team_merge,
-            cancel: cancel_rx,
-            cancel_step: step_cancel_rx,
+            timeout: None,
         };
-        self.begin_active_run(&spec, cancel_tx, step_cancel_tx);
+        self.begin_active_run(&spec);
         self.team_transcript.push(ChatMessage {
-            title: "Вы · задача команде".into(),
+            title: "You · team task".into(),
             kind: ChatMsgKind::User,
             body: task,
             meta: format!(
-                "{} шагов{}",
+                "{} steps{}",
                 spec.team.len(),
                 if parallel {
-                    format!(" · параллельно · сведение {}", self.team_merge.as_str())
+                    format!(" · parallel · merge {}", self.team_merge.as_str())
                 } else {
                     String::new()
                 }
@@ -1152,7 +1144,7 @@ impl App {
     }
 
     // -----------------------------------------------------------------------
-    // 3, 4, 5, 6, 7, 8, 9 — остальные разделы
+    // 3, 4, 5, 6, 7, 8, 9 — other sections
     // -----------------------------------------------------------------------
 
     fn handle_diagnostics_key(&mut self, key: KeyEvent) -> Vec<AppCommand> {
@@ -1160,10 +1152,10 @@ impl App {
             KeyCode::Esc => self.focus = Focus::Sidebar,
             KeyCode::Char('r') if key.modifiers.is_empty() => {
                 self.refresh_probes_state();
-                self.toast("Повторная проверка версий агентов…", false);
+                self.toast("Re-checking agent versions…", false);
                 return vec![AppCommand::RefreshProbes];
             }
-            KeyCode::Char('8') if key.modifiers.is_empty() => self.switch_menu(7),
+            KeyCode::Char('8') if key.modifiers.is_empty() => return self.switch_menu(7),
             _ => {}
         }
         Vec::new()
@@ -1247,33 +1239,27 @@ impl App {
     }
 
     fn save_settings(&mut self) {
-        let file = project_config_path(&self.project);
-        let current_bytes = std::fs::read(&file).ok();
-        if current_bytes != self.config_original {
-            self.toast(
-                "Файл .vynx/config.json изменился извне. Смените проект на него и обратно, чтобы перечитать.",
-                true,
-            );
-            return;
-        }
-        match save_project_config(&self.project, &self.project_cfg) {
-            Ok(()) => {
-                self.config_original = std::fs::read(&file).ok();
+        match ops::save_project_config_checked(
+            &self.project,
+            &self.project_cfg,
+            self.config_original.clone(),
+            &self.trust_store_path,
+        ) {
+            Ok(saved) => {
+                self.config_original = saved.original;
+                self.configs = saved.configs;
+                self.trust_state = saved.trust_state;
                 self.dirty_config = false;
-                let global = load_global_config(&global_config_path())
-                    .unwrap_or_else(|_| GlobalConfig::default());
-                self.configs = resolved_providers(&self.project_cfg, &global);
-                self.refresh_trust();
                 if !self.trust_state.allowed() {
                     self.toast(
-                        "Настройки сохранены. Новые разрешения требуют доверия — нажмите [g] здесь или откройте пункт 6.",
+                        "Settings saved. New permissions require trust — press [g] here or open tab 6.",
                         false,
                     );
                 } else {
-                    self.toast("Настройки сохранены в .vynx/config.json", false);
+                    self.toast("Settings saved to .vynx/config.json", false);
                 }
             }
-            Err(err) => self.toast(format!("Ошибка сохранения: {err}"), true),
+            Err(err) => self.toast(err, true),
         }
     }
 
@@ -1314,10 +1300,10 @@ impl App {
             KeyCode::Char('g') if key.modifiers.is_empty() => self.open_grant_trust_confirm(),
             KeyCode::Char('x') if key.modifiers.is_empty() => {
                 self.modal = Some(Modal::Confirm {
-                    title: "Отозвать доверие проекта?".into(),
+                    title: "Revoke project trust?".into(),
                     lines: vec![
                         self.project_display(),
-                        "Новые запуски с небезопасными разрешениями будут заблокированы.".into(),
+                        "New runs with elevated permissions will be blocked.".into(),
                     ],
                     action: ConfirmAction::RevokeTrust,
                 });
@@ -1331,24 +1317,33 @@ impl App {
         let perms = trust::requested_permissions(&self.project_cfg);
         let mut lines = vec![
             self.project_display(),
-            "VYNX будет запускать агенты с этими разрешениями локального конфига:".into(),
+            "VYNX will run agents with these local config permissions:".into(),
         ];
         if perms.is_empty() {
-            lines.push("Опасных разрешений нет — доверие не требуется.".into());
+            lines.push("No elevated permissions — trust is not required.".into());
         } else {
             lines.extend(perms.into_iter().map(|p| format!("• {p}")));
         }
         self.modal = Some(Modal::Confirm {
-            title: "Подтвердить доверие проекту?".into(),
+            title: "Grant trust to project?".into(),
             lines,
             action: ConfirmAction::GrantTrust,
         });
     }
 
+    pub fn mark_quotas_checking(&mut self) {
+        for id in [ProviderId::Codex, ProviderId::Antigravity] {
+            self.quotas.insert(id, QuotaView::Checking);
+        }
+    }
+
     fn handle_usage_key(&mut self, key: KeyEvent) -> Vec<AppCommand> {
         match key.code {
             KeyCode::Esc | KeyCode::BackTab => self.focus = Focus::Sidebar,
-            KeyCode::Char('r') if key.modifiers.is_empty() => self.reload_history(),
+            KeyCode::Char('r') if key.modifiers.is_empty() => {
+                self.reload_history();
+                return vec![AppCommand::RefreshQuotas];
+            }
             _ => {}
         }
         Vec::new()
@@ -1374,17 +1369,16 @@ impl App {
             }
             KeyCode::Enter => {
                 if self.active_run.is_some() {
-                    self.toast("Сначала дождитесь завершения текущего запуска.", true);
+                    self.toast("Wait for the current run to finish first.", true);
                 } else {
                     let p = self.access_provider;
                     self.modal = Some(Modal::Confirm {
-                        title: format!("Проверить реальный доступ {}?", p.title()),
+                        title: format!("Test live access for {}?", p.title()),
                         lines: vec![
-                            "Будет отправлен один запрос к CLI агента и израсходована его квота."
-                                .into(),
-                            format!("Проект: {}", self.project_display()),
-                            "Режим: read-only · промпт: «Reply with OK only…»".into(),
-                            "Подтверждаете? [y / Enter]".into(),
+                            "Sends one request to the agent CLI and consumes its quota.".into(),
+                            format!("Project: {}", self.project_display()),
+                            "Mode: read-only · prompt: \"Reply with OK only…\"".into(),
+                            "Confirm? [y / Enter]".into(),
                         ],
                         action: ConfirmAction::AccessCheck(p),
                     });
@@ -1403,7 +1397,7 @@ impl App {
             }
             KeyCode::Enter => {
                 if self.active_run.is_some() {
-                    self.toast("Нельзя сменить проект во время запуска агента.", true);
+                    self.toast("Cannot switch projects while an agent is running.", true);
                     return Vec::new();
                 }
                 let raw = self.project_input.text.trim().trim_matches('"').to_string();
@@ -1415,12 +1409,15 @@ impl App {
                         Ok(()) => {
                             self.focus = Focus::Content;
                             self.project_input = TextInput::new(self.project_display());
-                            self.toast(format!("Открыт проект: {}", self.project_display()), false);
+                            self.toast(
+                                format!("Opened project: {}", self.project_display()),
+                                false,
+                            );
                             return vec![AppCommand::RefreshProbes];
                         }
-                        Err(err) => self.toast(format!("Не удалось открыть проект: {err}"), true),
+                        Err(err) => self.toast(format!("Failed to open project: {err}"), true),
                     },
-                    Err(err) => self.toast(format!("Путь недоступен: {err}"), true),
+                    Err(err) => self.toast(format!("Path unavailable: {err}"), true),
                 }
                 Vec::new()
             }
@@ -1479,7 +1476,7 @@ impl App {
         self.refresh_probes_state();
         self.reload_history();
         self.push_chat(ChatMessage {
-            title: "Проект изменён".into(),
+            title: "Project switched".into(),
             kind: ChatMsgKind::System,
             body: self.project_display(),
             meta: String::new(),
@@ -1488,20 +1485,11 @@ impl App {
     }
 
     fn ensure_trusted(&self) -> Result<(), String> {
-        let store = trust::load_trust_store(&self.trust_store_path).map_err(|e| e.to_string())?;
-        let state = trust::evaluate_trust(&self.project, &self.project_cfg, &store);
-        if state.allowed() {
-            Ok(())
-        } else {
-            Err(format!(
-                "Проект не подтверждён ({}). Проверьте разрешения в пункте 6 «Доверие проекту» и нажмите [g].",
-                state.as_str()
-            ))
-        }
+        ops::ensure_trusted(&self.project, &self.project_cfg, &self.trust_store_path)
     }
 
     // -----------------------------------------------------------------------
-    // Модальные окна
+    // Modals
     // -----------------------------------------------------------------------
 
     fn handle_modal_key(&mut self, key: KeyEvent) -> Vec<AppCommand> {
@@ -1528,7 +1516,7 @@ impl App {
                         KeyCode::Enter => {
                             let value = picker.manual_input.text.trim().to_string();
                             if value.is_empty() {
-                                self.toast("Введите непустое имя модели", true);
+                                self.toast("Enter a non-empty model name", true);
                                 self.modal = Some(Modal::Model(picker));
                             } else {
                                 self.apply_model(picker.target, picker.provider, Some(value));
@@ -1615,13 +1603,7 @@ impl App {
             }
             Modal::Confirm { action, .. } => {
                 let yes = key.code == KeyCode::Enter
-                    || matches!(
-                        key.code,
-                        KeyCode::Char('y')
-                            | KeyCode::Char('Y')
-                            | KeyCode::Char('д')
-                            | KeyCode::Char('Д')
-                    );
+                    || matches!(key.code, KeyCode::Char('y') | KeyCode::Char('Y'));
                 if !yes {
                     return Vec::new();
                 }
@@ -1665,7 +1647,7 @@ impl App {
         }
     }
 
-    /// Открыть просмотр diff и конфликтов запуска.
+    /// Open the run diff and conflicts modal.
     pub fn open_diff_modal(&mut self, record: &RunRecord) {
         let mut lines: Vec<String> = Vec::new();
         if let Some(merge) = &record.merge {
@@ -1690,24 +1672,24 @@ impl App {
                 continue;
             }
             lines.push(format!(
-                "### Шаг {} · {} · {} · {}",
+                "### Step {} · {} · {} · {}",
                 step.index,
                 step.role,
                 step.agent.title(),
-                step.status.label_ru()
+                step.status.label()
             ));
             if let Some(branch) = &step.worktree_branch {
                 let commit = step
                     .commit
                     .as_deref()
-                    .map(|commit| format!(" · коммит {}", worktree::short_commit(commit)))
-                    .unwrap_or_else(|| " · без изменений".into());
-                lines.push(format!("  ветка: {branch}{commit}"));
+                    .map(|commit| format!(" · commit {}", worktree::short_commit(commit)))
+                    .unwrap_or_else(|| " · no changes".into());
+                lines.push(format!("  branch: {branch}{commit}"));
             }
             if let Some(entry) = merge_entry
                 && !entry.conflicts.is_empty()
             {
-                lines.push(format!("  конфликты: {}", entry.conflicts.join(", ")));
+                lines.push(format!("  conflicts: {}", entry.conflicts.join(", ")));
             }
             if let Some(changes) = &step.changes
                 && !changes.is_empty()
@@ -1716,7 +1698,7 @@ impl App {
                     .iter()
                     .map(|change| format!("{} {}", change.status, change.path))
                     .collect();
-                lines.push(format!("  изменения: {}", files.join(", ")));
+                lines.push(format!("  changes: {}", files.join(", ")));
             }
             if let Some(diff) = step.diff.as_deref().filter(|text| !text.trim().is_empty()) {
                 lines.push(String::new());
@@ -1725,10 +1707,10 @@ impl App {
             lines.push(String::new());
         }
         if lines.iter().all(|line| line.trim().is_empty()) {
-            lines.push("Сохранённых изменений, diff и конфликтов нет.".into());
+            lines.push("No saved changes, diffs, or conflicts.".into());
         }
         self.modal = Some(Modal::Diff {
-            title: format!("Diff и конфликты · {}", record.id),
+            title: format!("Diff & conflicts · {}", record.id),
             lines,
             scroll: 0,
         });
@@ -1739,9 +1721,9 @@ impl App {
             ModelTarget::Session => {
                 self.chat.model_is_override = value.is_some();
                 self.chat.model_override = value.clone();
-                let shown = value.as_deref().unwrap_or("из конфига проекта");
+                let shown = value.as_deref().unwrap_or("from project config");
                 self.toast(
-                    format!("Модель чата для {}: {shown}", provider.title()),
+                    format!("Chat model for {}: {shown}", provider.title()),
                     false,
                 );
             }
@@ -1754,9 +1736,9 @@ impl App {
                 self.dirty_config = true;
                 self.toast(
                     format!(
-                        "Модель {} изменена на {}. Нажмите [s] для сохранения.",
+                        "{} model changed to {}. Press [s] to save.",
                         provider.title(),
-                        value.as_deref().unwrap_or("по умолчанию")
+                        value.as_deref().unwrap_or("default")
                     ),
                     false,
                 );
@@ -1765,54 +1747,28 @@ impl App {
     }
 
     fn grant_trust_now(&mut self) {
-        let path = self.trust_store_path.clone();
-        match trust::load_trust_store(&path) {
-            Ok(mut store) => {
-                trust::grant_trust(&mut store, &self.project, &self.project_cfg);
-                match trust::save_trust_store(&path, &store) {
-                    Ok(()) => {
-                        self.refresh_trust();
-                        self.toast("Доверие к проекту подтверждено", false);
-                    }
-                    Err(err) => self.toast(format!("Не удалось сохранить доверие: {err}"), true),
-                }
+        match ops::grant_trust(&self.trust_store_path, &self.project, &self.project_cfg) {
+            Ok(change) => {
+                self.trust_state = change.state;
+                self.toast(change.message, false);
             }
-            Err(err) => self.toast(
-                format!("Не удалось прочитать хранилище доверия: {err}"),
-                true,
-            ),
+            Err(err) => self.toast(format!("Failed to update trust: {err}"), true),
         }
     }
 
     fn revoke_trust_now(&mut self) {
-        let path = self.trust_store_path.clone();
-        match trust::load_trust_store(&path) {
-            Ok(mut store) => {
-                let removed = trust::revoke_trust(&mut store, &self.project);
-                if removed && let Err(err) = trust::save_trust_store(&path, &store) {
-                    self.toast(format!("Не удалось сохранить доверие: {err}"), true);
-                    return;
-                }
-                self.refresh_trust();
-                self.toast(
-                    if removed {
-                        "Доверие отозвано"
-                    } else {
-                        "Проект не был в списке доверенных"
-                    },
-                    false,
-                );
+        match ops::revoke_trust(&self.trust_store_path, &self.project, &self.project_cfg) {
+            Ok(change) => {
+                self.trust_state = change.state;
+                self.toast(change.message, false);
             }
-            Err(err) => self.toast(
-                format!("Не удалось прочитать хранилище доверия: {err}"),
-                true,
-            ),
+            Err(err) => self.toast(format!("Failed to update trust: {err}"), true),
         }
     }
 
     pub fn start_access_check(&mut self, provider: ProviderId) -> Vec<AppCommand> {
         if self.active_run.is_some() {
-            self.toast("Уже выполняется запуск — подождите.", true);
+            self.toast("A run is already in progress — please wait.", true);
             return Vec::new();
         }
         if let Err(err) = self.ensure_trusted() {
@@ -1820,8 +1776,6 @@ impl App {
             return Vec::new();
         }
         let task = "Reply with OK only. Do not use tools or read files.".to_string();
-        let (cancel_tx, cancel_rx) = watch::channel(false);
-        let (step_cancel_tx, step_cancel_rx) = watch::channel(None);
         let spec = RunSpec {
             id: new_run_id(),
             purpose: RunPurpose::AccessCheck(provider),
@@ -1836,31 +1790,25 @@ impl App {
             parallel: false,
             jobs: 1,
             merge: MergeStrategy::Auto,
-            cancel: cancel_rx,
-            cancel_step: step_cancel_rx,
+            timeout: None,
         };
         self.access_result = None;
-        self.begin_active_run(&spec, cancel_tx, step_cancel_tx);
+        self.begin_active_run(&spec);
         vec![AppCommand::StartRun(spec)]
     }
 
     // -----------------------------------------------------------------------
-    // Живой цикл запуска и события движка
+    // Live run lifecycle and engine events
     // -----------------------------------------------------------------------
 
-    fn begin_active_run(
-        &mut self,
-        spec: &RunSpec,
-        cancel_tx: watch::Sender<bool>,
-        step_cancel_tx: watch::Sender<Option<usize>>,
-    ) {
+    fn begin_active_run(&mut self, spec: &RunSpec) {
         let steps = if spec.team.is_empty() {
             vec![StepLive {
                 agent: spec.provider,
                 status: RunStatus::Pending,
                 duration_ms: None,
                 started: None,
-                last_activity: "Подготовка…".into(),
+                last_activity: "Preparing…".into(),
             }]
         } else {
             spec.team
@@ -1877,8 +1825,6 @@ impl App {
         self.active_run = Some(ActiveRun {
             id: spec.id.clone(),
             purpose: spec.purpose.clone(),
-            cancel_tx,
-            step_cancel_tx,
             parallel: spec.parallel,
             selected_step: 0,
             started: Instant::now(),
@@ -1890,15 +1836,15 @@ impl App {
     }
 
     pub fn cancel_active_run(&mut self) -> Vec<AppCommand> {
-        if let Some(run) = &self.active_run {
-            let _ = run.cancel_tx.send(true);
-            self.toast("Останавливаю агента…", false);
+        if let Some(run_id) = self.active_run.as_ref().map(|r| r.id.clone()) {
+            self.toast("Stopping agent…", false);
+            return vec![AppCommand::CancelRun { run_id }];
         }
         Vec::new()
     }
 
-    /// Остановить один шаг активного запуска (в параллельном режиме остальные
-    /// шаги продолжают работу).
+    /// Stop a single step of an active run (in parallel mode other steps continue).
+    /// Cancellation is dispatched to the `vynx-app` controller.
     pub fn cancel_step(&mut self, index: usize) -> Vec<AppCommand> {
         let Some(run) = self.active_run.as_ref() else {
             return Vec::new();
@@ -1907,13 +1853,16 @@ impl App {
             return Vec::new();
         };
         if step.status != RunStatus::Running {
-            self.toast("Выбранный шаг сейчас не выполняется", true);
+            self.toast("Selected step is not currently running", true);
             return Vec::new();
         }
+        let run_id = run.id.clone();
         let number = index + 1;
-        let _ = run.step_cancel_tx.send(Some(number));
-        self.toast(format!("Останавливаю шаг {number}…"), false);
-        Vec::new()
+        self.toast(format!("Stopping step {number}…"), false);
+        vec![AppCommand::CancelStep {
+            run_id,
+            step: number,
+        }]
     }
 
     pub fn handle_msg(&mut self, msg: TuiMsg) {
@@ -1947,11 +1896,11 @@ impl App {
                             .error
                             .as_deref()
                             .map(|e| short_text(e, 90))
-                            .unwrap_or_else(|| "Завершено".into());
+                            .unwrap_or_else(|| "Finished".into());
                     }
-                    if let Some(u) = step.usage.as_ref().and_then(|u| u.summary_ru()) {
+                    if let Some(u) = step.usage.as_ref().and_then(|u| u.summary()) {
                         run.feed
-                            .push_front(format!("{} · токены: {}", step.agent.title(), u));
+                            .push_front(format!("{} · tokens: {}", step.agent.title(), u));
                     }
                 }
             }
@@ -1971,7 +1920,7 @@ impl App {
                     RunEvent::Agent {
                         provider,
                         event: AgentEvent::Error { message },
-                    } => format!("[{provider}] ошибка: {}", short_text(message, 140)),
+                    } => format!("[{provider}] error: {}", short_text(message, 140)),
                     RunEvent::Stderr { provider, line } => {
                         let clean = strip_ansi(line);
                         if clean.trim().is_empty() {
@@ -1986,8 +1935,8 @@ impl App {
                 }
                 if let Some(run) = self.active_run.as_mut().filter(|r| r.id == run_id) {
                     if let Some((msg, provider)) = progress_only {
-                        // В параллельном режиме несколько шагов работают одновременно:
-                        // относим событие к выполняющемуся шагу с тем же агентом.
+                        // In parallel mode multiple steps run concurrently:
+                        // attribute the event to the running step matching this provider.
                         let target = run
                             .steps
                             .iter()
@@ -2029,7 +1978,7 @@ impl App {
                     RunPurpose::Chat => {
                         if let Some(err) = exec_error {
                             self.push_chat(ChatMessage {
-                                title: "Ошибка запуска".into(),
+                                title: "Run error".into(),
                                 kind: ChatMsgKind::Error,
                                 body: err,
                                 meta: record.id.clone(),
@@ -2041,7 +1990,7 @@ impl App {
                     RunPurpose::Team => {
                         if let Some(err) = exec_error {
                             self.team_transcript.push(ChatMessage {
-                                title: "Ошибка команды".into(),
+                                title: "Team error".into(),
                                 kind: ChatMsgKind::Error,
                                 body: err,
                                 meta: record.id.clone(),
@@ -2062,8 +2011,8 @@ impl App {
                             .or_else(|| record.steps.first().and_then(|s| s.error.clone()))
                             .unwrap_or_else(|| {
                                 format!(
-                                    "{} за {}",
-                                    record.status.label_ru(),
+                                    "{} in {}",
+                                    record.status.label(),
                                     record
                                         .duration_ms
                                         .map(format_duration)
@@ -2074,6 +2023,69 @@ impl App {
                     }
                 }
             }
+            AppEvent::TrustUpdated { project, outcome } => {
+                if project != self.project {
+                    return;
+                }
+                match outcome {
+                    Ok(change) => {
+                        self.trust_state = change.state;
+                        self.toast(change.message, false);
+                    }
+                    Err(err) => self.toast(format!("Failed to update trust: {err}"), true),
+                }
+            }
+            AppEvent::ConfigSaved { project, outcome } => {
+                if project != self.project {
+                    return;
+                }
+                match outcome {
+                    Ok(saved) => {
+                        self.config_original = saved.original;
+                        self.configs = saved.configs;
+                        self.trust_state = saved.trust_state;
+                        self.dirty_config = false;
+                        self.toast("Settings saved to .vynx/config.json", false);
+                    }
+                    Err(err) => self.toast(err, true),
+                }
+            }
+            AppEvent::HistoryLoaded { outcome, .. } => match outcome {
+                Ok(records) => {
+                    self.history = records;
+                    if self.history_selected >= self.history.len() {
+                        self.history_selected = self.history.len().saturating_sub(1);
+                    }
+                }
+                Err(err) => self.toast(format!("Failed to read history: {err}"), true),
+            },
+            AppEvent::WorktreesPruned { outcome } => match outcome {
+                Ok(report) if !report.errors.is_empty() => {
+                    self.toast(
+                        format!(
+                            "Worktree cleanup finished with errors: {}",
+                            report.errors.len()
+                        ),
+                        true,
+                    );
+                }
+                Ok(_) => {}
+                Err(err) => self.toast(format!("Failed to prune worktrees: {err}"), true),
+            },
+            AppEvent::QuotaUpdated { provider, outcome } => {
+                let view = match outcome {
+                    Ok(report) => QuotaView::Done(report),
+                    Err(err) => QuotaView::Error(err),
+                };
+                self.quotas.insert(provider, view);
+            }
+            AppEvent::RunDeleted { id, outcome } => match outcome {
+                Ok(()) => {
+                    self.reload_history();
+                    self.toast(format!("Deleted run {id}"), false);
+                }
+                Err(err) => self.toast(format!("Failed to delete run {id}: {err}"), true),
+            },
         }
     }
 
@@ -2085,7 +2097,7 @@ impl App {
             && record.kind == RunKind::Single
         {
             let msg = ChatMessage {
-                title: "Worktree · сведение".into(),
+                title: "Worktree · merge".into(),
                 kind: if merge.status.is_success() {
                     ChatMsgKind::System
                 } else {
@@ -2102,9 +2114,9 @@ impl App {
         }
         if record.kind != RunKind::Single {
             let changes = match &record.changes {
-                Some(files) if files.is_empty() => "изменений git нет".to_string(),
-                Some(files) => format!("изменено путей в git: {}", files.len()),
-                None => "git не отслеживался".to_string(),
+                Some(files) if files.is_empty() => "no git changes".to_string(),
+                Some(files) => format!("git paths modified: {}", files.len()),
+                None => "git not tracked".to_string(),
             };
             let merge = record
                 .merge
@@ -2112,8 +2124,8 @@ impl App {
                 .map(|merge| format!("\n{}", worktree::merge_report_lines(merge).join("\n")))
                 .unwrap_or_default();
             let summary = format!(
-                "Итог команды: {} · {} · {} · запуск {}\n{changes}{merge}",
-                record.status.label_ru(),
+                "Team result: {} · {} · {} · run {}\n{changes}{merge}",
+                record.status.label(),
                 record
                     .duration_ms
                     .map(format_duration)
@@ -2121,12 +2133,12 @@ impl App {
                 record
                     .error
                     .as_deref()
-                    .map(|e| format!("Причина: {e}"))
-                    .unwrap_or_else(|| "все шаги выполнены".into()),
+                    .map(|e| format!("Reason: {e}"))
+                    .unwrap_or_else(|| "all steps completed".into()),
                 record.id
             );
             let msg = ChatMessage {
-                title: "Сводка команды".into(),
+                title: "Team summary".into(),
                 kind: if record.status.is_success() {
                     ChatMsgKind::System
                 } else {
@@ -2151,17 +2163,17 @@ impl App {
                 .as_deref()
                 .map(|m| format!(" · {m}"))
                 .unwrap_or_default(),
-            step.status.label_ru(),
+            step.status.label(),
             step.duration_ms
                 .map(|ms| format!(" · {}", format_duration(ms)))
                 .unwrap_or_default(),
             step.usage
                 .as_ref()
-                .and_then(|u| u.summary_ru())
+                .and_then(|u| u.summary())
                 .map(|u| format!(" · {u}"))
                 .unwrap_or_default(),
             if step.role != "task" {
-                format!(" · роль {}", step.role)
+                format!(" · role {}", step.role)
             } else {
                 String::new()
             },
@@ -2179,7 +2191,7 @@ impl App {
             )
         } else {
             (
-                format!("{} · {}", step.role, step.status.label_ru()),
+                format!("{} · {}", step.role, step.status.label()),
                 if step.status == RunStatus::Cancelled {
                     ChatMsgKind::System
                 } else {
@@ -2187,13 +2199,13 @@ impl App {
                 },
                 step.error
                     .clone()
-                    .unwrap_or_else(|| "Агент не вернул текстовый ответ.".into()),
+                    .unwrap_or_else(|| "Agent returned no text response.".into()),
             )
         };
         let body = step
             .hint
             .as_deref()
-            .map(|h| format!("{body}\n\nПодсказка: {h}"))
+            .map(|h| format!("{body}\n\nHint: {h}"))
             .unwrap_or(body);
         let msg = ChatMessage {
             title,
@@ -2207,26 +2219,6 @@ impl App {
             self.team_transcript.push(msg);
         }
     }
-}
-
-type ProjectBundle = (
-    ProjectConfig,
-    BTreeMap<ProviderId, ProviderConfig>,
-    Option<Vec<u8>>,
-    TrustState,
-);
-
-fn load_project_bundle(
-    project: &Path,
-    trust_store_path: &Path,
-) -> Result<ProjectBundle, VynxError> {
-    let project_cfg = load_project_config(project)?;
-    let config_original = std::fs::read(project_config_path(project)).ok();
-    let global = load_global_config(&global_config_path())?;
-    let configs = resolved_providers(&project_cfg, &global);
-    let store = trust::load_trust_store(trust_store_path).unwrap_or_else(|_| TrustStore::default());
-    let trust_state = trust::evaluate_trust(project, &project_cfg, &store);
-    Ok((project_cfg, configs, config_original, trust_state))
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -2282,6 +2274,7 @@ pub fn aggregate_usage(records: &[RunRecord], project: &Path) -> Vec<ProviderUsa
 mod tests {
     use super::*;
     use crate::tui::input::wrap_text;
+    use vynx_core::config::{load_project_config, project_config_path};
 
     fn temp_dir(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("vynx-tui-{tag}-{}", new_run_id()));
@@ -2320,10 +2313,10 @@ mod tests {
         assert_eq!(app.selected, 1);
         app.handle_key(key(KeyCode::Enter));
         assert_eq!(app.focus, Focus::Content);
-        // Цифра 2 внутри поля ввода печатается, а не переключает меню.
+        // Digit 2 inside an input field is typed rather than switching tabs.
         app.handle_key(key(KeyCode::Char('2')));
         assert_eq!(app.team_input.text, "2");
-        // Alt+2 переключает меню даже из поля ввода.
+        // Alt+3 switches tabs even from an input field.
         app.handle_key(KeyEvent::new(KeyCode::Char('3'), KeyModifiers::ALT));
         assert_eq!(app.selected, 2);
         std::fs::remove_dir_all(root).unwrap();
@@ -2332,11 +2325,11 @@ mod tests {
     #[test]
     fn question_mark_with_shift_opens_help() {
         let (root, mut app) = test_app("help");
-        // На Windows символ «?» приходит с модификатором SHIFT.
+        // On Windows, '?' arrives with the SHIFT modifier.
         app.focus = Focus::Sidebar;
         app.handle_key(KeyEvent::new(KeyCode::Char('?'), KeyModifiers::SHIFT));
         assert!(matches!(app.modal, Some(Modal::Help)));
-        // В поле ввода «?» остаётся обычным символом.
+        // Inside an input field, '?' remains a regular character.
         app.modal = None;
         app.switch_menu(0);
         app.handle_key(KeyEvent::new(KeyCode::Char('?'), KeyModifiers::SHIFT));
@@ -2348,11 +2341,11 @@ mod tests {
     #[test]
     fn model_picker_list_filter_manual_and_session_override() {
         let (root, mut app) = test_app("model");
-        app.chat.provider = ProviderId::Gemini;
+        app.chat.provider = ProviderId::Antigravity;
         app.chat.input.set_text("/model");
         app.handle_key(key(KeyCode::Enter));
         assert!(matches!(app.modal, Some(Modal::Model(_))));
-        // Фильтруем по "flash".
+        // Filter by "flash".
         for ch in "flash".chars() {
             app.handle_key(key(KeyCode::Char(ch)));
         }
@@ -2364,28 +2357,28 @@ mod tests {
                 .count();
             assert_eq!(presets, 2);
         } else {
-            panic!("ожидался ModelPicker");
+            panic!("expected ModelPicker");
         }
         app.handle_key(key(KeyCode::Enter));
         assert_eq!(
             app.chat.model_override.as_deref(),
-            Some("gemini-3-flash-preview")
+            Some("gemini-3.8-flash-high")
         );
         assert!(app.chat.model_is_override);
 
-        // Ручной ввод модели для проекта через настройки.
+        // Manual model entry for project config via settings.
         app.switch_menu(3);
         app.focus = Focus::Content;
-        app.handle_key(key(KeyCode::Enter)); // строка модели Codex
+        app.handle_key(key(KeyCode::Enter)); // Codex model row
         for ch in "my-custom-1".chars() {
-            // Отфильтровать, затем выбрать «Ввести модель вручную…» стрелкой в конец списка.
+            // Filter, then select "Enter model manually..." at the bottom of the list.
             app.handle_key(key(KeyCode::Char(ch)));
         }
-        // Выбор последнего пункта списка (ручной ввод).
+        // Select the last list item (manual entry).
         for _ in 0..6 {
             app.handle_key(key(KeyCode::Down));
         }
-        // Гарантируем переход в ручной режим через нажатие на пункт manual.
+        // Ensure entering manual mode via selecting the manual item.
         if let Some(Modal::Model(p)) = &mut app.modal {
             let len = p.filtered_choices().len();
             p.selected = len - 1;
@@ -2395,7 +2388,7 @@ mod tests {
             assert!(p.manual_mode);
             assert_eq!(p.manual_input.text, "my-custom-1");
         } else {
-            panic!("ожидался ручной режим");
+            panic!("expected manual mode");
         }
         app.handle_key(key(KeyCode::Enter));
         assert_eq!(
@@ -2419,12 +2412,12 @@ mod tests {
         app.load_project(&app.project.clone()).unwrap();
         assert!(!app.trust_state.allowed());
 
-        app.chat.input.set_text("Опиши проект");
+        app.chat.input.set_text("Describe the project");
         let cmds = app.handle_key(key(KeyCode::Enter));
-        assert!(cmds.is_empty(), "запуск без доверия заблокирован");
+        assert!(cmds.is_empty(), "run without trust must be blocked");
         assert!(app.active_run.is_none());
 
-        // Выдаём доверие через экран подтверждения.
+        // Grant trust via confirmation dialog.
         app.switch_menu(5);
         app.focus = Focus::Content;
         app.handle_key(key(KeyCode::Char('g')));
@@ -2432,16 +2425,16 @@ mod tests {
         assert!(app.trust_state.allowed());
 
         app.switch_menu(0);
-        app.chat.input.set_text("Опиши проект");
+        app.chat.input.set_text("Describe the project");
         let cmds = app.handle_key(key(KeyCode::Enter));
         assert_eq!(cmds.len(), 1);
         assert!(matches!(cmds[0], AppCommand::StartRun(_)));
         assert!(app.active_run.is_some());
 
-        // Отмена активного запуска через Esc.
+        // Cancel active run via Esc.
         let active_id = app.active_run.as_ref().unwrap().id.clone();
         app.handle_key(key(KeyCode::Esc));
-        // Игнорируем чужие сообщения о завершении.
+        // Ignore completion messages for other runs.
         app.handle_msg(TuiMsg::RunCompleted {
             run_id: "other-id".into(),
             record: Box::new(RunRecord::new_pending(
@@ -2466,8 +2459,8 @@ mod tests {
         let (root, mut app) = test_app("settings");
         app.switch_menu(3);
         app.focus = Focus::Content;
-        // Строки: 0..2 модели, 3 agent planner, 4 access planner.
-        app.settings_index = 4;
+        // Rows: 0..3 models, 4 planner agent, 5 planner access.
+        app.settings_index = 5;
         let before = app.project_cfg.effective_team()[0].effective_access();
         app.handle_key(key(KeyCode::Right));
         assert_ne!(
@@ -2481,13 +2474,13 @@ mod tests {
             saved.effective_team()[0].effective_access(),
             app.project_cfg.effective_team()[0].effective_access()
         );
-        // Изменяем файл снаружи — сохранение должно отклониться.
+        // Modify file externally — save should be rejected.
         std::fs::write(project_config_path(&app.project), b"{\"version\":1}").unwrap();
         app.dirty_config = true;
         app.handle_key(key(KeyCode::Char('s')));
         assert!(
             app.dirty_config,
-            "конфликт внешнего изменения блокирует запись"
+            "external modification conflict must block saving"
         );
         std::fs::remove_dir_all(root).unwrap();
     }
@@ -2527,5 +2520,58 @@ mod tests {
         assert_eq!(rows[0].input, 10);
         assert_eq!(rows[0].output, 5);
         let _ = wrap_text("ok", 10);
+    }
+
+    #[test]
+    fn usage_tab_auto_refreshes_quotas_and_handles_quota_events() {
+        let (root, mut app) = test_app("quotas");
+        let cmds = app.switch_menu(6);
+        assert!(
+            cmds.iter().any(|c| matches!(c, AppCommand::RefreshQuotas)),
+            "entering usage tab while idle should request quotas"
+        );
+        app.mark_quotas_checking();
+        assert!(matches!(
+            app.quotas.get(&ProviderId::Codex),
+            Some(QuotaView::Checking)
+        ));
+        // Subsequent switch while already checking does not re-trigger.
+        assert!(app.switch_menu(6).is_empty());
+
+        app.handle_msg(AppEvent::QuotaUpdated {
+            provider: ProviderId::Codex,
+            outcome: Ok(QuotaReport {
+                provider: ProviderId::Codex,
+                plan: Some("ChatGPT Plus".into()),
+                note: None,
+                windows: vec![vynx_agents::QuotaWindow {
+                    id: "codex-primary".into(),
+                    group: "Codex".into(),
+                    label: "5 hours".into(),
+                    used_percent: 10.0,
+                    resets_at: Some(2_000),
+                }],
+                fetched_at: 1_000,
+            }),
+        });
+        app.handle_msg(AppEvent::QuotaUpdated {
+            provider: ProviderId::Antigravity,
+            outcome: Err("agy not found".into()),
+        });
+        assert!(matches!(
+            app.quotas.get(&ProviderId::Codex),
+            Some(QuotaView::Done(r)) if r.plan.as_deref() == Some("ChatGPT Plus")
+        ));
+        assert!(matches!(
+            app.quotas.get(&ProviderId::Antigravity),
+            Some(QuotaView::Error(e)) if e.contains("agy not found")
+        ));
+
+        // Pressing 'r' on Usage tab explicitly requests a fresh quota check.
+        app.focus = Focus::Content;
+        let cmds = app.handle_key(key(KeyCode::Char('r')));
+        assert!(cmds.iter().any(|c| matches!(c, AppCommand::RefreshQuotas)));
+
+        let _ = std::fs::remove_dir_all(root);
     }
 }

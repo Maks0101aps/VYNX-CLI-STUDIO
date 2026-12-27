@@ -1,0 +1,41 @@
+# Changelog
+
+All notable changes to VYNX are documented in this file.
+
+## [0.5.0] - 2026-12-26
+
+### Added
+- **Multi-turn chat context**: TUI and VYNX Studio automatically include prior conversation turns (within the context budget) in follow-up prompts, plus `vynx run --continue <RUN_ID>` in the CLI.
+- **Claude Code CLI provider (`claude`)**: added `ProviderId::Claude`, `ClaudeAdapter` (`--output-format json`, `--permission-mode plan | acceptEdits`, `--dangerously-skip-permissions`), JSON result/usage/cost parser, npm installer metadata (`@anthropic-ai/claude-code`), TUI presets, and Studio UI integration.
+- **VYNX Studio Team Builder & Session Model Override**: edit team pipeline steps (cycle agent, cycle access, add/remove steps) directly in Models & Roles and override the chat session model from the Chat screen.
+- **VYNX Studio History Parity**: filter runs by status (`All`, `Succeeded`, `Failed`, `Cancelled`), search by task/ID, toggle inline step diffs, export selected runs to `.vynx/exports/<run-id>.md`, and delete runs via `Controller`.
+- **Release automation**: added `.github/workflows/release.yml` to build Windows, Linux, and macOS release archives with `SHA256SUMS` on `v*` tags.
+
+## [0.4.5] - 2026-12-26
+- Added `RunStore::prune(keep)` and `vynx history prune --keep <N> [--json]`.
+- Added `Command::DeleteRun` / `AppEvent::RunDeleted` in `vynx-app::Controller` and the **Delete** button in VYNX Studio Run History.
+
+## [0.4.4] - 2026-12-26
+- Added `vynx history --status <STATUS> --search <TEXT>` filtering.
+- Added `vynx history export <ID> [--output <FILE>]` Markdown export.
+
+## [0.4.3] - 2026-12-26
+- Added `RunStore::delete` with strict run-ID validation and `vynx history delete <ID> [--json]`.
+- Added **Show diff / Hide diff** toggle in VYNX Studio Run History.
+
+## [0.4.2] - 2026-12-26
+- Added `vynx config show [--project <PATH>] [--json]` and `vynx config path [--project <PATH>] [--json]`.
+
+## [0.4.1] - 2026-12-26
+- Migrated Gemini CLI adapter to **Google Antigravity CLI (`agy`)** with official staging installer and legacy `gemini`/`agy` aliases.
+- Added official CLI account quota queries (`codex app-server`, `agy usage --json`), reset countdowns, `vynx quota [--json]`, and auto-refresh on first visit to Token Stats in TUI and Studio.
+- Full English localization across CLI, TUI, Studio, docs, and tests.
+
+## [0.4.0] - 2026-12-25
+- Extracted shared UI-independent `vynx-app::Controller` and launched graphical **VYNX Studio** on Slint 1.14 with all 9 screens.
+
+## [0.3.3] - 2026-12-24
+- Added isolated git worktrees (`--isolated`, `--parallel`, `--merge auto|manual|none`, `vynx worktrees prune`, diff viewing).
+
+## [0.3.1] - 2026-12-23
+- Added full-screen Ratatui + Crossterm TUI with 9 sections, interactive chat, model picker, and live cancellation.

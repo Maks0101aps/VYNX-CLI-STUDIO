@@ -1,2 +1,36 @@
+# Build artifacts
 /target/
+**/*.rs.bk
+*.pdb
+
+# Local environment & secrets
+.env
+.env.*
+!.env.example
+
+# VYNX local runtime state
+/.vynx/
+
+# IDE & editor files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS junk
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Logs & temporary files
+*.log
+*.tmp
+*.bak
+
+# AI assistant local directories
 /.workbuddy-ai/
+/.claude/
+/.cursor/
+/.agents/
+/.gemini/

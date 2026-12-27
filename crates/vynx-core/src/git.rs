@@ -4,17 +4,17 @@ use std::process::{Command, Stdio};
 
 use crate::run::FileChange;
 
-/// Снимок рабочей копии git в момент времени.
+/// Snapshot of a git working tree at a point in time.
 #[derive(Debug, Clone, Default)]
 pub struct GitSnapshot {
-    /// Удалось ли успешно выполнить `git status` в папке проекта.
+    /// Whether `git status` succeeded in the project directory.
     pub is_repo: bool,
     pub fingerprints: BTreeMap<String, [u8; 32]>,
-    /// Текущая ветка; для detached HEAD — короткий хеш.
+    /// Current branch; short commit hash for detached HEAD.
     pub branch: Option<String>,
-    /// path → код из `git status --porcelain` (например, `M`, `??`, `R`).
+    /// path → status code from `git status --porcelain` (e.g., `M`, `??`, `R`).
     pub entries: BTreeMap<String, String>,
-    /// Диагностика, если git недоступен или папка не является репозиторием.
+    /// Diagnostic message if git is unavailable or the directory is not a repository.
     pub error: Option<String>,
 }
 
@@ -57,10 +57,11 @@ fn fingerprint_dirty(project: &Path, snapshot: &mut GitSnapshot) {
     }
 }
 
-/// Снять состояние рабочей копии проекта.
+/// Capture the state of the project's working tree.
 ///
-/// VYNX вызывает только `git` с фиксированными аргументами и без shell.
-/// `GIT_OPTIONAL_LOCKS=0` не даёт проверке мешать агенту, работающему рядом.
+/// VYNX invokes only `git` with fixed arguments and without a shell.
+/// `GIT_OPTIONAL_LOCKS=0` prevents the check from interfering with an agent
+/// running alongside it.
 pub fn snapshot(project: &Path) -> GitSnapshot {
     let mut snapshot = GitSnapshot::default();
 
@@ -87,18 +88,18 @@ pub fn snapshot(project: &Path) -> GitSnapshot {
                     .lines()
                     .map(str::trim)
                     .find(|line| !line.is_empty())
-                    .unwrap_or("git status завершился с ошибкой")
+                    .unwrap_or("git status failed")
                     .to_string(),
             );
             return snapshot;
         }
         Err(err) => {
-            snapshot.error = Some(format!("git недоступен: {err}"));
+            snapshot.error = Some(format!("git unavailable: {err}"));
             return snapshot;
         }
     }
 
-    // Ветка: символическая ссылка, иначе (detached HEAD) короткий хеш.
+    // Branch: symbolic ref, or short commit hash when in detached HEAD.
     if let Ok(output) = Command::new("git")
         .arg("-C")
         .arg(project)
@@ -132,11 +133,11 @@ pub fn snapshot(project: &Path) -> GitSnapshot {
     snapshot
 }
 
-/// Разбор вывода `git status --porcelain=v1 -z`.
+/// Parse `git status --porcelain=v1 -z` output.
 ///
-/// В этом формате записи разделены NUL. Переименование/копирование занимает
-/// два поля: сначала новый путь, затем исходный. Код статуса — это `XY`
-/// без пробелов (` M` → `M`, `??` → `??`, `R ` → `R`).
+/// Entries are NUL-separated. Renames and copies occupy two fields: the new
+/// path followed by the original path. The status code is `XY` without spaces
+/// (` M` → `M`, `??` → `??`, `R ` → `R`).
 pub fn parse_porcelain_z(bytes: &[u8]) -> BTreeMap<String, String> {
     let mut entries = BTreeMap::new();
     let mut fields = bytes.split(|byte| *byte == 0);
@@ -164,12 +165,12 @@ pub fn parse_porcelain_z(bytes: &[u8]) -> BTreeMap<String, String> {
     entries
 }
 
-/// Сравнить снимки «до» и «после» и вернуть файлы, которые сейчас изменены
-/// в рабочей копии. Файлы, которые уже были изменены до запуска, помечаются
-/// `preexisting` — VYNX не может по одному `git status` знать, трогал ли их агент.
+/// Compare "before" and "after" snapshots and return files currently modified
+/// in the working tree. Files that were already modified before the run are
+/// marked `preexisting` — VYNX cannot know from `git status` alone whether the
+/// agent touched them.
 ///
-/// `None` означает, что изменения не отслеживались (не git-репозиторий или
-/// git недоступен).
+/// `None` means changes were not tracked (not a git repository or git unavailable).
 pub fn changed_files(before: &GitSnapshot, after: &GitSnapshot) -> Option<Vec<FileChange>> {
     if !before.is_repo || !after.is_repo {
         return None;
@@ -257,8 +258,8 @@ mod tests {
         init_repo(&dir);
         fs::write(dir.join("a.txt"), "one!\n").unwrap();
         assert!(git(&dir, &["mv", "b.txt", "c.txt"]).status.success());
-        fs::write(dir.join("новый файл.txt"), "new\n").unwrap();
-        assert!(git(&dir, &["add", "-N", "новый файл.txt"]).status.success());
+        fs::write(dir.join("new file.txt"), "new\n").unwrap();
+        assert!(git(&dir, &["add", "-N", "new file.txt"]).status.success());
 
         let snap = snapshot(&dir);
         assert!(snap.is_repo, "{:?}", snap.error);
@@ -267,7 +268,7 @@ mod tests {
         assert_eq!(snap.entries.get("c.txt").map(String::as_str), Some("R"));
         assert!(!snap.entries.contains_key("b.txt"));
         assert_eq!(
-            snap.entries.get("новый файл.txt").map(String::as_str),
+            snap.entries.get("new file.txt").map(String::as_str),
             Some("A")
         );
         fs::remove_dir_all(dir).unwrap();
@@ -291,7 +292,7 @@ mod tests {
         assert_eq!(changes.len(), 3);
         assert!(
             by_path["a.txt"].preexisting,
-            "файл уже был изменён до запуска"
+            "file was already modified before the run"
         );
         assert!(!by_path["b.txt"].preexisting);
         assert_eq!(by_path["b.txt"].status, "M");
@@ -331,7 +332,7 @@ mod tests {
         );
         let snap = snapshot(&dir);
         assert!(snap.is_repo);
-        let branch = snap.branch.expect("ожидалась ветка или хеш");
+        let branch = snap.branch.expect("expected branch or commit hash");
         assert!(!branch.is_empty());
         assert_ne!(branch, "main");
         fs::remove_dir_all(dir).unwrap();

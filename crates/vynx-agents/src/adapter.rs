@@ -6,7 +6,7 @@ use vynx_core::{AccessMode, ProviderId};
 
 use crate::parser::OutputParser;
 
-/// Версия CLI в формате `major.minor.patch`, найденная в выводе `--version`.
+/// CLI version in `major.minor.patch` format parsed from `--version` output.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct CliVersion {
     pub major: u64,
@@ -15,7 +15,7 @@ pub struct CliVersion {
 }
 
 impl CliVersion {
-    /// Найти первую версию вида `X.Y` или `X.Y.Z` в строке.
+    /// Find the first `X.Y` or `X.Y.Z` version in the string.
     pub fn parse(text: &str) -> Option<Self> {
         fn take_number(bytes: &[u8], index: &mut usize) -> Option<u64> {
             let start = *index;
@@ -72,101 +72,101 @@ impl fmt::Display for CliVersion {
     }
 }
 
-/// Результат проверки версии установленного CLI.
+/// Compatibility check result for an installed CLI version.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VersionCompatibility {
-    /// Версия распознана и не ниже минимальной поддерживаемой.
+    /// Version was recognized and meets the minimum supported version.
     Supported { found: CliVersion },
-    /// Версия ниже минимальной: ожидаемый протокол может не поддерживаться.
+    /// Version is below the minimum: the expected protocol may not be supported.
     TooOld {
         found: CliVersion,
         minimum: CliVersion,
     },
-    /// В выводе `--version` не нашлось версии: совместимость не подтверждена.
+    /// No version was found in `--version` output: compatibility is unverified.
     Unknown { minimum: CliVersion },
 }
 
-/// Ошибка адаптера или запуска агента.
+/// Adapter or agent launch error.
 #[derive(Debug, Error)]
 pub enum AgentError {
-    #[error("агент «{provider}» не найден: {reason}")]
+    #[error("agent \"{provider}\" not found: {reason}")]
     NotFound {
         provider: ProviderId,
         reason: String,
     },
 
-    #[error("не удалось запустить агента «{provider}» ({program}): {reason}")]
+    #[error("failed to launch agent \"{provider}\" ({program}): {reason}")]
     Spawn {
         provider: ProviderId,
         program: String,
         reason: String,
     },
 
-    #[error("ошибка адаптера «{provider}»: {reason}")]
+    #[error("adapter error for \"{provider}\": {reason}")]
     Adapter {
         provider: ProviderId,
         reason: String,
     },
 }
 
-/// Всё, что нужно адаптеру, чтобы собрать командную строку агента.
+/// Everything an adapter needs to build an agent command line.
 #[derive(Debug, Clone, Copy)]
 pub struct InvocationContext<'a> {
-    /// Папка проекта; становится рабочим каталогом дочернего процесса.
+    /// Project directory; becomes the child process working directory.
     pub project: &'a Path,
-    /// Текст задания. Передаётся через stdin или как значение одного аргумента,
-    /// чтобы не мог быть истолкован как флаг.
+    /// Task prompt. Passed via stdin or as a single argument value so it cannot
+    /// be interpreted as a flag.
     pub prompt: &'a str,
-    /// Режим доступа, который адаптер переводит в родные флаги CLI.
+    /// Access mode translated by the adapter into native CLI flags.
     pub access: AccessMode,
-    /// Модель из конфига или `--model`; `None` — выбор самого CLI.
+    /// Model from config or `--model`; `None` lets the CLI choose.
     pub model: Option<&'a str>,
-    /// Дополнительные аргументы из конфига (доверенные, задаёт пользователь).
+    /// Extra arguments from config (trusted, user-supplied).
     pub extra_args: &'a [String],
 }
 
-/// Готовая командная строка агента.
+/// Ready-to-run agent command line.
 ///
-/// VYNX запускает процесс напрямую с этими аргументами, без shell.
+/// VYNX spawns the process directly with these arguments, without a shell.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Invocation {
     pub args: Vec<String>,
-    /// Текст для stdin; `None` — stdin закрыт (`/dev/null`, `NUL`).
+    /// Stdin payload; `None` closes stdin (`/dev/null`, `NUL`).
     pub stdin: Option<String>,
     pub extra_env: Vec<(String, String)>,
 }
 
-/// Адаптер одного официального CLI.
+/// Adapter for a single official CLI.
 ///
-/// Адаптер не хранит токены и не работает с API провайдера: он только знает,
-/// какими флагами запустить установленный CLI и как разобрать его вывод.
+/// An adapter does not store tokens or call provider APIs: it only knows which
+/// flags to pass to the installed CLI and how to parse its output.
 pub trait AgentAdapter: Send + Sync {
     fn provider(&self) -> ProviderId;
 
-    /// Имя команды по умолчанию, которое ищется в PATH.
+    /// Default command name searched in PATH.
     fn default_program(&self) -> &'static str;
 
-    /// Что показать пользователю для входа через официальный CLI.
+    /// Guidance shown to the user for signing in through the official CLI.
     fn login_hint(&self) -> &'static str;
 
-    /// Проверить, что дополнительные аргументы не переопределяют режим
-    /// доступа (sandbox, approval-mode, агента и т. п.). Адаптеры вызывают
-    /// это до сборки команды, чтобы `extra_args` не могли повысить доступ.
+    /// Verify that extra arguments do not override the access mode (sandbox,
+    /// approval-mode, agent, etc.). Adapters call this before building the
+    /// command so `extra_args` cannot escalate access.
     fn validate_extra_args(&self, extra_args: &[String]) -> Result<(), AgentError> {
         let _ = extra_args;
         Ok(())
     }
 
-    /// Минимальная версия CLI, чей протокол вывода и флаги поддерживает адаптер.
+    /// Minimum CLI version whose output protocol and flags this adapter supports.
     ///
-    /// Это консервативный нижний порог: более старые версии получают понятную
-    /// ошибку совместимости, а расхождения формата у более новых ловит строгий
-    /// парсер (`InvalidResponse`).
+    /// This is a conservative lower bound: older versions receive a clear
+    /// compatibility error, while format mismatches in newer versions are caught
+    /// by the strict parser (`InvalidResponse`).
     fn min_version(&self) -> &'static str {
         "0.1.0"
     }
 
-    /// Проверить совместимость версии, выведенной `--version`.
+    /// Check compatibility of the version reported by `--version`.
     fn check_version(&self, version_line: &str) -> VersionCompatibility {
         let Some(minimum) = CliVersion::parse(self.min_version()) else {
             return VersionCompatibility::Unknown {
@@ -189,11 +189,11 @@ pub trait AgentAdapter: Send + Sync {
     fn output_parser(&self) -> Box<dyn OutputParser>;
 }
 
-/// Отклонить дополнительные аргументы, которые меняют режим доступа CLI.
+/// Reject extra arguments that alter the CLI access mode.
 ///
-/// `long_flags` сравниваются как точное имя или `--flag=value`; `short_flags`
-/// — как точное имя или любой аргумент, начинающийся с короткого флага
-/// (например, `-sfoo`). Короткие флаги не должны матчить `--...`.
+/// `long_flags` match either the exact name or `--flag=value`; `short_flags`
+/// match either the exact name or any argument starting with the short flag
+/// (e.g. `-sfoo`). Short flags must not match `--...`.
 pub(crate) fn reject_access_flags(
     provider: ProviderId,
     extra_args: &[String],
@@ -214,7 +214,7 @@ pub(crate) fn reject_access_flags(
             return Err(AgentError::Adapter {
                 provider,
                 reason: format!(
-                    "аргумент `{arg}` в extra_args меняет режим доступа; VYNX управляет доступом только через `--access` или поле `access` роли"
+                    "argument `{arg}` in extra_args overrides the access mode; VYNX controls access only via `--access` or the role's `access` field"
                 ),
             });
         }
@@ -238,11 +238,11 @@ mod tests {
             })
         );
         assert_eq!(
-            CliVersion::parse("gemini v0.74.1"),
+            CliVersion::parse("agy 1.6.4"),
             Some(CliVersion {
-                major: 0,
-                minor: 74,
-                patch: 1
+                major: 1,
+                minor: 6,
+                patch: 4
             })
         );
         assert_eq!(
@@ -261,7 +261,7 @@ mod tests {
                 patch: 0
             })
         );
-        assert_eq!(CliVersion::parse("версия неизвестна"), None);
+        assert_eq!(CliVersion::parse("version unknown"), None);
         assert_eq!(CliVersion::parse("2026-12-25"), None);
         assert_eq!(
             CliVersion {

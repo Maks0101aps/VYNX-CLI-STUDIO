@@ -8,27 +8,26 @@ use crate::error::VynxError;
 use crate::model::{AccessMode, ProviderId};
 use crate::roles::{RoleKind, default_access_for_role, default_team};
 
-/// Настройки одного CLI-агента.
+/// Configuration for a single CLI agent.
 ///
-/// `binary` — путь или имя команды (по умолчанию `codex` / `gemini` / `opencode`).
-/// `model` — необязательная модель, передаётся в родном формате CLI.
-/// `extra_args` — дополнительные аргументы, которые добавляются в конец
-/// командной строки агента (например, флаги выбора профиля).
-/// `plain_text` — явный режим совместимости: разрешить принимать обычный
-/// текст stdout как итоговый ответ, если CLI не дал структурированного ответа.
+/// `binary` — command path or name (defaults to `codex` / `agy` / `opencode`).
+/// `model` — optional model passed in the CLI's native format.
+/// `extra_args` — additional arguments appended to the agent's command line
+/// (e.g. profile selection flags).
+/// `plain_text` — explicit compatibility mode: allow accepting plain stdout
+/// text as the final response when the CLI does not emit structured output.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ProviderConfig {
     pub binary: Option<String>,
     pub model: Option<String>,
     pub extra_args: Vec<String>,
-    /// Лимит времени на один шаг агента в секундах; если не задан —
-    /// используется значение по умолчанию (10 минут).
+    /// Time limit per agent step in seconds; defaults to 10 minutes if unset.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub timeout_secs: Option<u64>,
-    /// Режим совместимости для CLI со старым/текстовым выводом: если
-    /// структурированного ответа нет, принять stdout как обычный текст.
-    /// По умолчанию `false`: такой ответ считается `invalid_response`.
+    /// Compatibility mode for CLIs with legacy/plain-text output: accept stdout
+    /// as plain text when no structured response is present. Defaults to `false`
+    /// (treated as `invalid_response`).
     #[serde(default, skip_serializing_if = "is_false")]
     pub plain_text: bool,
 }
@@ -38,8 +37,8 @@ fn is_false(value: &bool) -> bool {
 }
 
 impl ProviderConfig {
-    /// Настройки проекта важнее глобальных; пустой `extra_args` у проекта
-    /// означает «взять глобальные».
+    /// Project settings take precedence over global ones; empty `extra_args` in
+    /// the project config means "inherit global".
     pub fn merge(
         global: Option<&ProviderConfig>,
         project: Option<&ProviderConfig>,
@@ -57,8 +56,8 @@ impl ProviderConfig {
         let timeout_secs = project
             .and_then(|cfg| cfg.timeout_secs)
             .or_else(|| global.and_then(|cfg| cfg.timeout_secs));
-        // Режим совместимости — ослабление строгой проверки; включается,
-        // если его запросил проект или глобальный конфиг.
+        // Compatibility mode relaxes strict validation; enabled if requested
+        // by either the project or global config.
         let plain_text = project.map(|cfg| cfg.plain_text).unwrap_or(false)
             || global.map(|cfg| cfg.plain_text).unwrap_or(false);
         ProviderConfig {
@@ -71,27 +70,27 @@ impl ProviderConfig {
     }
 }
 
-/// Глобальные настройки: `~/.vynx/config.json` (или `$VYNX_HOME/config.json`).
+/// Global settings: `~/.vynx/config.json` (or `$VYNX_HOME/config.json`).
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct GlobalConfig {
     pub providers: BTreeMap<ProviderId, ProviderConfig>,
 }
 
-/// Один шаг команды ролей в `.vynx/config.json`.
+/// A single role step in `.vynx/config.json`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TeamStepConfig {
-    /// Тип роли: planner, builder, reviewer, fixer или custom.
+    /// Role kind: planner, builder, reviewer, fixer, or custom.
     pub role: RoleKind,
-    /// Своё имя для роли `custom` (для остальных ролей необязательно).
+    /// Custom display name for `custom` role (optional for built-in roles).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     pub agent: ProviderId,
-    /// Режим доступа; если не указан — безопасное значение по умолчанию для роли.
+    /// Access mode; defaults to the safe default for the role if omitted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub access: Option<AccessMode>,
-    /// Своя инструкция для роли. Для `custom` обязательна.
+    /// Custom instructions for the role. Required for `custom`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instructions: Option<String>,
 }
@@ -107,7 +106,7 @@ impl TeamStepConfig {
         }
     }
 
-    /// Имя шага для истории и вывода.
+    /// Step name used in history and output.
     pub fn effective_name(&self) -> String {
         match self.role {
             RoleKind::Custom => self
@@ -127,19 +126,19 @@ impl TeamStepConfig {
     }
 }
 
-/// Настройки проекта: `<проект>/.vynx/config.json`.
+/// Project settings: `<project>/.vynx/config.json`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ProjectConfig {
     pub version: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
-    /// Режим доступа для `vynx run`, если не передан `--access`.
+    /// Default access mode for `vynx run` when `--access` is not passed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub default_access: Option<AccessMode>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub providers: BTreeMap<ProviderId, ProviderConfig>,
-    /// Порядок шагов команды. `None` — команда по умолчанию (planner → builder → reviewer).
+    /// Ordered team steps. `None` uses the default team (planner → builder → reviewer).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub team: Option<Vec<TeamStepConfig>>,
 }
@@ -157,7 +156,7 @@ impl Default for ProjectConfig {
 }
 
 impl ProjectConfig {
-    /// Шаблон, который создаёт `vynx init`.
+    /// Template generated by `vynx init`.
     pub fn template() -> Self {
         let providers = ProviderId::ALL
             .into_iter()
@@ -172,7 +171,7 @@ impl ProjectConfig {
         }
     }
 
-    /// Проверка смысловых ограничений конфигурации.
+    /// Validate semantic constraints of the configuration.
     pub fn validate(&self, path: &Path) -> Result<(), VynxError> {
         let fail = |message: String| VynxError::Config {
             path: path.to_path_buf(),
@@ -181,40 +180,36 @@ impl ProjectConfig {
 
         if self.version != 1 {
             return Err(fail(format!(
-                "неподдерживаемая версия конфигурации {} (ожидается 1)",
+                "unsupported config version {} (expected 1)",
                 self.version
             )));
         }
         if let Some(name) = &self.name
             && name.trim().is_empty()
         {
-            return Err(fail("поле `name` не может быть пустым".into()));
+            return Err(fail("field `name` cannot be empty".into()));
         }
         for (provider, cfg) in &self.providers {
             if let Some(binary) = &cfg.binary
                 && binary.trim().is_empty()
             {
-                return Err(fail(format!(
-                    "providers.{provider}.binary не может быть пустым"
-                )));
+                return Err(fail(format!("providers.{provider}.binary cannot be empty")));
             }
             if let Some(model) = &cfg.model
                 && model.trim().is_empty()
             {
-                return Err(fail(format!(
-                    "providers.{provider}.model не может быть пустым"
-                )));
+                return Err(fail(format!("providers.{provider}.model cannot be empty")));
             }
             if cfg.timeout_secs == Some(0) {
                 return Err(fail(format!(
-                    "providers.{provider}.timeout_secs должен быть больше 0 секунд"
+                    "providers.{provider}.timeout_secs must be greater than 0 seconds"
                 )));
             }
         }
         if let Some(team) = &self.team {
             if team.is_empty() {
                 return Err(fail(
-                    "команда `team` пуста: добавьте хотя бы один шаг или удалите поле `team`, чтобы использовать команду по умолчанию".into(),
+                    "`team` is empty: add at least one step or remove `team` to use the default team".into(),
                 ));
             }
             for (index, step) in team.iter().enumerate() {
@@ -224,7 +219,7 @@ impl ProjectConfig {
                         Some(text) if !text.is_empty() => {}
                         _ => {
                             return Err(fail(format!(
-                                "шаг {number} (custom): поле `instructions` обязательно и не может быть пустым"
+                                "step {number} (custom): field `instructions` is required and cannot be empty"
                             )));
                         }
                     }
@@ -233,65 +228,63 @@ impl ProjectConfig {
                     && text.trim().is_empty()
                 {
                     return Err(fail(format!(
-                        "шаг {number} ({}): поле `instructions` не может быть пустым",
+                        "step {number} ({}): field `instructions` cannot be empty",
                         step.effective_name()
                     )));
                 }
                 if let Some(name) = &step.name
                     && name.trim().is_empty()
                 {
-                    return Err(fail(format!(
-                        "шаг {number}: поле `name` не может быть пустым"
-                    )));
+                    return Err(fail(format!("step {number}: field `name` cannot be empty")));
                 }
             }
         }
         Ok(())
     }
 
-    /// Итоговая команда: из конфига проекта или встроенная по умолчанию.
+    /// Effective team: from project config or the built-in default.
     pub fn effective_team(&self) -> Vec<TeamStepConfig> {
         self.team.clone().unwrap_or_else(default_team)
     }
 }
 
-/// Адрес глобального конфига: `$VYNX_HOME/config.json` или `~/.vynx/config.json`.
+/// Global config path: `$VYNX_HOME/config.json` or `~/.vynx/config.json`.
 pub fn global_config_path() -> PathBuf {
     crate::store::state_home().join("config.json")
 }
 
-/// Адрес конфига проекта.
+/// Project config path.
 pub fn project_config_path(project: &Path) -> PathBuf {
     project.join(".vynx").join("config.json")
 }
 
-/// Загрузка глобального конфига. Отсутствие файла — это пустые настройки.
+/// Load global config. A missing file returns empty defaults.
 pub fn load_global_config(path: &Path) -> Result<GlobalConfig, VynxError> {
     match fs::read_to_string(path) {
         Ok(text) => {
             let config: GlobalConfig =
                 serde_json::from_str(&text).map_err(|err| VynxError::Config {
                     path: path.to_path_buf(),
-                    message: format!("некорректный JSON: {err}"),
+                    message: format!("invalid JSON: {err}"),
                 })?;
             for (provider, cfg) in &config.providers {
                 if cfg.binary.as_deref().is_some_and(|b| b.trim().is_empty()) {
                     return Err(VynxError::Config {
                         path: path.to_path_buf(),
-                        message: format!("providers.{provider}.binary не может быть пустым"),
+                        message: format!("providers.{provider}.binary cannot be empty"),
                     });
                 }
                 if cfg.model.as_deref().is_some_and(|m| m.trim().is_empty()) {
                     return Err(VynxError::Config {
                         path: path.to_path_buf(),
-                        message: format!("providers.{provider}.model не может быть пустым"),
+                        message: format!("providers.{provider}.model cannot be empty"),
                     });
                 }
                 if cfg.timeout_secs == Some(0) {
                     return Err(VynxError::Config {
                         path: path.to_path_buf(),
                         message: format!(
-                            "providers.{provider}.timeout_secs должен быть больше 0 секунд"
+                            "providers.{provider}.timeout_secs must be greater than 0 seconds"
                         ),
                     });
                 }
@@ -301,12 +294,12 @@ pub fn load_global_config(path: &Path) -> Result<GlobalConfig, VynxError> {
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(GlobalConfig::default()),
         Err(err) => Err(VynxError::Config {
             path: path.to_path_buf(),
-            message: format!("не удалось прочитать файл: {err}"),
+            message: format!("failed to read file: {err}"),
         }),
     }
 }
 
-/// Загрузка конфига проекта. Отсутствие файла — настройки по умолчанию.
+/// Load project config. A missing file returns defaults.
 pub fn load_project_config(project: &Path) -> Result<ProjectConfig, VynxError> {
     let path = project_config_path(project);
     match fs::read_to_string(&path) {
@@ -314,7 +307,7 @@ pub fn load_project_config(project: &Path) -> Result<ProjectConfig, VynxError> {
             let config: ProjectConfig =
                 serde_json::from_str(&text).map_err(|err| VynxError::Config {
                     path: path.clone(),
-                    message: format!("некорректный JSON: {err}"),
+                    message: format!("invalid JSON: {err}"),
                 })?;
             config.validate(&path)?;
             Ok(config)
@@ -322,12 +315,12 @@ pub fn load_project_config(project: &Path) -> Result<ProjectConfig, VynxError> {
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(ProjectConfig::default()),
         Err(err) => Err(VynxError::Config {
             path,
-            message: format!("не удалось прочитать файл: {err}"),
+            message: format!("failed to read file: {err}"),
         }),
     }
 }
 
-/// Атомарная запись JSON-файла (через временный файл рядом).
+/// Atomically write a JSON file via a sibling temporary file.
 pub fn write_json_atomic<T: Serialize>(path: &Path, value: &T) -> Result<(), VynxError> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
@@ -345,14 +338,14 @@ pub fn write_json_atomic<T: Serialize>(path: &Path, value: &T) -> Result<(), Vyn
     Ok(())
 }
 
-/// Сохранить конфиг проекта (используется `vynx init`).
+/// Save project config (used by `vynx init`).
 pub fn save_project_config(project: &Path, config: &ProjectConfig) -> Result<(), VynxError> {
     let path = project_config_path(project);
     config.validate(&path)?;
     write_json_atomic(&path, config)
 }
 
-/// Свести глобальные и проектные настройки для каждого провайдера.
+/// Merge global and project settings for each provider.
 pub fn resolved_providers(
     project: &ProjectConfig,
     global: &GlobalConfig,
@@ -420,7 +413,7 @@ mod tests {
         assert_eq!(merged.timeout_secs, Some(30));
         assert!(merged.plain_text);
 
-        // Без режима совместимости в обоих конфигах он выключен.
+        // When neither config enables compatibility mode, it stays disabled.
         let merged = ProviderConfig::merge(None, None);
         assert!(!merged.plain_text);
     }
@@ -434,7 +427,7 @@ mod tests {
         assert_eq!(json["version"], 1);
         assert_eq!(json["default_access"], "read-only");
         assert_eq!(json["team"][0]["role"], "planner");
-        assert_eq!(json["team"][0]["agent"], "gemini");
+        assert_eq!(json["team"][0]["agent"], "antigravity");
         assert_eq!(json["team"][0]["access"], "read-only");
         assert_eq!(json["team"][1]["role"], "builder");
         assert_eq!(json["team"][1]["agent"], "codex");
@@ -495,7 +488,7 @@ mod tests {
             ..Default::default()
         };
         let err = cfg.validate(&path).unwrap_err().to_string();
-        assert!(err.contains("версия"), "{err}");
+        assert!(err.contains("version"), "{err}");
 
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(
@@ -503,7 +496,7 @@ mod tests {
             r#"{"version": 1, "team": [{"role":"planner","agent":"codex","access":"read-only"}]}"#,
         )
         .unwrap();
-        // Неизвестное поле должно ловиться, а не игнорироваться молча.
+        // Unknown fields must be rejected instead of silently ignored.
         fs::write(
             &path,
             r#"{"version": 1, "team": [{"role":"planner","agent":"codex","acces":"read-only"}]}"#,
@@ -519,12 +512,12 @@ mod tests {
     fn custom_role_access_defaults_to_read_only() {
         let step = TeamStepConfig {
             role: RoleKind::Custom,
-            name: Some("Аудитор".into()),
+            name: Some("Auditor".into()),
             agent: ProviderId::Codex,
             access: None,
-            instructions: Some("Проверь зависимости".into()),
+            instructions: Some("Check dependencies".into()),
         };
         assert_eq!(step.effective_access(), AccessMode::ReadOnly);
-        assert_eq!(step.effective_name(), "Аудитор");
+        assert_eq!(step.effective_name(), "Auditor");
     }
 }

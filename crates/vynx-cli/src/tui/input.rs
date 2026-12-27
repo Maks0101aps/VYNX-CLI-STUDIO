@@ -1,10 +1,10 @@
-//! Однострочное поле ввода с курсором в символах и переносом отображения.
+//! Single-line text input with character-based cursor and display wrapping.
 use unicode_width::UnicodeWidthStr;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TextInput {
     pub text: String,
-    /// Позиция курсора в символах (`0..=char_count`).
+    /// Cursor position in characters (`0..=char_count`).
     pub cursor: usize,
 }
 
@@ -75,7 +75,7 @@ impl TextInput {
         self.cursor = self.char_len();
     }
 
-    /// Байтовый индекс символа `char_pos` (с защитой от выхода за пределы).
+    /// Byte index of character `char_pos` (clamped to text length).
     pub fn byte_index(&self, char_pos: usize) -> usize {
         self.text
             .char_indices()
@@ -84,13 +84,13 @@ impl TextInput {
             .unwrap_or(self.text.len())
     }
 
-    /// Координаты курсора `(строка, колонка в ячейках)` при мягком переносе по `width`.
+    /// Cursor screen coordinates `(row, column in cells)` when soft-wrapped to `width`.
     pub fn cursor_screen_pos(&self, width: usize) -> (usize, usize) {
         let width = width.max(1);
         let before: String = self.text.chars().take(self.cursor).collect();
         let wrapped = wrap_text(&self.text, width);
         let cursor_lines = wrap_text(&before, width);
-        // Если курсор ровно на границе строки и это конец текста — курсор на следующей строке.
+        // If the cursor is right at the line boundary at the end of text, place it on the next line.
         if before.is_empty() {
             return (0, 0);
         }
@@ -113,7 +113,7 @@ impl TextInput {
     }
 }
 
-/// Словесный перенос строки по ширине в терминальных ячейках.
+/// Word-wraps text to fit within `width` terminal cells.
 pub fn wrap_text(text: &str, width: usize) -> Vec<String> {
     let width = width.max(1);
     let mut out = Vec::new();
@@ -140,7 +140,7 @@ pub fn wrap_text(text: &str, width: usize) -> Vec<String> {
                 out.push(std::mem::take(&mut current));
                 current_w = 0;
             }
-            // Очень длинное слово разбиваем по ячейкам.
+            // Split very long words by terminal cell width.
             if word_w > width {
                 let mut chunk = String::new();
                 let mut chunk_w = 0usize;
@@ -177,24 +177,24 @@ mod tests {
     #[test]
     fn cyrillic_editing_keeps_cursor_on_char_boundaries() {
         let mut input = TextInput::default();
-        for ch in "Привет".chars() {
+        for ch in "café 日本".chars() {
             input.insert_char(ch);
         }
-        assert_eq!(input.text, "Привет");
+        assert_eq!(input.text, "café 日本");
         input.move_left();
-        input.insert_char('ю');
-        assert_eq!(input.text, "Привеют");
+        input.insert_char('語');
+        assert_eq!(input.text, "café 日語本");
         input.backspace();
-        assert_eq!(input.text, "Привет");
+        assert_eq!(input.text, "café 日本");
         input.home();
         input.delete();
-        assert_eq!(input.text, "ривет");
+        assert_eq!(input.text, "afé 日本");
     }
 
     #[test]
     fn wrap_breaks_long_words_and_keeps_paragraphs() {
         let lines = wrap_text("aaaa bbbb\n\ncccccccccc", 5);
         assert_eq!(lines, vec!["aaaa", "bbbb", "", "ccccc", "ccccc"]);
-        assert!(wrap_text("привет мир", 6).len() >= 2);
+        assert!(wrap_text("café 日本語", 6).len() >= 2);
     }
 }

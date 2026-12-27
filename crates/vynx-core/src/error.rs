@@ -2,31 +2,31 @@ use std::path::PathBuf;
 
 use thiserror::Error;
 
-/// Ошибки ядра. Текст сообщений показывается пользователю как есть.
+/// Core errors. Message text is shown to the user as-is.
 #[derive(Debug, Error)]
 pub enum VynxError {
     #[error("{0}")]
     Message(String),
 
-    #[error("ошибка ввода-вывода: {0}")]
+    #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
 
-    #[error("ошибка JSON: {0}")]
+    #[error("JSON error: {0}")]
     Json(#[from] serde_json::Error),
 
-    #[error("ошибка в конфигурации {path}: {message}")]
+    #[error("configuration error in {path}: {message}")]
     Config { path: PathBuf, message: String },
 
-    #[error("проект не найден: {path}")]
+    #[error("project not found: {path}")]
     ProjectNotFound { path: PathBuf },
 
-    #[error("проект не является папкой: {path}")]
+    #[error("project is not a directory: {path}")]
     ProjectNotDir { path: PathBuf },
 
-    #[error("запуск не найден: {id}")]
+    #[error("run not found: {id}")]
     RunNotFound { id: String },
 
-    #[error("некорректный идентификатор запуска: {id}")]
+    #[error("invalid run ID: {id}")]
     InvalidRunId { id: String },
 }
 

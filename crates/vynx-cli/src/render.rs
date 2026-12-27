@@ -3,7 +3,7 @@ use std::path::Path;
 use vynx_agents::{AgentEvent, RunEvent, strip_ansi};
 use vynx_core::{FileChange, RunRecord, RunStatus, format_duration};
 
-/// Путь для показа пользователю: без Windows-префикса `\\?\`.
+/// User-facing path without the Windows `\\?\` verbatim prefix.
 pub fn display_path(path: &Path) -> String {
     let text = path.to_string_lossy();
     if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
@@ -15,7 +15,7 @@ pub fn display_path(path: &Path) -> String {
     text.into_owned()
 }
 
-/// Время запуска в локальном часовом поясе.
+/// Run timestamp formatted in the local timezone.
 pub fn format_timestamp(value: &str) -> String {
     match chrono::DateTime::parse_from_rfc3339(value) {
         Ok(parsed) => parsed
@@ -26,7 +26,7 @@ pub fn format_timestamp(value: &str) -> String {
     }
 }
 
-/// Однострочный фрагмент текста задачи/ошибки.
+/// Single-line snippet of a task or error message.
 pub fn short_text(text: &str, max_chars: usize) -> String {
     let single = text.split_whitespace().collect::<Vec<_>>().join(" ");
     let count = single.chars().count();
@@ -46,32 +46,32 @@ pub fn status_badge(status: RunStatus) -> &'static str {
     }
 }
 
-/// Короткая метка режима запуска: тип, параллельность/worktree.
+/// Short run mode label: kind, parallelism/worktree.
 pub fn run_mode_label(record: &RunRecord) -> String {
-    let mut parts = vec![record.kind.label_ru().to_string()];
+    let mut parts = vec![record.kind.label().to_string()];
     if record.parallel {
-        parts.push("параллельно".into());
+        parts.push("parallel".into());
     } else if record.isolated {
         parts.push("worktree".into());
     }
     parts.join(" · ")
 }
 
-/// Строки про изменённые файлы (для вывода в терминал).
+/// Terminal lines describing changed files.
 pub fn changes_lines(changes: &Option<Vec<FileChange>>) -> Vec<String> {
     match changes {
         None => vec![
-            "Файлы: изменения не отслеживались (папка не git-репозиторий или git недоступен)."
+            "Files: changes were not tracked (folder is not a git repository or git is unavailable)."
                 .to_string(),
         ],
         Some(list) if list.is_empty() => {
-            vec!["Рабочая копия git: изменений после запуска нет.".to_string()]
+            vec!["Git working tree: no changes after the run.".to_string()]
         }
         Some(list) => {
-            let mut lines = vec!["Файлы в рабочей копии после запуска:".to_string()];
+            let mut lines = vec!["Files in working tree after the run:".to_string()];
             for change in list {
                 let note = if change.preexisting {
-                    "  (уже был изменён до запуска)"
+                    "  (already modified before run)"
                 } else {
                     ""
                 };
@@ -82,7 +82,7 @@ pub fn changes_lines(changes: &Option<Vec<FileChange>>) -> Vec<String> {
     }
 }
 
-/// Событие хода работы агента → строка в stderr.
+/// Agent progress event → stderr line.
 pub fn print_run_event(event: &RunEvent) {
     match event {
         RunEvent::Agent {
@@ -92,7 +92,7 @@ pub fn print_run_event(event: &RunEvent) {
         RunEvent::Agent {
             provider,
             event: AgentEvent::Error { message },
-        } => eprintln!("[{provider}] ошибка: {}", short_text(message, 400)),
+        } => eprintln!("[{provider}] error: {}", short_text(message, 400)),
         RunEvent::Stderr { provider, line } => {
             let cleaned = strip_ansi(line);
             let trimmed = cleaned.trim();
@@ -103,14 +103,14 @@ pub fn print_run_event(event: &RunEvent) {
     }
 }
 
-/// Итоговый ответ одиночного запуска — в stdout (без лишних украшений).
+/// Final response of a single run — printed to stdout (without extra decoration).
 pub fn print_single_final(record: &RunRecord) {
     if let Some(text) = record.last_final_response() {
         println!("{text}");
     }
 }
 
-/// Отчёт команды: ответы каждого шага в виде Markdown-разделов (stdout).
+/// Team report: each step's response as a Markdown section (stdout).
 pub fn print_team_report(record: &RunRecord) {
     let mut printed = false;
     for step in &record.steps {
@@ -132,15 +132,15 @@ pub fn print_team_report(record: &RunRecord) {
     }
 }
 
-/// Строка про токены для терминала (только если CLI их сообщил).
+/// Token usage suffix for terminal output (only if reported by the CLI).
 pub fn usage_suffix(usage: Option<&vynx_core::Usage>) -> String {
     usage
-        .and_then(|usage| usage.summary_ru())
-        .map(|summary| format!(" · токены: {summary}"))
+        .and_then(|usage| usage.summary())
+        .map(|summary| format!(" · tokens: {summary}"))
         .unwrap_or_default()
 }
 
-/// Короткий итог запуска в stderr: статус, шаги команды, изменённые файлы, логи.
+/// Short run summary to stderr: status, team steps, changed files, logs.
 pub fn print_summary(record: &RunRecord, run_dir: &Path, team: bool) {
     let duration = record
         .duration_ms
@@ -150,35 +150,35 @@ pub fn print_summary(record: &RunRecord, run_dir: &Path, team: bool) {
     match record.status {
         RunStatus::Succeeded => {
             if team {
-                eprintln!("Итог команды: успешно за {duration}.");
+                eprintln!("Team result: succeeded in {duration}.");
             } else if let Some(step) = record.steps.first() {
                 let model = step
                     .model
                     .as_deref()
-                    .map(|model| format!(" · модель {model}"))
+                    .map(|model| format!(" · model {model}"))
                     .unwrap_or_default();
                 eprintln!(
-                    "Готово за {duration} · {} · доступ: {}{}{}.",
+                    "Done in {duration} · {} · access: {}{}{}.",
                     step.agent,
                     step.access,
                     model,
                     usage_suffix(step.usage.as_ref())
                 );
             } else {
-                eprintln!("Готово за {duration}.");
+                eprintln!("Done in {duration}.");
             }
         }
         RunStatus::Cancelled => {
-            eprintln!("Запуск остановлен пользователем за {duration}.");
+            eprintln!("Run cancelled by user after {duration}.");
         }
         RunStatus::Failed => {
             if team {
-                eprintln!("Итог команды: ошибка за {duration}.");
+                eprintln!("Team result: failed after {duration}.");
             } else {
-                eprintln!("Запуск завершился с ошибкой за {duration}.");
+                eprintln!("Run failed after {duration}.");
             }
             if let Some(error) = &record.error {
-                eprintln!("Причина: {}", short_text(error, 600));
+                eprintln!("Reason: {}", short_text(error, 600));
             }
             if let Some(hint) = record
                 .steps
@@ -186,11 +186,11 @@ pub fn print_summary(record: &RunRecord, run_dir: &Path, team: bool) {
                 .rev()
                 .find_map(|step| step.hint.as_deref())
             {
-                eprintln!("Подсказка: {hint}");
+                eprintln!("Hint: {hint}");
             }
         }
         RunStatus::Pending | RunStatus::Running => {
-            eprintln!("Запуск ещё выполняется.");
+            eprintln!("Run is still in progress.");
         }
     }
 
@@ -202,8 +202,8 @@ pub fn print_summary(record: &RunRecord, run_dir: &Path, team: bool) {
                     format_duration(ms),
                     usage_suffix(step.usage.as_ref())
                 ),
-                (RunStatus::Pending, _) => " · не запускался".to_string(),
-                (RunStatus::Cancelled, _) => " · остановлен".to_string(),
+                (RunStatus::Pending, _) => " · not started".to_string(),
+                (RunStatus::Cancelled, _) => " · cancelled".to_string(),
                 (RunStatus::Failed, _) => match &step.error {
                     Some(error) => format!(" · {}", short_text(error, 200)),
                     None => String::new(),
@@ -213,7 +213,7 @@ pub fn print_summary(record: &RunRecord, run_dir: &Path, team: bool) {
             let branch = step
                 .worktree_branch
                 .as_deref()
-                .map(|branch| format!(" · ветка {branch}"))
+                .map(|branch| format!(" · branch {branch}"))
                 .unwrap_or_default();
             eprintln!(
                 "  {} {}. {} · {} · {} · {}{}{}",
@@ -222,7 +222,7 @@ pub fn print_summary(record: &RunRecord, run_dir: &Path, team: bool) {
                 step.role,
                 step.agent,
                 step.access,
-                step.status.label_ru(),
+                step.status.label(),
                 details,
                 branch
             );
@@ -238,5 +238,5 @@ pub fn print_summary(record: &RunRecord, run_dir: &Path, team: bool) {
     for line in changes_lines(&record.changes) {
         eprintln!("{line}");
     }
-    eprintln!("Логи и запись запуска: {}", display_path(run_dir));
+    eprintln!("Logs and run record: {}", display_path(run_dir));
 }

@@ -1,0 +1,100 @@
+// All paths use a 24 × 24 view box.
+export global Icons {
+    out property <string> chat: "M6 4H18Q21 4 21 7V15Q21 18 18 18H10L4 21V18Q3 17 3 15V7Q3 4 6 4Z M7 9H17 M7 13H14";
+    out property <string> team: "M10 4A4 4 0 1 0 10 12A4 4 0 1 0 10 4 M2 21V19Q2 15 7 15H13Q17 15 17 19V21 M16 4Q22 8 16 12 M19 15Q22 16 22 21";
+    out property <string> pulse: "M1 12H6L10 4L14 20L18 12H23";
+    out property <string> sliders: "M3 6H8 M14 6H21 M3 18H12 M18 18H21 M8 3H14V9H8Z M12 15H18V21H12Z";
+    out property <string> history: "M3 4V10H9 M3 10A9 9 0 1 1 4 17 M12 7V12L16 15";
+    out property <string> shield: "M12 2L20 5V11Q20 18 12 22Q4 18 4 11V5Z M8 11L11 14L16 9";
+    out property <string> chart: "M4 19V12H7V19Z M11 19V5H14V19Z M18 19V9H21V19Z";
+    out property <string> key: "M14 14A6 6 0 1 0 10 10L3 17V21H7V18H10V16H12Z M15 8H17";
+    out property <string> folder: "M2 7Q2 5 4 5H10L12 8H20Q22 8 22 10V18Q22 20 20 20H4Q2 20 2 18Z";
+    out property <string> search: "M10 3A7 7 0 1 0 10 17A7 7 0 1 0 10 3 M15 15L21 21";
+    out property <string> plus: "M12 4V20M4 12H20";
+    out property <string> close: "M5 5L19 19M19 5L5 19";
+    out property <string> refresh: "M3 4V10H9 M3 10A9 9 0 0 1 20 7 M21 20V14H15 M21 14A9 9 0 0 1 4 17";
+    out property <string> left: "M5 4H19Q22 4 22 7V17Q22 20 19 20H5Q2 20 2 17V7Q2 4 5 4Z M9 4V20";
+    out property <string> right: "M5 4H19Q22 4 22 7V17Q22 20 19 20H5Q2 20 2 17V7Q2 4 5 4Z M15 4V20";
+    out property <string> layers: "M2 8L12 3L22 8L12 13Z M2 12L12 17L22 12 M2 16L12 21L22 16";
+    out property <string> arrow: "M4 12H20 M14 6L20 12L14 18";
+    out property <string> down: "M5 9L12 16L19 9";
+    out property <string> next: "M9 5L16 12L9 19";
+    out property <string> enter: "M20 5V14H4 M9 9L4 14L9 19";
+    out property <string> send: "M12 21V4M4 12L12 4L20 12";
+    out property <string> branch: "M6 3V15M6 15A3 3 0 1 1 6 21A3 3 0 1 1 6 15M18 3A3 3 0 1 0 18 9A3 3 0 1 0 18 3M18 9Q18 14 13 14Q9 14 8 16";
+    out property <string> download: "M12 3V15M7 10L12 15L17 10M3 15V19Q3 21 5 21H19Q21 21 21 19V15";
+    out property <string> terminal: "M4 5L11 12L4 19M12 19H21";
+    out property <string> code: "M8 6L2 12L8 18M16 6L22 12L16 18 M14 3L10 21";
+    out property <string> check: "M4 12L10 18L21 6";
+    out property <string> list: "M3 6H5M8 6H21M3 12H5M8 12H21M3 18H5M8 18H21";
+    out property <string> file: "M5 2H14L19 7V22H5Z M14 2V8H19 M8 12H16 M8 16H14";
+    out property <string> gear: "M10 2H14L15 5L18 6L21 6L23 10L20 12L21 15L22 17L19 20L16 19L14 22H10L8 19L5 20L2 17L4 13L1 10L3 6L6 6L9 5Z M12 8A4 4 0 1 0 12 16A4 4 0 1 0 12 8";
+    public pure function nav(i: int) -> string {
+        return i == 0 ? chat : i == 1 ? team : i == 2 ? pulse : i == 3 ? gear : i == 4 ? history : i == 5 ? shield : i == 6 ? chart : i == 7 ? key : folder;
+    }
+}
+
+export component Icon inherits Rectangle {
+    in property <string> glyph;
+    in property <length> size: 17px;
+    in property <color> tint: #aeaeae;
+    width: size;
+    min-height: size;
+    Path {
+        width: root.size; height: root.size;
+        viewbox-width: 24; viewbox-height: 24;
+        commands: root.glyph;
+        stroke: root.tint;
+        stroke-width: root.size / 14.5;
+        stroke-line-cap: round;
+    }
+}
+
+export component Mark inherits Rectangle {
+    in property <length> size: 19px;
+    width: size;
+    height: size;
+    Path {
+        viewbox-width: 32; viewbox-height: 32;
+        commands: "M0 4H8L17 21L13 29Z";
+        fill: @linear-gradient(155deg, #ffdb94, #cf8d43);
+    }
+    Path {
+        viewbox-width: 32; viewbox-height: 32;
+        commands: "M13 29L24 4H32L20 29Z M11 4H19L15 13Z";
+        fill: @linear-gradient(160deg, #ffe7b4, #eeb465);
+    }
+}
+
+export component AgentIcon inherits Rectangle {
+    in property <string> agent;
+    in property <length> size: 18px;
+    width: size;
+    min-height: size;
+    if agent == "Antigravity" : Path {
+        width: root.size; height: root.size;
+        viewbox-width: 24; viewbox-height: 24;
+        commands: "M12 0Q13 11 24 12Q13 13 12 24Q11 13 0 12Q11 11 12 0Z";
+        fill: @linear-gradient(140deg, #fb99ba, #9986ff, #56c5ff);
+    }
+    if agent == "Codex" : Path {
+        width: root.size; height: root.size;
+        viewbox-width: 24; viewbox-height: 24;
+        commands: "M12 2L21 7V17L12 22L3 17V7Z M7 9L10 12L7 15M12 15H17";
+        stroke-width: size / 11;
+        stroke: #e9e9e9;
+        stroke-line-cap: round;
+    }
+    if agent == "OpenCode" : Path {
+        width: root.size; height: root.size;
+        viewbox-width: 24; viewbox-height: 24;
+        commands: "M3 2H21V22H3Z M8 7V17H16V7Z";
+        fill: #e0dfd8;
+    }
+    if agent == "Claude Code" : Path {
+        width: root.size; height: root.size;
+        viewbox-width: 24; viewbox-height: 24;
+        commands: "M12 2L14.5 9.5L22 12L14.5 14.5L12 22L9.5 14.5L2 12L9.5 9.5Z";
+        fill: #d97757;
+    }
+}

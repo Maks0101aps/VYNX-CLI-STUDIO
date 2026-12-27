@@ -1,16 +1,16 @@
-//! Изоляция дочернего процесса агента, чтобы останавливать всё дерево
-//! процессов, а не только прямого потомка.
+//! Child process isolation so stopping an agent terminates its entire process
+//! tree, not just the direct child.
 //!
-//! * Windows — Job Object с `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`:
-//!   `TerminateJobObject` завершает агента и всех его потомков, а закрытие
-//!   последнего дескриптора job автоматически добивает оставшихся.
-//! * Unix — отдельная группа процессов (`process_group(0)`): остановка идёт
-//!   через `killpg(pgid, SIGKILL)`, поэтому потомки, унаследовавшие группу,
-//!   тоже завершаются.
+//! * Windows — Job Object with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`:
+//!   `TerminateJobObject` terminates the agent and all descendants, and closing
+//!   the last job handle automatically cleans up any remaining processes.
+//! * Unix — dedicated process group (`process_group(0)`): termination uses
+//!   `killpg(pgid, SIGKILL)`, so descendants that inherited the group are
+//!   terminated as well.
 
 use tokio::process::{Child, Command};
 
-/// Дерево процессов одного запущенного агента.
+/// Process tree of a single running agent.
 pub(crate) struct ProcessTree {
     #[cfg(windows)]
     job: Option<JobHandle>,
@@ -19,7 +19,7 @@ pub(crate) struct ProcessTree {
 }
 
 impl ProcessTree {
-    /// Подготовить изоляцию до запуска команды.
+    /// Prepare isolation before spawning the command.
     pub(crate) fn prepare() -> Self {
         #[cfg(windows)]
         {
@@ -37,9 +37,9 @@ impl ProcessTree {
         }
     }
 
-    /// Настроить команду до `spawn`: на Unix — своя группа процессов,
-    /// на Windows — запуск приостановленным, чтобы успеть назначить Job Object
-    /// до того, как агент успеет породить потомков.
+    /// Configure the command before `spawn`: on Unix, a dedicated process group;
+    /// on Windows, start suspended so the Job Object can be assigned before the
+    /// agent spawns any child processes.
     pub(crate) fn configure(&self, command: &mut Command) {
         #[cfg(unix)]
         {
@@ -57,7 +57,7 @@ impl ProcessTree {
         }
     }
 
-    /// Привязать уже запущенный процесс к дереву.
+    /// Attach an already spawned process to the tree.
     pub(crate) fn attach(&mut self, child: &Child) {
         #[cfg(windows)]
         {
@@ -69,8 +69,8 @@ impl ProcessTree {
             let Some(job) = &self.job else {
                 return;
             };
-            // Процесс запущен приостановленным (см. `configure`), поэтому
-            // назначение в job происходит до выполнения кода агента.
+            // The process is started suspended (see `configure`), so job assignment
+            // happens before any agent code runs.
             if let Some(handle) = child.raw_handle() {
                 unsafe {
                     AssignProcessToJobObject(job.0, handle as HANDLE);
@@ -78,7 +78,7 @@ impl ProcessTree {
             }
             let resumed = child.id().is_some_and(resume_process);
             if !resumed {
-                // Не удалось возобновить процесс — не оставляем его висеть.
+                // Failed to resume the process — do not leave it hanging.
                 unsafe {
                     TerminateJobObject(job.0, 1);
                 }
@@ -94,7 +94,7 @@ impl ProcessTree {
         }
     }
 
-    /// Немедленно завершить агента и всех его потомков.
+    /// Immediately terminate the agent and all of its descendants.
     pub(crate) fn kill(&self, child: &mut Child) {
         #[cfg(windows)]
         {
@@ -112,13 +112,13 @@ impl ProcessTree {
                 }
             }
         }
-        // Прямой потомок как страховка, если привязка к job/группе не удалась
-        // или процесс уже завершился.
+        // Kill the direct child as a fallback if attaching to the job/group
+        // failed or the process already exited.
         let _ = child.start_kill();
     }
 
-    /// Добить оставшихся потомков после выхода прямого процесса, чтобы они
-    /// не держали открытыми stdout/stderr и не оставались работать в фоне.
+    /// Terminate any remaining descendants after the direct child exits so they
+    /// do not keep stdout/stderr open or continue running in the background.
     pub(crate) fn kill_remaining(&self) {
         #[cfg(windows)]
         {
@@ -142,7 +142,7 @@ impl ProcessTree {
 #[cfg(windows)]
 struct JobHandle(windows_sys::Win32::Foundation::HANDLE);
 
-// Дескриптор Job Object — обычный kernel handle: операции с ним потокобезопасны.
+// A Job Object handle is a standard kernel handle: operations on it are thread-safe.
 #[cfg(windows)]
 unsafe impl Send for JobHandle {}
 #[cfg(windows)]
@@ -157,8 +157,8 @@ impl Drop for JobHandle {
     }
 }
 
-/// Возобновить все потоки процесса, запущенного с `CREATE_SUSPENDED`.
-/// Возвращает `true`, если удалось возобновить хотя бы один поток.
+/// Resume all threads of a process started with `CREATE_SUSPENDED`.
+/// Returns `true` if at least one thread was resumed.
 #[cfg(windows)]
 fn resume_process(pid: u32) -> bool {
     use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};

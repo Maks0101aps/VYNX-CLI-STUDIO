@@ -5,23 +5,23 @@ use crate::model::{
     AccessMode, FailureKind, MergeStatus, MergeStrategy, ProviderId, RunKind, RunStatus,
 };
 
-/// Текущее время в UTC, RFC 3339 с миллисекундами.
+/// Current UTC time in RFC 3339 format with milliseconds.
 pub fn now_rfc3339() -> String {
     Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true)
 }
 
-/// Ссылка на проект, к которому относится запуск.
+/// Reference to the project a run belongs to.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectRef {
     pub name: String,
-    /// Канонический абсолютный путь на момент запуска.
+    /// Canonical absolute path at the time of the run.
     pub path: String,
 }
 
-/// Использование токенов, если CLI сообщил о нём в структурированном выводе.
+/// Token usage reported by the CLI in structured output.
 ///
-/// Все поля необязательны: VYNX показывает только то, что реально вернул CLI,
-/// и не оценивает квоты и стоимость самостоятельно.
+/// All fields are optional: VYNX only displays what the CLI actually returned
+/// and never estimates quotas or costs on its own.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Usage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -49,20 +49,20 @@ impl Usage {
         if self.is_empty() { None } else { Some(self) }
     }
 
-    /// Короткая строка для терминала: только известные значения.
-    pub fn summary_ru(&self) -> Option<String> {
+    /// Short terminal summary containing only known values.
+    pub fn summary(&self) -> Option<String> {
         let mut parts = Vec::new();
         if let Some(input) = self.input_tokens {
-            parts.push(format!("вход {input}"));
+            parts.push(format!("in {input}"));
         }
         if let Some(output) = self.output_tokens {
-            parts.push(format!("ответ {output}"));
+            parts.push(format!("out {output}"));
         }
         if let Some(total) = self.total_tokens {
-            parts.push(format!("всего {total}"));
+            parts.push(format!("total {total}"));
         }
         if let Some(cached) = self.cached_input_tokens {
-            parts.push(format!("из кэша {cached}"));
+            parts.push(format!("cached {cached}"));
         }
         if let Some(cost) = self.cost_usd {
             parts.push(format!("${cost:.4}"));
@@ -75,29 +75,29 @@ impl Usage {
     }
 }
 
-/// Изменение файла в рабочей копии git.
+/// File change in a git working tree.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileChange {
     pub path: String,
-    /// Код из `git status --porcelain` (например, `M`, `A`, `??`, `R`).
+    /// Status code from `git status --porcelain` (e.g., `M`, `A`, `??`, `R`).
     pub status: String,
-    /// Файл уже был изменён до запуска (возможно, агент менял его и дальше).
+    /// File was already modified before the run (the agent may have edited it further).
     #[serde(default)]
     pub preexisting: bool,
 }
 
-/// Результат одного шага: одного агента или одной роли команды.
+/// Result of a single step: one agent or one team role.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StepRecord {
-    /// Номер шага, начиная с 1.
+    /// 1-based step index.
     pub index: usize,
-    /// `task` для одиночного запуска или имя роли (`planner`, `builder`, ...).
+    /// `task` for a single run, or role name (`planner`, `builder`, ...).
     pub role: String,
     pub agent: ProviderId,
     pub access: AccessMode,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
-    /// Полный текст задания, переданный агенту на этом шаге.
+    /// Full prompt text sent to the agent for this step.
     #[serde(default)]
     pub prompt: String,
     pub status: RunStatus,
@@ -109,7 +109,7 @@ pub struct StepRecord {
     pub duration_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exit_code: Option<i32>,
-    /// Итоговый текстовый ответ агента.
+    /// Final text response from the agent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub final_response: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -120,25 +120,25 @@ pub struct StepRecord {
     pub hint: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub usage: Option<Usage>,
-    /// Папка с логами шага относительно папки запуска (например, `steps/01-planner`).
+    /// Step log directory relative to the run directory (e.g., `steps/01-planner`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub log_dir: Option<String>,
-    /// Абсолютный путь к изолированному worktree шага (если шаг выполнялся в нём).
+    /// Absolute path to the step's isolated worktree (if executed in one).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worktree_path: Option<String>,
-    /// Временная ветка worktree, созданная для шага.
+    /// Temporary worktree branch created for the step.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worktree_branch: Option<String>,
-    /// Коммит, от которого создан worktree (и база для diff/слияния).
+    /// Commit the worktree was created from (also the base for diff/merge).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base_commit: Option<String>,
-    /// Коммит с изменениями шага в ветке worktree.
+    /// Commit with the step's changes on the worktree branch.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub commit: Option<String>,
-    /// Файлы, изменённые шагом в его worktree.
+    /// Files modified by the step in its worktree.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub changes: Option<Vec<FileChange>>,
-    /// Сохранённый diff шага (может быть обрезан по размеру).
+    /// Saved step diff (may be truncated by size).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub diff: Option<String>,
 }
@@ -179,7 +179,7 @@ impl StepRecord {
     }
 }
 
-/// Итог сведения одного шага из worktree.
+/// Merge result for a single step from a worktree.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StepMerge {
     pub step_index: usize,
@@ -194,7 +194,7 @@ pub struct StepMerge {
     pub message: Option<String>,
 }
 
-/// Отчёт о сведении результатов worktree-запуска.
+/// Merge report for a worktree run.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MergeReport {
     pub strategy: MergeStrategy,
@@ -208,12 +208,12 @@ pub struct MergeReport {
     pub message: Option<String>,
 }
 
-/// Полная запись запуска. Хранится в `~/.vynx/history/<id>/run.json`.
+/// Full run record stored in `~/.vynx/history/<id>/run.json`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RunRecord {
     pub id: String,
     pub kind: RunKind,
-    /// Исходная задача пользователя.
+    /// Original user task.
     pub task: String,
     pub project: ProjectRef,
     pub status: RunStatus,
@@ -224,24 +224,24 @@ pub struct RunRecord {
     pub duration_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub git_branch: Option<String>,
-    /// Запуск выполнялся в изолированном worktree (`vynx run --isolated`).
+    /// Run executed in an isolated worktree (`vynx run --isolated`).
     #[serde(default)]
     pub isolated: bool,
-    /// Независимые шаги команды выполнялись параллельно в отдельных worktree.
+    /// Independent team steps executed in parallel in separate worktrees.
     #[serde(default)]
     pub parallel: bool,
-    /// Базовый коммит, от которого создавались worktree.
+    /// Base commit from which worktrees were created.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base_commit: Option<String>,
     #[serde(default)]
     pub steps: Vec<StepRecord>,
-    /// Итог по рабочей копии. `None` — не git-репозиторий или git недоступен.
+    /// Working tree changes summary. `None` if not a git repo or git unavailable.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub changes: Option<Vec<FileChange>>,
-    /// Отчёт о сведении результатов worktree (только для isolated/parallel).
+    /// Worktree merge report (only for isolated/parallel runs).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub merge: Option<MergeReport>,
-    /// Ошибка запуска целиком (например, падение одного из шагов команды).
+    /// Overall run error (e.g., failure of one of the team steps).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
 }
@@ -275,7 +275,7 @@ impl RunRecord {
         }
     }
 
-    /// Обновить итоговые поля по времени начала и текущему моменту.
+    /// Update final fields from the start time and current timestamp.
     pub fn finish(&mut self, status: RunStatus, error: Option<String>) {
         let finished = Utc::now();
         self.status = status;
@@ -289,7 +289,7 @@ impl RunRecord {
         self.finished_at = Some(finished.to_rfc3339_opts(SecondsFormat::Millis, true));
     }
 
-    /// Последний непустой итоговый ответ среди шагов.
+    /// Last non-empty final response across steps.
     pub fn last_final_response(&self) -> Option<&str> {
         self.steps.iter().rev().find_map(|step| {
             step.final_response
@@ -299,13 +299,13 @@ impl RunRecord {
     }
 }
 
-/// Человекочитаемая длительность.
+/// Human-readable duration.
 pub fn format_duration(ms: u64) -> String {
     if ms < 60_000 {
-        format!("{:.1} с", ms as f64 / 1000.0)
+        format!("{:.1}s", ms as f64 / 1000.0)
     } else {
         let total_secs = ms / 1000;
-        format!("{} мин {} с", total_secs / 60, total_secs % 60)
+        format!("{}m {}s", total_secs / 60, total_secs % 60)
     }
 }
 
@@ -322,15 +322,15 @@ mod tests {
             cached_input_tokens: Some(20),
             cost_usd: None,
         };
-        assert_eq!(usage.summary_ru().unwrap(), "вход 100, из кэша 20");
-        assert!(Usage::default().summary_ru().is_none());
+        assert_eq!(usage.summary().unwrap(), "in 100, cached 20");
+        assert!(Usage::default().summary().is_none());
         assert!(Usage::default().into_option().is_none());
     }
 
     #[test]
     fn duration_is_human_readable() {
-        assert_eq!(format_duration(12_340), "12.3 с");
-        assert_eq!(format_duration(125_000), "2 мин 5 с");
+        assert_eq!(format_duration(12_340), "12.3s");
+        assert_eq!(format_duration(125_000), "2m 5s");
     }
 
     #[test]
@@ -346,9 +346,14 @@ mod tests {
             None,
             vec![],
         );
-        let mut first =
-            StepRecord::new_pending(1, "planner", ProviderId::Gemini, AccessMode::ReadOnly, None);
-        first.final_response = Some("план".into());
+        let mut first = StepRecord::new_pending(
+            1,
+            "planner",
+            ProviderId::Antigravity,
+            AccessMode::ReadOnly,
+            None,
+        );
+        first.final_response = Some("plan".into());
         let mut second = StepRecord::new_pending(
             2,
             "builder",
@@ -358,6 +363,6 @@ mod tests {
         );
         second.final_response = Some("  ".into());
         record.steps = vec![first, second];
-        assert_eq!(record.last_final_response(), Some("план"));
+        assert_eq!(record.last_final_response(), Some("plan"));
     }
 }

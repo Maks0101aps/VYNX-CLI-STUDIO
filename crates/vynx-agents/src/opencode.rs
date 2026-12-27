@@ -9,20 +9,20 @@ use crate::parser::{
     parse_json_line, shorten,
 };
 
-/// Флаги OpenCode, которые меняют агента или включают авто-подтверждения.
+/// OpenCode flags that change the agent or enable auto-approvals.
 const OPENCODE_ACCESS_LONG_FLAGS: &[&str] =
     &["--agent", "--auto", "--dangerously-skip-permissions"];
 
-/// Адаптер OpenCode CLI.
+/// Adapter for OpenCode CLI.
 ///
-/// Запуск: `opencode run --format json [--agent plan | --auto] [--model <м>] [extra] -- <задача>`
+/// Invoked as: `opencode run --format json [--agent plan | --auto] [--model <m>] [extra] -- <prompt>`
 ///
-/// * `read-only` — встроенный агент `plan` (не меняет файлы);
-/// * `workspace-write` — обычный агент OpenCode без авто-подтверждений:
-///   действия, требующие разрешения, в headless-режиме не подтверждаются;
-/// * `full-access` — флаг `--auto`, авто-подтверждение разрешений.
+/// * `read-only` — built-in `plan` agent (does not modify files);
+/// * `workspace-write` — default OpenCode agent without auto-approvals:
+///   actions requiring permission are not auto-approved in headless mode;
+/// * `full-access` — `--auto` flag, auto-approving permissions.
 ///
-/// Промпт идёт после `--`, поэтому не может быть принят за флаг.
+/// The prompt comes after `--`, so it cannot be interpreted as a flag.
 pub struct OpenCodeAdapter;
 
 impl AgentAdapter for OpenCodeAdapter {
@@ -35,7 +35,7 @@ impl AgentAdapter for OpenCodeAdapter {
     }
 
     fn login_hint(&self) -> &'static str {
-        "выполните `opencode auth login` и выберите провайдера и способ входа"
+        "run `opencode auth login` in your terminal and connect a provider"
     }
 
     fn validate_extra_args(&self, extra_args: &[String]) -> Result<(), AgentError> {
@@ -123,9 +123,9 @@ impl UsageAccumulator {
     }
 }
 
-/// Разбор JSONL-потока `opencode run --format=json`.
+/// Parser for the `opencode run --format=json` JSONL stream.
 ///
-/// Основные события: `text` (части итогового текста в `part.text`),
+/// Primary events: `text` (parts of the final text in `part.text`),
 /// `tool_use` (`part.tool`, `part.state.status`), `step_finish`
 /// (`part.tokens`, `part.cost`), `error`.
 #[derive(Debug, Default)]
@@ -135,7 +135,7 @@ pub struct OpenCodeParser {
     soft_error: Option<String>,
     usage: UsageAccumulator,
     saw_structured: bool,
-    /// Битые JSON-строки или неожиданный формат строки протокола.
+    /// Malformed JSON lines or unexpected protocol line format.
     invalid: Option<String>,
 }
 
@@ -153,12 +153,12 @@ impl OutputParser for OpenCodeParser {
             return Vec::new();
         }
         let Some(value) = parse_json_line(trimmed) else {
-            // Строки логов игнорируются, а битый JSON — признак проблемы
-            // протокола или несовместимой версии CLI.
+            // Log lines are ignored, whereas malformed JSON indicates a protocol
+            // issue or an incompatible CLI version.
             if trimmed.starts_with('{') || trimmed.starts_with('[') {
                 self.invalid.get_or_insert_with(|| {
                     format!(
-                        "некорректная JSON-строка в выводе OpenCode: {}",
+                        "invalid JSON line in OpenCode output: {}",
                         shorten(trimmed, 120)
                     )
                 });
@@ -197,7 +197,7 @@ impl OutputParser for OpenCodeParser {
                 if let Some(tool) = tool {
                     match status {
                         "pending" | "running" => {
-                            events.push(AgentEvent::progress(format!("инструмент: {tool}")));
+                            events.push(AgentEvent::progress(format!("tool: {tool}")));
                         }
                         "error" => {
                             let detail = value
@@ -205,8 +205,8 @@ impl OutputParser for OpenCodeParser {
                                 .and_then(Value::as_str)
                                 .map(|detail| shorten(detail, 160));
                             let message = match detail {
-                                Some(detail) => format!("инструмент {tool}: ошибка — {detail}"),
-                                None => format!("инструмент {tool}: ошибка"),
+                                Some(detail) => format!("tool {tool}: error — {detail}"),
+                                None => format!("tool {tool}: error"),
                             };
                             events.push(AgentEvent::progress(message));
                         }
@@ -232,11 +232,11 @@ impl OutputParser for OpenCodeParser {
                             .and_then(Value::as_str)
                             .and_then(clean_text)
                     })
-                    .unwrap_or_else(|| "ошибка агента".to_string());
+                    .unwrap_or_else(|| "agent error".to_string());
                 events.push(AgentEvent::error(message.clone()));
                 self.fatal_error = Some(message);
             }
-            // step_start, reasoning и незнакомые события не показываем.
+            // step_start, reasoning, and unknown events are not surfaced.
             _ => {}
         }
 
@@ -256,7 +256,7 @@ impl OutputParser for OpenCodeParser {
         };
         let invalid = self.invalid.or_else(|| {
             (self.saw_structured && error.is_none() && final_text.is_none())
-                .then(|| "в JSONL-выводе OpenCode нет события text с итоговым ответом".to_string())
+                .then(|| "OpenCode JSONL output has no text event with a final answer".to_string())
         });
         ParseOutcome {
             final_text,
@@ -291,7 +291,7 @@ mod tests {
 
     #[test]
     fn read_only_uses_plan_agent() {
-        let inv = invocation(AccessMode::ReadOnly, None, &[], "проверь diff");
+        let inv = invocation(AccessMode::ReadOnly, None, &[], "review the diff");
         assert_eq!(
             inv.args,
             [
@@ -301,7 +301,7 @@ mod tests {
                 "--agent",
                 "plan",
                 "--",
-                "проверь diff"
+                "review the diff"
             ]
         );
         assert!(inv.stdin.is_none());
@@ -313,7 +313,7 @@ mod tests {
             AccessMode::WorkspaceWrite,
             Some("anthropic/claude-sonnet-5-5"),
             &[],
-            "исправь",
+            "fix it",
         );
         assert_eq!(
             inv.args,
@@ -324,7 +324,7 @@ mod tests {
                 "--model",
                 "anthropic/claude-sonnet-5-5",
                 "--",
-                "исправь"
+                "fix it"
             ]
         );
         assert!(
@@ -337,10 +337,10 @@ mod tests {
 
     #[test]
     fn full_access_adds_auto() {
-        let inv = invocation(AccessMode::FullAccess, None, &[], "сделай");
+        let inv = invocation(AccessMode::FullAccess, None, &[], "do it");
         assert_eq!(
             inv.args,
-            ["run", "--format", "json", "--auto", "--", "сделай"]
+            ["run", "--format", "json", "--auto", "--", "do it"]
         );
     }
 
@@ -352,7 +352,7 @@ mod tests {
         assert_eq!(separator, inv.args.len() - 2);
         assert_eq!(inv.args.last().map(String::as_str), Some(evil));
         assert_eq!(inv.args.iter().filter(|arg| *arg == "--auto").count(), 0);
-        // Флаг агента задан ровно один раз, до разделителя.
+        // The agent flag is set exactly once, before the separator.
         let agent_flag = inv.args.iter().position(|arg| arg == "--agent").unwrap();
         assert!(agent_flag < separator);
         assert_eq!(inv.args.iter().filter(|arg| *arg == "--agent").count(), 1);
@@ -360,20 +360,12 @@ mod tests {
 
     #[test]
     fn extra_args_go_before_separator() {
-        let extra = vec!["--title".to_string(), "Ревью".to_string()];
-        let inv = invocation(AccessMode::ReadOnly, None, &extra, "задача");
+        let extra = vec!["--title".to_string(), "Review".to_string()];
+        let inv = invocation(AccessMode::ReadOnly, None, &extra, "task");
         assert_eq!(
             inv.args,
             [
-                "run",
-                "--format",
-                "json",
-                "--agent",
-                "plan",
-                "--title",
-                "Ревью",
-                "--",
-                "задача"
+                "run", "--format", "json", "--agent", "plan", "--title", "Review", "--", "task"
             ]
         );
     }
@@ -384,8 +376,8 @@ mod tests {
             r#"{"type":"step_start","timestamp":1,"sessionID":"ses_1","part":{"type":"step-start"}}"#,
             r#"{"type":"tool_use","timestamp":2,"sessionID":"ses_1","part":{"type":"tool","tool":"bash","state":{"status":"running"}}}"#,
             r#"{"type":"tool_use","timestamp":3,"sessionID":"ses_1","part":{"type":"tool","tool":"bash","state":{"status":"completed"}}}"#,
-            r#"{"type":"text","timestamp":4,"sessionID":"ses_1","part":{"type":"text","text":"Первая часть ответа."}}"#,
-            r#"{"type":"text","timestamp":5,"sessionID":"ses_1","part":{"type":"text","text":"Вторая часть."}}"#,
+            r#"{"type":"text","timestamp":4,"sessionID":"ses_1","part":{"type":"text","text":"First part of the answer."}}"#,
+            r#"{"type":"text","timestamp":5,"sessionID":"ses_1","part":{"type":"text","text":"Second part."}}"#,
             r#"{"type":"step_finish","timestamp":6,"sessionID":"ses_1","part":{"type":"step-finish","reason":"stop","cost":0.0125,"tokens":{"input":1000,"output":200,"reasoning":0,"cache":{"read":300,"write":0}}}}"#,
             r#"{"type":"step_finish","timestamp":7,"sessionID":"ses_1","part":{"type":"step-finish","reason":"stop","cost":0.0025,"tokens":{"input":100,"output":50,"cache":{"read":0,"write":0}}}}"#,
         ];
@@ -398,7 +390,7 @@ mod tests {
 
         assert_eq!(
             outcome.final_text.as_deref(),
-            Some("Первая часть ответа.\n\nВторая часть.")
+            Some("First part of the answer.\n\nSecond part.")
         );
         assert!(outcome.error.is_none());
         assert!(outcome.saw_structured);
@@ -416,22 +408,22 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(progress, ["инструмент: bash"]);
+        assert_eq!(progress, ["tool: bash"]);
     }
 
     #[test]
     fn duplicate_text_events_are_not_doubled() {
         let mut parser = OpenCodeParser::default();
-        parser.feed_line(r#"{"type":"text","part":{"type":"text","text":"Ответ"}}"#);
-        parser.feed_line(r#"{"type":"text","part":{"type":"text","text":"Ответ"}}"#);
+        parser.feed_line(r#"{"type":"text","part":{"type":"text","text":"Answer"}}"#);
+        parser.feed_line(r#"{"type":"text","part":{"type":"text","text":"Answer"}}"#);
         let outcome = parser.finish_outcome(Some(0), "");
-        assert_eq!(outcome.final_text.as_deref(), Some("Ответ"));
+        assert_eq!(outcome.final_text.as_deref(), Some("Answer"));
     }
 
     #[test]
     fn error_event_is_fatal() {
         let mut parser = OpenCodeParser::default();
-        parser.feed_line(r#"{"type":"text","part":{"type":"text","text":"начало"}}"#);
+        parser.feed_line(r#"{"type":"text","part":{"type":"text","text":"start"}}"#);
         let events =
             parser.feed_line(r#"{"type":"error","error":{"message":"Provider quota exceeded"}}"#);
         assert_eq!(events, [AgentEvent::error("Provider quota exceeded")]);
@@ -454,10 +446,10 @@ mod tests {
                 .validate_extra_args(&extra)
                 .unwrap_err()
                 .to_string();
-            assert!(err.contains("режим доступа"), "{args:?}: {err}");
+            assert!(err.contains("access mode"), "{args:?}: {err}");
             let result = OpenCodeAdapter.build_invocation(&InvocationContext {
                 project: std::path::Path::new("."),
-                prompt: "задача",
+                prompt: "task",
                 access: AccessMode::ReadOnly,
                 model: None,
                 extra_args: &extra,
@@ -465,15 +457,15 @@ mod tests {
             assert!(result.is_err(), "{args:?}");
         }
 
-        let allowed: Vec<String> = ["--title", "Ревью"]
+        let allowed: Vec<String> = ["--title", "Review"]
             .into_iter()
             .map(str::to_string)
             .collect();
         assert!(OpenCodeAdapter.validate_extra_args(&allowed).is_ok());
-        let inv = invocation(AccessMode::ReadOnly, None, &allowed, "задача");
+        let inv = invocation(AccessMode::ReadOnly, None, &allowed, "task");
         assert!(inv.args.contains(&"--agent".to_string()));
         assert!(inv.args.contains(&"plan".to_string()));
-        assert!(inv.args.contains(&"Ревью".to_string()));
+        assert!(inv.args.contains(&"Review".to_string()));
         assert!(!inv.args.iter().any(|arg| arg == "--auto"));
     }
 
@@ -497,8 +489,10 @@ mod tests {
         );
         let outcome = parser.finish_outcome(Some(0), "");
         assert!(!outcome.saw_structured);
-        let invalid = outcome.invalid.expect("битый JSON должен пометить ответ");
-        assert!(invalid.contains("некорректная JSON-строка"), "{invalid}");
+        let invalid = outcome
+            .invalid
+            .expect("malformed JSON must mark response invalid");
+        assert!(invalid.contains("invalid JSON"), "{invalid}");
         assert!(invalid.contains("OpenCode"), "{invalid}");
     }
 
@@ -510,7 +504,7 @@ mod tests {
         let outcome = parser.finish_outcome(Some(0), "");
         assert!(outcome.saw_structured);
         assert!(outcome.final_text.is_none());
-        let invalid = outcome.invalid.expect("нет text — ответ неполный");
+        let invalid = outcome.invalid.expect("missing text must be invalid");
         assert!(invalid.contains("text"), "{invalid}");
     }
 }

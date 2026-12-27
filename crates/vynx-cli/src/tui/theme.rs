@@ -1,4 +1,4 @@
-//! Фирменная палитра VYNX (глубокий графит + электрик-фиолет + циан).
+//! VYNX brand palette (deep graphite + electric violet + cyan).
 use ratatui::style::{Color, Modifier, Style};
 
 use vynx_core::{ProviderId, RunStatus};
@@ -48,8 +48,9 @@ pub fn selected_style() -> Style {
 pub fn provider_color(provider: ProviderId) -> Color {
     match provider {
         ProviderId::Codex => CYAN,
-        ProviderId::Gemini => VIOLET,
+        ProviderId::Antigravity => VIOLET,
         ProviderId::Opencode => AMBER,
+        ProviderId::Claude => GREEN,
     }
 }
 

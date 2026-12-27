@@ -1,7 +1,7 @@
-//! Ядро VYNX.
+//! VYNX core library.
 //!
-//! Здесь нет запуска процессов и интерфейса: только общие для CLI и Studio
-//! модели, настройки, шаблоны ролей, история запусков и снимки изменений git.
+//! Contains no process execution or UI: only models, configuration, role
+//! templates, run history, and git change snapshots shared by CLI and Studio.
 
 pub mod config;
 pub mod error;
@@ -12,6 +12,9 @@ pub mod run;
 pub mod store;
 pub mod trust;
 pub mod worktree;
+
+/// Display version of VYNX, sourced directly from workspace Cargo.toml.
+pub const VYNX_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub use error::VynxError;
 pub use model::{
