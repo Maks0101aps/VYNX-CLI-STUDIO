@@ -36,6 +36,7 @@ pub fn package(provider: ProviderId) -> &'static str {
         ProviderId::Copilot => "@github/copilot",
         ProviderId::Aider => "aider-chat",
         ProviderId::Cline => "cline",
+        ProviderId::Goose => "block/goose",
     }
 }
 
@@ -133,6 +134,7 @@ fn login_command_in(base: &Path, provider: ProviderId) -> Option<String> {
         ProviderId::Copilot => " login",
         ProviderId::Aider => "",
         ProviderId::Cline => " auth",
+        ProviderId::Goose => " configure",
         ProviderId::Antigravity => unreachable!("antigravity handled above"),
     };
     Some(shell_command(&launcher, args))
@@ -165,6 +167,12 @@ fn npm_command(provider: ProviderId, prefix: &Path) -> Result<Command, String> {
     if provider == ProviderId::Aider {
         return Err(
             "Aider is installed via Python: run `pip install aider-install && aider-install` or `uv tool install aider-chat`."
+                .into(),
+        );
+    }
+    if provider == ProviderId::Goose {
+        return Err(
+            "Goose is distributed as a native binary: install from https://block.github.io/goose/docs/getting-started/installation."
                 .into(),
         );
     }

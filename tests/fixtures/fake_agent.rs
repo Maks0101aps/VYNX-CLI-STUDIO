@@ -193,6 +193,7 @@ fn main() -> ExitCode {
             .windows(2)
             .any(|pair| pair[0] == "--chat-mode" && pair[1] == "code"),
         "cline" => !args.iter().any(|arg| arg == "-p"),
+        "goose" => env::var("GOOSE_MODE").ok().as_deref() != Some("chat"),
         _ => false,
     };
     let provider_key = provider.to_uppercase();
@@ -238,6 +239,7 @@ fn main() -> ExitCode {
         "copilot" => emit_copilot(&args, written_file.as_deref()),
         "aider" => emit_aider(&args, written_file.as_deref()),
         "cline" => emit_cline(&args, written_file.as_deref()),
+        "goose" => emit_goose(&args, written_file.as_deref()),
         other => {
             eprintln!("fake agent: unknown provider {other}");
             return ExitCode::from(2);
@@ -264,6 +266,7 @@ fn emit_missing_answer(provider: &str) {
         "copilot" => println!("{{\"result\":\"\"}}"),
         "aider" => println!(""),
         "cline" => println!("{{\"type\":\"say\",\"say\":\"completion_result\",\"text\":\"\"}}"),
+        "goose" => println!("{{\"messages\":[]}}"),
         "opencode" => {
             println!("{{\"type\":\"step_start\",\"part\":{{\"type\":\"step-start\"}}}}");
             println!(
@@ -470,6 +473,18 @@ fn emit_cline(args: &[String], written_file: Option<&str>) {
     println!("{{\"type\":\"say\",\"say\":\"tool\",\"tool\":\"read_file\"}}");
     println!(
         "{{\"type\":\"say\",\"say\":\"completion_result\",\"text\":{},\"tokensIn\":70,\"tokensOut\":25,\"cost\":0.0025}}",
+        json_string(&answer)
+    );
+}
+
+fn emit_goose(args: &[String], written_file: Option<&str>) {
+    let prompt = flag_value(args, "--text");
+    let answer = format!("FAKE goose response. Task: {prompt}");
+    if let Some(path) = written_file {
+        eprintln!("fake note: goose modified file {path}");
+    }
+    println!(
+        "{{\"messages\":[{{\"role\":\"assistant\",\"content\":[{{\"type\":\"text\",\"text\":{}}}]}}],\"usage\":{{\"input_tokens\":45,\"output_tokens\":16}}}}",
         json_string(&answer)
     );
 }

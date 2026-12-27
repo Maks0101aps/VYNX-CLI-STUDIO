@@ -222,6 +222,9 @@ impl ModelPicker {
                 ProviderId::Cline => {
                     "model ID for `cline` (e.g. anthropic/claude-sonnet-4-6)".into()
                 }
+                ProviderId::Goose => {
+                    "model ID for `goose` (e.g. claude-sonnet-4-6, gpt-5)".into()
+                }
             },
             value: None,
             manual: true,
@@ -276,6 +279,9 @@ impl ModelPicker {
             }
             ProviderId::Cline => {
                 "Model IDs supported by Cline CLI (`cline -m`, e.g. anthropic/claude-sonnet-4-6, openai/gpt-5)."
+            }
+            ProviderId::Goose => {
+                "Model IDs supported by Goose CLI (`goose run --model`, configured via `goose configure`)."
             }
         }
     }
@@ -363,6 +369,11 @@ fn presets_for(provider: ProviderId) -> &'static [(&'static str, &'static str)] 
             ),
             ("openai/gpt-5", "GPT-5 · via Cline"),
             ("google/gemini-2.5-pro", "Gemini 2.5 Pro · via Cline"),
+        ],
+        ProviderId::Goose => &[
+            ("claude-sonnet-4-6", "Claude Sonnet 4.6 · via Goose"),
+            ("gpt-5", "GPT-5 · via Goose"),
+            ("gemini-2.5-pro", "Gemini 2.5 Pro · via Goose"),
         ],
     }
 }

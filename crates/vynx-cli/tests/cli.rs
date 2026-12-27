@@ -4535,3 +4535,36 @@ fn run_single_cline_works_end_to_end() {
     assert_eq!(usage.output_tokens, Some(25));
     assert_eq!(usage.cost_usd, Some(0.0025));
 }
+
+#[test]
+fn run_single_goose_works_end_to_end() {
+    let env = TestEnv::new("run-goose");
+    env.set_project_config(&fake_config(json!({})));
+    let project = env.project_arg();
+
+    let out = env.run_with_env(
+        &[
+            "run",
+            "--agent",
+            "goose",
+            "--project",
+            &project,
+            "--json",
+            "Audit CI config",
+        ],
+        &[("FAKE_PROVIDER", "goose")],
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", describe(&out));
+    let record = stdout_record(&out);
+    assert_eq!(record.steps[0].agent, ProviderId::Goose);
+    assert!(
+        record.steps[0]
+            .final_response
+            .as_deref()
+            .unwrap()
+            .contains("FAKE goose response")
+    );
+    let usage = record.steps[0].usage.as_ref().unwrap();
+    assert_eq!(usage.input_tokens, Some(45));
+    assert_eq!(usage.output_tokens, Some(16));
+}

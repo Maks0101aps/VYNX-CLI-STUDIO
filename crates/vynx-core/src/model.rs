@@ -40,10 +40,13 @@ pub enum ProviderId {
     /// Cline autonomous coding CLI (`cline`).
     #[serde(alias = "cline-cli")]
     Cline,
+    /// Block Goose AI agent CLI (`goose`).
+    #[serde(alias = "goose-cli", alias = "block-goose")]
+    Goose,
 }
 
 impl ProviderId {
-    pub const ALL: [ProviderId; 11] = [
+    pub const ALL: [ProviderId; 12] = [
         ProviderId::Codex,
         ProviderId::Antigravity,
         ProviderId::Opencode,
@@ -55,6 +58,7 @@ impl ProviderId {
         ProviderId::Copilot,
         ProviderId::Aider,
         ProviderId::Cline,
+        ProviderId::Goose,
     ];
 
     /// Default command name and string representation in configs.
@@ -71,6 +75,7 @@ impl ProviderId {
             ProviderId::Copilot => "copilot",
             ProviderId::Aider => "aider",
             ProviderId::Cline => "cline",
+            ProviderId::Goose => "goose",
         }
     }
 
@@ -88,6 +93,7 @@ impl ProviderId {
             ProviderId::Copilot => "copilot",
             ProviderId::Aider => "aider",
             ProviderId::Cline => "cline",
+            ProviderId::Goose => "goose",
         }
     }
 
@@ -105,6 +111,7 @@ impl ProviderId {
             ProviderId::Copilot => "GitHub Copilot",
             ProviderId::Aider => "Aider",
             ProviderId::Cline => "Cline",
+            ProviderId::Goose => "Goose",
         }
     }
 }
@@ -133,8 +140,9 @@ impl FromStr for ProviderId {
             "copilot" | "github-copilot" | "gh-copilot" => Ok(ProviderId::Copilot),
             "aider" | "aider-chat" => Ok(ProviderId::Aider),
             "cline" | "cline-cli" => Ok(ProviderId::Cline),
+            "goose" | "goose-cli" | "block-goose" => Ok(ProviderId::Goose),
             other => Err(format!(
-                "unknown agent '{other}' (expected codex, antigravity, opencode, claude, workbuddy, zcode, kimi, qwen, copilot, aider, or cline)"
+                "unknown agent '{other}' (expected codex, antigravity, opencode, claude, workbuddy, zcode, kimi, qwen, copilot, aider, cline, or goose)"
             )),
         }
     }

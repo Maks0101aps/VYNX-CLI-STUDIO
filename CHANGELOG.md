@@ -2,6 +2,11 @@
 
 All notable changes to VYNX are documented in this file.
 
+## [0.5.0.1.7] - 2026-12-27
+
+### Added
+- **Goose CLI provider (`goose`)**: added `ProviderId::Goose` (with `goose-cli`, `block-goose` aliases), `GooseAdapter` (`goose run --no-session --output-format json --text`, `GOOSE_MODE=chat|smart_approve|auto`), JSON `messages` & `usage` parser, TUI presets, Studio UI integration, and end-to-end tests.
+
 ## [0.5.0.1.6] - 2026-12-27
 
 ### Added

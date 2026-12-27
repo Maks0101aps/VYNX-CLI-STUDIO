@@ -1,4 +1,4 @@
-# VYNX 0.5.0.1.6
+# VYNX 0.5.0.1.7
 
 Open CMD, PowerShell, Windows Terminal, or Bash in your project directory and run `vynx` (or `vynx menu`). This launches the full-screen VYNX TUI built on **Ratatui + Crossterm** with arrow-key navigation. All classic subcommands remain available for automation and scripting.
 
@@ -183,6 +183,7 @@ Sign in using each CLI's own command — VYNX never stores credentials:
 | GitHub Copilot | `copilot login` (or `gh auth login`) |
 | Aider | set `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, or provider key for `aider` |
 | Cline | `cline auth` |
+| Goose | `goose configure` |
 
 ---
 

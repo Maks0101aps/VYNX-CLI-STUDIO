@@ -12,6 +12,7 @@ pub mod claude;
 pub mod cline;
 pub mod codex;
 pub mod copilot;
+pub mod goose;
 pub mod install;
 pub mod kimi;
 pub mod opencode;
@@ -35,6 +36,7 @@ pub use claude::ClaudeAdapter;
 pub use cline::ClineAdapter;
 pub use codex::CodexAdapter;
 pub use copilot::CopilotAdapter;
+pub use goose::GooseAdapter;
 pub use kimi::KimiAdapter;
 pub use opencode::OpenCodeAdapter;
 pub use parser::{AgentEvent, OutputParser, ParseOutcome, strip_ansi};
@@ -58,6 +60,7 @@ static QWEN: QwenAdapter = QwenAdapter;
 static COPILOT: CopilotAdapter = CopilotAdapter;
 static AIDER: AiderAdapter = AiderAdapter;
 static CLINE: ClineAdapter = ClineAdapter;
+static GOOSE: GooseAdapter = GooseAdapter;
 
 /// Adapter for the selected provider.
 pub fn adapter_for(provider: ProviderId) -> &'static dyn AgentAdapter {
@@ -73,5 +76,6 @@ pub fn adapter_for(provider: ProviderId) -> &'static dyn AgentAdapter {
         ProviderId::Copilot => &COPILOT,
         ProviderId::Aider => &AIDER,
         ProviderId::Cline => &CLINE,
+        ProviderId::Goose => &GOOSE,
     }
 }

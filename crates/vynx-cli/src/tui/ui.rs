@@ -807,6 +807,7 @@ fn login_hint_for(p: ProviderId) -> &'static str {
         ProviderId::Copilot => "run `copilot login` (or `gh auth login`) with your GitHub account",
         ProviderId::Aider => "set OPENAI_API_KEY, ANTHROPIC_API_KEY, or provider key for `aider`",
         ProviderId::Cline => "run `cline auth` or set your provider API key",
+        ProviderId::Goose => "run `goose configure` to set up your provider and API key",
     }
 }
 
