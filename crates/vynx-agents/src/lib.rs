@@ -16,6 +16,7 @@ pub mod goose;
 pub mod install;
 pub mod kilo;
 pub mod kimi;
+pub mod lsp;
 pub mod opencode;
 pub mod parser;
 pub mod process;
@@ -43,6 +44,7 @@ pub use copilot::CopilotAdapter;
 pub use goose::GooseAdapter;
 pub use kilo::KiloAdapter;
 pub use kimi::KimiAdapter;
+pub use lsp::{LspStatus, detect_lsp};
 pub use opencode::OpenCodeAdapter;
 pub use parser::{AgentEvent, OutputParser, ParseOutcome, strip_ansi};
 pub use process::{

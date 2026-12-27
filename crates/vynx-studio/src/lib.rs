@@ -148,6 +148,30 @@ fn sync_window(window: &MainWindow, state: &StudioViewState) {
     window.set_update_banner(SharedString::from(state.update_banner.clone()));
     window.set_update_available(state.available_update.is_some());
     window.set_update_downloading(state.update_downloading);
+    window.set_editor_active_file(SharedString::from(
+        state.editor_active_file.as_deref().unwrap_or(""),
+    ));
+    window.set_editor_language(SharedString::from(state.editor_language.label()));
+    window.set_editor_lsp_badge(SharedString::from(state.editor_lsp_badge.clone()));
+    window.set_editor_dirty(state.editor_dirty());
+    let ed_files: Vec<EditorFileCard> = state
+        .filtered_editor_files()
+        .into_iter()
+        .map(|f| EditorFileCard {
+            path: SharedString::from(f.relative_path.as_str()),
+            language: SharedString::from(f.language.label()),
+        })
+        .collect();
+    window.set_editor_files(ModelRc::new(VecModel::from(ed_files)));
+    let ed_comp: Vec<CompletionCard> = state
+        .editor_completions
+        .iter()
+        .map(|c| CompletionCard {
+            label: SharedString::from(c.label.as_str()),
+            kind: SharedString::from(c.kind),
+        })
+        .collect();
+    window.set_editor_completions(ModelRc::new(VecModel::from(ed_comp)));
     window.set_parallel(state.parallel);
     window.set_isolated(state.isolated);
     window.set_history_all(state.history_all_projects);
@@ -667,6 +691,118 @@ pub fn run(project_arg: Option<PathBuf>) -> Result<(), slint::PlatformError> {
         window.on_remove_team_step(move |idx| {
             with_ui_state(|st| st.remove_team_step(idx.max(0) as usize));
             if let Some(window) = weak_remove_step.upgrade() {
+                sync_from_storage(&window);
+            }
+        });
+    }
+    {
+        let weak_ed_refresh = window.as_weak();
+        window.on_editor_refresh_files(move || {
+            with_ui_state(|st| st.refresh_editor_files());
+            if let Some(window) = weak_ed_refresh.upgrade() {
+                sync_from_storage(&window);
+            }
+        });
+    }
+    {
+        let weak_ed_filter = window.as_weak();
+        window.on_editor_filter_changed(move || {
+            if let Some(window) = weak_ed_filter.upgrade() {
+                let q = window.get_editor_file_filter().to_string();
+                with_ui_state(|st| st.editor_file_filter = q);
+                sync_from_storage(&window);
+            }
+        });
+    }
+    {
+        let weak_ed_open = window.as_weak();
+        window.on_editor_open_file(move |rel| {
+            let content = with_ui_state(|st| {
+                st.open_editor_file(rel.as_str());
+                st.editor_content.clone()
+            });
+            if let Some(window) = weak_ed_open.upgrade() {
+                if let Some(content) = content {
+                    window.set_editor_content(SharedString::from(content));
+                }
+                sync_from_storage(&window);
+            }
+        });
+    }
+    {
+        let weak_ed_edit = window.as_weak();
+        window.on_editor_content_changed(move || {
+            if let Some(window) = weak_ed_edit.upgrade() {
+                let text = window.get_editor_content().to_string();
+                with_ui_state(|st| st.update_editor_content(text));
+                sync_from_storage(&window);
+            }
+        });
+    }
+    {
+        let weak_ed_comp = window.as_weak();
+        window.on_editor_apply_completion(move |idx| {
+            if idx >= 0
+                && let Some(Some(updated)) =
+                    with_ui_state(|st| st.apply_editor_completion(idx as usize))
+                && let Some(window) = weak_ed_comp.upgrade()
+            {
+                window.set_editor_content(SharedString::from(updated));
+                sync_from_storage(&window);
+            }
+        });
+    }
+    {
+        let weak_ed_save = window.as_weak();
+        window.on_editor_save(move || {
+            with_ui_state(|st| st.save_editor_file());
+            if let Some(window) = weak_ed_save.upgrade() {
+                sync_from_storage(&window);
+            }
+        });
+    }
+    {
+        let weak_ed_reload = window.as_weak();
+        window.on_editor_reload(move || {
+            let content = with_ui_state(|st| {
+                if let Some(rel) = st.editor_active_file.clone() {
+                    st.open_editor_file(&rel);
+                }
+                st.editor_content.clone()
+            });
+            if let Some(window) = weak_ed_reload.upgrade() {
+                if let Some(content) = content {
+                    window.set_editor_content(SharedString::from(content));
+                }
+                sync_from_storage(&window);
+            }
+        });
+    }
+    {
+        let weak_ed_create = window.as_weak();
+        window.on_editor_create_file(move || {
+            if let Some(window) = weak_ed_create.upgrade() {
+                let rel = window.get_editor_new_file().to_string();
+                let content = with_ui_state(|st| {
+                    st.create_editor_file(&rel);
+                    st.editor_content.clone()
+                });
+                window.set_editor_new_file(SharedString::default());
+                if let Some(content) = content {
+                    window.set_editor_content(SharedString::from(content));
+                }
+                sync_from_storage(&window);
+            }
+        });
+    }
+    {
+        let weak_ed_ask = window.as_weak();
+        window.on_editor_ask_agent(move || {
+            if let Some(Some(prompt)) = with_ui_state(|st| st.ask_agent_about_active_file())
+                && let Some(window) = weak_ed_ask.upgrade()
+            {
+                window.set_prompt_text(SharedString::from(prompt));
+                window.set_tab(state::TAB_CHAT as i32);
                 sync_from_storage(&window);
             }
         });

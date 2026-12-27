@@ -2,6 +2,15 @@
 
 All notable changes to VYNX are documented in this file.
 
+## [0.5.4] - 2026-12-27
+
+### Added
+- **Built-in Lightweight Code Editor in VYNX Studio (`Code` tab, `vynx-core::editor`)**:
+  - Supports **23 languages** (`Rust`, `TypeScript`, `JavaScript`, `Python`, `Go`, `C`, `C++`, `C#`, `Java`, `Kotlin`, `Swift`, `PHP`, `Ruby`, `HTML`, `CSS`, `JSON`, `TOML`, `YAML`, `Markdown`, `SQL`, `Shell`, `Slint`, `Text`) with **zero extra crates**.
+  - Project file explorer with instant filename filter, safe path-traversal-guarded open/save/create, dirty indicator (`*`), and one-click **Ask Agent** handoff to Chat.
+  - **Live Smart Completions bar**: ranks open-document symbols (`sym`) and language keywords (`kw`) in real time with click-to-insert chips.
+- **External LSP Bridge (`vynx-agents::lsp`)**: detects installed external Language Servers (`rust-analyzer`, `typescript-language-server`, `pyright-langserver`, `gopls`, `clangd`, `slint-lsp`, etc.) via `PATH` and includes standard JSON-RPC 2.0 `Content-Length` framing without bundling heavy binaries.
+
 ## [0.5.3.3] - 2026-12-27
 
 ### Added

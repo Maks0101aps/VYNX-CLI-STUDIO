@@ -5,6 +5,7 @@
 
 pub mod config;
 pub mod connectors;
+pub mod editor;
 pub mod error;
 pub mod git;
 pub mod mcp;
@@ -16,8 +17,8 @@ pub mod store;
 pub mod trust;
 pub mod worktree;
 
-/// Display version of VYNX.
-pub const VYNX_VERSION: &str = "0.5.3.3";
+/// Display version of VYNX, sourced directly from workspace Cargo.toml.
+pub const VYNX_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub use error::VynxError;
 pub use model::{

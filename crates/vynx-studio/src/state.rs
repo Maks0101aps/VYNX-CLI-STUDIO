@@ -15,7 +15,7 @@ use vynx_core::{
     AccessMode, MergeStrategy, ProviderId, RunRecord, RunStatus, format_duration, new_run_id,
 };
 
-pub const MENU_LABELS: [&str; 9] = [
+pub const MENU_LABELS: [&str; 10] = [
     "Chat",
     "Agent Team",
     "Diagnostics",
@@ -25,6 +25,7 @@ pub const MENU_LABELS: [&str; 9] = [
     "Token Usage",
     "Access Check",
     "Switch Project",
+    "Code Editor",
 ];
 
 pub const TAB_CHAT: usize = 0;
@@ -36,6 +37,7 @@ pub const TAB_TRUST: usize = 5;
 pub const TAB_USAGE: usize = 6;
 pub const TAB_ACCESS: usize = 7;
 pub const TAB_PROJECT: usize = 8;
+pub const TAB_EDITOR: usize = 9;
 
 /// Presentation parameters for a single agent card.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -198,6 +200,16 @@ pub struct StudioViewState {
     pub available_update: Option<UpdateInfo>,
     pub update_downloading: bool,
     pub update_banner: String,
+
+    // Built-in Code Editor (0.5.4)
+    pub editor_files: Vec<vynx_core::editor::ProjectFile>,
+    pub editor_file_filter: String,
+    pub editor_active_file: Option<String>,
+    pub editor_content: String,
+    pub editor_saved_content: String,
+    pub editor_language: vynx_core::editor::LanguageId,
+    pub editor_lsp_badge: String,
+    pub editor_completions: Vec<vynx_core::editor::CompletionItem>,
 }
 
 impl StudioViewState {
@@ -254,11 +266,20 @@ impl StudioViewState {
             })
             .collect();
         let team_steps = team_rows(&project_config);
+        let editor_files = vynx_core::editor::list_project_files(&project, 400);
         Self {
             project_input: project.display().to_string(),
             available_update: None,
             update_downloading: false,
             update_banner: String::new(),
+            editor_files,
+            editor_file_filter: String::new(),
+            editor_active_file: None,
+            editor_content: String::new(),
+            editor_saved_content: String::new(),
+            editor_language: vynx_core::editor::LanguageId::PlainText,
+            editor_lsp_badge: "Local engine".to_string(),
+            editor_completions: Vec::new(),
             project,
             trust_store_path,
             project_name,
@@ -988,6 +1009,96 @@ impl StudioViewState {
             project,
             limit: 100,
         }
+    }
+
+    pub fn editor_dirty(&self) -> bool {
+        self.editor_active_file.is_some() && self.editor_content != self.editor_saved_content
+    }
+
+    pub fn refresh_editor_files(&mut self) {
+        self.editor_files = vynx_core::editor::list_project_files(&self.project, 400);
+        self.status_text = format!("Indexed {} project files", self.editor_files.len());
+    }
+
+    pub fn filtered_editor_files(&self) -> Vec<&vynx_core::editor::ProjectFile> {
+        let needle = self.editor_file_filter.trim().to_ascii_lowercase();
+        self.editor_files
+            .iter()
+            .filter(|f| needle.is_empty() || f.relative_path.to_ascii_lowercase().contains(&needle))
+            .collect()
+    }
+
+    pub fn open_editor_file(&mut self, relative: &str) {
+        match vynx_core::editor::read_editor_file(&self.project, relative) {
+            Ok(content) => {
+                let lang = vynx_core::editor::LanguageId::from_path(Path::new(relative));
+                self.editor_language = lang;
+                self.editor_lsp_badge = vynx_agents::detect_lsp(lang).badge();
+                self.editor_completions =
+                    vynx_core::editor::suggest_completions(lang, &content, 8);
+                self.editor_saved_content.clone_from(&content);
+                self.editor_content = content;
+                self.editor_active_file = Some(relative.to_string());
+                self.status_text = format!("Opened {relative} ({})", lang.label());
+            }
+            Err(err) => {
+                self.status_text = err.to_string();
+            }
+        }
+    }
+
+    pub fn update_editor_content(&mut self, content: String) {
+        self.editor_completions =
+            vynx_core::editor::suggest_completions(self.editor_language, &content, 8);
+        self.editor_content = content;
+    }
+
+    pub fn apply_editor_completion(&mut self, index: usize) -> Option<String> {
+        let item = self.editor_completions.get(index)?.clone();
+        let next = vynx_core::editor::apply_completion(&self.editor_content, &item.insert_text);
+        self.update_editor_content(next.clone());
+        Some(next)
+    }
+
+    pub fn save_editor_file(&mut self) {
+        let Some(relative) = self.editor_active_file.clone() else {
+            self.status_text = "No file open to save".to_string();
+            return;
+        };
+        match vynx_core::editor::write_editor_file(&self.project, &relative, &self.editor_content) {
+            Ok(()) => {
+                self.editor_saved_content.clone_from(&self.editor_content);
+                self.status_text = format!("Saved {relative}");
+            }
+            Err(err) => {
+                self.status_text = format!("Save failed: {err}");
+            }
+        }
+    }
+
+    pub fn create_editor_file(&mut self, relative: &str) {
+        let trimmed = relative.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        match vynx_core::editor::write_editor_file(&self.project, trimmed, "") {
+            Ok(()) => {
+                self.refresh_editor_files();
+                self.open_editor_file(trimmed);
+            }
+            Err(err) => {
+                self.status_text = format!("Create failed: {err}");
+            }
+        }
+    }
+
+    pub fn ask_agent_about_active_file(&mut self) -> Option<String> {
+        let rel = self.editor_active_file.clone()?;
+        let prompt = format!("Inspect `{rel}` and explain or improve it: ");
+        self.prompt_text.clone_from(&prompt);
+        self.tab = TAB_CHAT;
+        self.status_text = format!("Prepared agent prompt for {rel}");
+        Some(prompt)
     }
 
     pub fn begin_download_update(&mut self) -> Option<Command> {
@@ -2305,5 +2416,37 @@ mod tests {
         );
         state.cycle_provider_model_preset(0);
         assert_eq!(state.model_rows()[0].model, "");
+    }
+
+    #[test]
+    fn built_in_code_editor_opens_completes_and_saves() {
+        let root = std::env::temp_dir().join(format!("vynx-studio-ed-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let mut state = StudioViewState::load_or_fallback(&root, root.join("trust.json"));
+
+        state.create_editor_file("src/demo.rs");
+        assert_eq!(state.editor_active_file.as_deref(), Some("src/demo.rs"));
+        assert_eq!(state.editor_language, vynx_core::editor::LanguageId::Rust);
+
+        state.update_editor_content("fn compute_score() {}\nfn main() { comp".into());
+        assert!(state.editor_dirty());
+        assert!(!state.editor_completions.is_empty());
+        assert_eq!(state.editor_completions[0].label, "compute_score");
+
+        let updated = state.apply_editor_completion(0).unwrap();
+        assert!(updated.ends_with("compute_score"));
+        state.save_editor_file();
+        assert!(!state.editor_dirty());
+        assert!(
+            std::fs::read_to_string(root.join("src/demo.rs"))
+                .unwrap()
+                .ends_with("compute_score")
+        );
+
+        let prompt = state.ask_agent_about_active_file().unwrap();
+        assert!(prompt.contains("src/demo.rs"));
+        assert_eq!(state.tab, TAB_CHAT);
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
