@@ -184,6 +184,11 @@ fn main() -> ExitCode {
                 .any(|pair| pair[0] == "--approval-mode" && pair[1] == "auto-edit")
                 || args.iter().any(|arg| arg == "--yolo")
         }
+        "copilot" => {
+            args.windows(2)
+                .any(|pair| pair[0] == "--allow-tool" && pair[1] == "write")
+                || args.iter().any(|arg| arg == "--allow-all")
+        }
         _ => false,
     };
     let provider_key = provider.to_uppercase();
@@ -226,6 +231,7 @@ fn main() -> ExitCode {
         "zcode" => emit_zcode(&args, written_file.as_deref()),
         "kimi" => emit_kimi(&args, written_file.as_deref()),
         "qwen" => emit_qwen(&args, written_file.as_deref()),
+        "copilot" => emit_copilot(&args, written_file.as_deref()),
         other => {
             eprintln!("fake agent: unknown provider {other}");
             return ExitCode::from(2);
@@ -249,6 +255,7 @@ fn emit_missing_answer(provider: &str) {
         "zcode" => println!("{{\"sessionId\":\"fake-zcode\",\"response\":\"\"}}"),
         "kimi" => println!("{{\"type\":\"result\",\"result\":\"\"}}"),
         "qwen" => println!("{{\"response\":\"\"}}"),
+        "copilot" => println!("{{\"result\":\"\"}}"),
         "opencode" => {
             println!("{{\"type\":\"step_start\",\"part\":{{\"type\":\"step-start\"}}}}");
             println!(
@@ -411,6 +418,18 @@ fn emit_qwen(args: &[String], written_file: Option<&str>) {
     }
     println!(
         "{{\"response\":{},\"stats\":{{\"models\":{{\"qwen3-coder-plus\":{{\"tokens\":{{\"prompt\":75,\"candidates\":28,\"cached\":5,\"total\":103}}}}}}}}}}",
+        json_string(&answer)
+    );
+}
+
+fn emit_copilot(args: &[String], written_file: Option<&str>) {
+    let prompt = antigravity_prompt(args);
+    let answer = format!("FAKE copilot response. Task: {prompt}");
+    if let Some(path) = written_file {
+        eprintln!("fake note: copilot modified file {path}");
+    }
+    println!(
+        "{{\"result\":{},\"usage\":{{\"input_tokens\":85,\"output_tokens\":30}}}}",
         json_string(&answer)
     );
 }

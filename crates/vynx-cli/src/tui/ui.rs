@@ -804,6 +804,7 @@ fn login_hint_for(p: ProviderId) -> &'static str {
         ProviderId::Zcode => "configure `zcode` or set ZAI_API_KEY / BIGMODEL_API_KEY",
         ProviderId::Kimi => "run `kimi login` and sign in with your Moonshot account",
         ProviderId::Qwen => "run `qwen` to sign in or set DASHSCOPE_API_KEY / OPENAI_API_KEY",
+        ProviderId::Copilot => "run `copilot login` (or `gh auth login`) with your GitHub account",
     }
 }
 

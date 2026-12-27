@@ -31,10 +31,13 @@ pub enum ProviderId {
     /// Alibaba Qwen Code CLI (`qwen`).
     #[serde(alias = "qwen-code", alias = "qwen-cli")]
     Qwen,
+    /// GitHub Copilot CLI (`copilot`).
+    #[serde(alias = "github-copilot", alias = "gh-copilot")]
+    Copilot,
 }
 
 impl ProviderId {
-    pub const ALL: [ProviderId; 8] = [
+    pub const ALL: [ProviderId; 9] = [
         ProviderId::Codex,
         ProviderId::Antigravity,
         ProviderId::Opencode,
@@ -43,6 +46,7 @@ impl ProviderId {
         ProviderId::Zcode,
         ProviderId::Kimi,
         ProviderId::Qwen,
+        ProviderId::Copilot,
     ];
 
     /// Default command name and string representation in configs.
@@ -56,6 +60,7 @@ impl ProviderId {
             ProviderId::Zcode => "zcode",
             ProviderId::Kimi => "kimi",
             ProviderId::Qwen => "qwen",
+            ProviderId::Copilot => "copilot",
         }
     }
 
@@ -70,6 +75,7 @@ impl ProviderId {
             ProviderId::Zcode => "zcode",
             ProviderId::Kimi => "kimi",
             ProviderId::Qwen => "qwen",
+            ProviderId::Copilot => "copilot",
         }
     }
 
@@ -84,6 +90,7 @@ impl ProviderId {
             ProviderId::Zcode => "ZCode (GLM)",
             ProviderId::Kimi => "Kimi Code",
             ProviderId::Qwen => "Qwen Code",
+            ProviderId::Copilot => "GitHub Copilot",
         }
     }
 }
@@ -109,8 +116,9 @@ impl FromStr for ProviderId {
             "zcode" | "glm" | "z-code" | "zai" => Ok(ProviderId::Zcode),
             "kimi" | "kimi-code" | "kimi-cli" | "moonshot" => Ok(ProviderId::Kimi),
             "qwen" | "qwen-code" | "qwen-cli" => Ok(ProviderId::Qwen),
+            "copilot" | "github-copilot" | "gh-copilot" => Ok(ProviderId::Copilot),
             other => Err(format!(
-                "unknown agent '{other}' (expected codex, antigravity, opencode, claude, workbuddy, zcode, kimi, or qwen)"
+                "unknown agent '{other}' (expected codex, antigravity, opencode, claude, workbuddy, zcode, kimi, qwen, or copilot)"
             )),
         }
     }

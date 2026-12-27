@@ -4438,3 +4438,36 @@ fn run_single_qwen_works_end_to_end() {
     assert_eq!(usage.output_tokens, Some(28));
     assert_eq!(usage.cached_input_tokens, Some(5));
 }
+
+#[test]
+fn run_single_copilot_works_end_to_end() {
+    let env = TestEnv::new("run-copilot");
+    env.set_project_config(&fake_config(json!({})));
+    let project = env.project_arg();
+
+    let out = env.run_with_env(
+        &[
+            "run",
+            "--agent",
+            "copilot",
+            "--project",
+            &project,
+            "--json",
+            "Inspect PR diff",
+        ],
+        &[("FAKE_PROVIDER", "copilot")],
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", describe(&out));
+    let record = stdout_record(&out);
+    assert_eq!(record.steps[0].agent, ProviderId::Copilot);
+    assert!(
+        record.steps[0]
+            .final_response
+            .as_deref()
+            .unwrap()
+            .contains("FAKE copilot response")
+    );
+    let usage = record.steps[0].usage.as_ref().unwrap();
+    assert_eq!(usage.input_tokens, Some(85));
+    assert_eq!(usage.output_tokens, Some(30));
+}

@@ -193,6 +193,9 @@ pub enum AgentArg {
     /// Alibaba Qwen Code CLI (`qwen`).
     #[value(alias = "qwen-code", alias = "qwen-cli")]
     Qwen,
+    /// GitHub Copilot CLI (`copilot`).
+    #[value(alias = "github-copilot", alias = "gh-copilot")]
+    Copilot,
 }
 
 impl From<AgentArg> for ProviderId {
@@ -206,6 +209,7 @@ impl From<AgentArg> for ProviderId {
             AgentArg::Zcode => ProviderId::Zcode,
             AgentArg::Kimi => ProviderId::Kimi,
             AgentArg::Qwen => ProviderId::Qwen,
+            AgentArg::Copilot => ProviderId::Copilot,
         }
     }
 }

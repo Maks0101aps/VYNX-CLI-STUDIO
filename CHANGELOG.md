@@ -2,6 +2,11 @@
 
 All notable changes to VYNX are documented in this file.
 
+## [0.5.0.1.4] - 2026-12-27
+
+### Added
+- **GitHub Copilot CLI provider (`copilot`)**: added `ProviderId::Copilot` (with `github-copilot`, `gh-copilot` aliases), `CopilotAdapter` (`--output-format json`, `--deny-tool write --deny-tool shell` / `--allow-tool write` / `--allow-all`, `--model`, `-p`), JSON response/usage parser, npm installer metadata (`@github/copilot`), TUI presets (`claude-sonnet-4.5`, `gpt-5`, `gemini-2.5-pro`), Studio UI integration, and end-to-end tests.
+
 ## [0.5.0.1.3] - 2026-12-27
 
 ### Added

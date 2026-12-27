@@ -121,4 +121,10 @@ export component AgentIcon inherits Rectangle {
         commands: "M12 3C7 3 3 7 3 12C3 17 7 21 12 21C14.1 21 16 20.3 17.5 19.1L20 21.5L22 19.5L19.6 17.1C20.5 15.6 21 13.9 21 12C21 7 17 3 12 3ZM12 7C14.8 7 17 9.2 17 12C17 14.8 14.8 17 12 17C9.2 17 7 14.8 7 12C7 9.2 9.2 7 12 7Z";
         fill: #818cf8;
     }
+    if agent == "GitHub Copilot" : Path {
+        width: root.size; height: root.size;
+        viewbox-width: 24; viewbox-height: 24;
+        commands: "M12 4C6.5 4 3 7.5 3 12.5V16C3 17.7 4.3 19 6 19H9.5L12 16.5L14.5 19H18C19.7 19 21 17.7 21 16V12.5C21 7.5 17.5 4 12 4ZM8.5 11A1.5 1.5 0 1 1 8.5 14A1.5 1.5 0 1 1 8.5 11ZM15.5 11A1.5 1.5 0 1 1 15.5 14A1.5 1.5 0 1 1 15.5 11Z";
+        fill: #c084fc;
+    }
 }

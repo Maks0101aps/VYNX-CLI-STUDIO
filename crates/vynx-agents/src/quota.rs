@@ -148,6 +148,9 @@ pub async fn fetch_quota(
         ProviderId::Qwen => {
             Err("Qwen Code does not expose account quota through its CLI".to_string())
         }
+        ProviderId::Copilot => {
+            Err("GitHub Copilot does not expose account quota through its CLI".to_string())
+        }
     }
 }
 

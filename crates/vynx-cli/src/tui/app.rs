@@ -213,6 +213,9 @@ impl ModelPicker {
                 ProviderId::Zcode => "GLM model ID from `zcode` (e.g. glm-5.4)".into(),
                 ProviderId::Kimi => "Kimi model ID from `kimi` (e.g. kimi-k2.5)".into(),
                 ProviderId::Qwen => "Qwen model ID from `qwen` (e.g. qwen3-coder-plus)".into(),
+                ProviderId::Copilot => {
+                    "model ID from `copilot` (e.g. claude-sonnet-4.5, gpt-5)".into()
+                }
             },
             value: None,
             manual: true,
@@ -258,6 +261,9 @@ impl ModelPicker {
             }
             ProviderId::Qwen => {
                 "Model IDs supported by Qwen Code CLI (`qwen --model`, e.g. qwen3-coder-plus)."
+            }
+            ProviderId::Copilot => {
+                "Model IDs supported by GitHub Copilot CLI (`copilot --model`, e.g. claude-sonnet-4.5, gpt-5)."
             }
         }
     }
@@ -312,6 +318,11 @@ fn presets_for(provider: ProviderId) -> &'static [(&'static str, &'static str)] 
             ("qwen3-coder-plus", "Qwen3 Coder Plus · flagship coding model"),
             ("qwen3-coder-flash", "Qwen3 Coder Flash · fast lightweight coding"),
             ("qwen3-max", "Qwen3 Max · complex reasoning & architecture"),
+        ],
+        ProviderId::Copilot => &[
+            ("claude-sonnet-4.5", "Claude Sonnet 4.5 · via GitHub Copilot"),
+            ("gpt-5", "GPT-5 · via GitHub Copilot"),
+            ("gemini-2.5-pro", "Gemini 2.5 Pro · via GitHub Copilot"),
         ],
     }
 }
