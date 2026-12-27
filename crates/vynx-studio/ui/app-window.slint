@@ -23,7 +23,17 @@ export struct AgentCard {
     installing: bool,
     install-error: string,
     package: string,
+    install-kind: string,
+    install-command: string,
+    auto-installable: bool,
     custom-binary: bool,
+}
+
+export struct ModelCard {
+    index: int,
+    provider: string,
+    title: string,
+    model: string,
 }
 
 export struct StepCard {
@@ -96,7 +106,7 @@ export component MainWindow inherits Window {
     callback search();
     callback new-chat();
 
-    in property <string> app-version: "0.5.0.1.10";
+    in property <string> app-version: "0.5.1";
     in property <string> project-path: "";
     in property <string> project-name: "";
     in property <string> trust-label: "";
@@ -110,6 +120,7 @@ export component MainWindow inherits Window {
     in property <[NavItem]> nav: [];
     in property <[AgentCard]> agents: [];
     in property <[string]> agent-names: [];
+    in property <[ModelCard]> model-rows: [];
     in property <[StepCard]> team-steps: [];
     in property <[RunCard]> runs: [];
     in property <[UsageCard]> usage-rows: [];
@@ -136,21 +147,7 @@ export component MainWindow inherits Window {
     in-out property <string> chat-model: "";
     in-out property <string> team-task: "";
     in-out property <string> project-input: "";
-    in-out property <string> model-codex: "";
-    in-out property <string> model-antigravity: "";
-    in-out property <string> model-opencode: "";
-    in-out property <string> model-claude: "";
-    in-out property <string> model-workbuddy: "";
-    in-out property <string> model-zcode: "";
-    in-out property <string> model-kimi: "";
-    in-out property <string> model-qwen: "";
-    in-out property <string> model-copilot: "";
-    in-out property <string> model-aider: "";
-    in-out property <string> model-cline: "";
-    in-out property <string> model-goose: "";
-    in-out property <string> model-vibe: "";
-    in-out property <string> model-roo: "";
-    in-out property <string> model-kilo: "";
+    in-out property <string> model-filter: "";
     in-out property <int> default-access-index: 0;
 
     callback select-tab(int);
@@ -174,6 +171,9 @@ export component MainWindow inherits Window {
     callback add-team-step();
     callback remove-team-step(int);
     callback save-settings();
+    callback model-changed(int, string);
+    callback reset-model(int);
+    callback model-filter-changed();
     callback grant-trust();
     callback revoke-trust();
     callback load-history();
@@ -374,10 +374,10 @@ export component MainWindow inherits Window {
                                             Note { text: agent.checking ? "Checking" : "Ready"; font-size: 11px; }
                                             Rectangle { width: 6px; Rectangle { width: 6px; height: 6px; border-radius: 3px; background: agent.state-color; } }
                                         }
-                                        if (!agent.available && !agent.checking) || agent.installing : DownloadButton {
+                                        if (!agent.available && !agent.checking && agent.auto-installable) || agent.installing : DownloadButton {
                                             working: agent.installing;
                                             enabled: !root.busy && !root.installing && !agent.checking;
-                                            hint: "Install " + agent.package + "@latest from npm for VYNX";
+                                            hint: "Install " + agent.package + "@latest for VYNX";
                                             clicked => { root.install(i); }
                                         }
                                     }
@@ -535,15 +535,20 @@ export component MainWindow inherits Window {
                                             height: 26px; spacing: 10px;
                                             AgentIcon { agent: card.title; size: 18px; }
                                             Text { text: card.title; vertical-alignment: center; color: Theme.text; font-size: 14px; font-weight: 600; }
-                                            Note { text: card.package; horizontal-stretch: 1; }
+                                            Note { text: card.package + " · " + card.install-kind; horizontal-stretch: 1; }
                                             if !card.installing : Note { text: card.state-label; color: card.state-color; }
-                                            DownloadButton {
+                                            if card.auto-installable : DownloadButton {
                                                 working: card.installing;
                                                 update: card.available;
                                                 enabled: !root.busy && !root.installing && !card.checking;
                                                 hint: "Install " + card.package + "@latest for VYNX";
                                                 clicked => { root.install(idx); }
                                             }
+                                        }
+                                        if !card.auto-installable && !card.available : TextInput {
+                                            text: "Install  ·  " + card.install-command;
+                                            read-only: true; single-line: false; min-width: 0px;
+                                            color: Theme.accent; font-size: 12px; wrap: word-wrap;
                                         }
                                         if card.custom-binary : Text {
                                             text: "A custom CLI path is configured in settings. It will keep priority after installation.";
@@ -561,7 +566,7 @@ export component MainWindow inherits Window {
                                     }
                                 }
                                 Text {
-                                    text: "Codex and OpenCode require Node.js and npm; Antigravity uses its official installer. VYNX stores CLIs separately from system programs. Sign in via your terminal.";
+                                    text: "npm-based CLIs require Node.js and npm; Antigravity uses its official installer; Aider/Mistral Vibe use Python (pip/uv); Goose uses its native installer. VYNX never modifies system installations.";
                                     wrap: word-wrap; color: Theme.muted; font-size: 12px;
                                 }
                             }
@@ -577,86 +582,37 @@ export component MainWindow inherits Window {
                             VerticalLayout {
                                 padding: 16px;
                                 spacing: 12px;
-                                Text { text: "MODELS BY PROVIDER"; color: Theme.muted; font-size: 11px; font-weight: 600; }
+                                HorizontalLayout {
+                                    spacing: 10px;
+                                    Text { text: "MODELS BY PROVIDER"; color: Theme.muted; font-size: 11px; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; }
+                                    Field {
+                                        width: 240px;
+                                        text <=> root.model-filter;
+                                        placeholder: "Filter providers…";
+                                        edited => { root.model-filter-changed(); }
+                                    }
+                                }
                                 ScrollView {
-                                    max-height: 195px;
+                                    max-height: 210px;
                                     viewport-width: self.visible-width;
                                     VerticalLayout {
                                         spacing: 8px;
-                                        HorizontalLayout {
+                                        for row in root.model-rows : HorizontalLayout {
                                             spacing: 10px;
-                                            Text { text: "Codex"; width: 110px; color: Theme.text; font-size: 13px; vertical-alignment: center; }
-                                            Field { horizontal-stretch: 1; text <=> root.model-codex; placeholder: "default (auto)"; }
-                                        }
-                                        HorizontalLayout {
-                                            spacing: 10px;
-                                            Text { text: "Antigravity"; width: 110px; color: Theme.text; font-size: 13px; vertical-alignment: center; }
-                                            Field { horizontal-stretch: 1; text <=> root.model-antigravity; placeholder: "default (auto)"; }
-                                        }
-                                        HorizontalLayout {
-                                            spacing: 10px;
-                                            Text { text: "OpenCode"; width: 110px; color: Theme.text; font-size: 13px; vertical-alignment: center; }
-                                            Field { horizontal-stretch: 1; text <=> root.model-opencode; placeholder: "default (auto)"; }
-                                        }
-                                        HorizontalLayout {
-                                            spacing: 10px;
-                                            Text { text: "Claude Code"; width: 110px; color: Theme.text; font-size: 13px; vertical-alignment: center; }
-                                            Field { horizontal-stretch: 1; text <=> root.model-claude; placeholder: "default (auto)"; }
-                                        }
-                                        HorizontalLayout {
-                                            spacing: 10px;
-                                            Text { text: "WorkBuddy"; width: 110px; color: Theme.text; font-size: 13px; vertical-alignment: center; }
-                                            Field { horizontal-stretch: 1; text <=> root.model-workbuddy; placeholder: "default (auto)"; }
-                                        }
-                                        HorizontalLayout {
-                                            spacing: 10px;
-                                            Text { text: "ZCode (GLM)"; width: 110px; color: Theme.text; font-size: 13px; vertical-alignment: center; }
-                                            Field { horizontal-stretch: 1; text <=> root.model-zcode; placeholder: "default (auto)"; }
-                                        }
-                                        HorizontalLayout {
-                                            spacing: 10px;
-                                            Text { text: "Kimi Code"; width: 110px; color: Theme.text; font-size: 13px; vertical-alignment: center; }
-                                            Field { horizontal-stretch: 1; text <=> root.model-kimi; placeholder: "default (auto)"; }
-                                        }
-                                        HorizontalLayout {
-                                            spacing: 10px;
-                                            Text { text: "Qwen Code"; width: 110px; color: Theme.text; font-size: 13px; vertical-alignment: center; }
-                                            Field { horizontal-stretch: 1; text <=> root.model-qwen; placeholder: "default (auto)"; }
-                                        }
-                                        HorizontalLayout {
-                                            spacing: 10px;
-                                            Text { text: "GitHub Copilot"; width: 110px; color: Theme.text; font-size: 13px; vertical-alignment: center; }
-                                            Field { horizontal-stretch: 1; text <=> root.model-copilot; placeholder: "default (auto)"; }
-                                        }
-                                        HorizontalLayout {
-                                            spacing: 10px;
-                                            Text { text: "Aider"; width: 110px; color: Theme.text; font-size: 13px; vertical-alignment: center; }
-                                            Field { horizontal-stretch: 1; text <=> root.model-aider; placeholder: "default (auto)"; }
-                                        }
-                                        HorizontalLayout {
-                                            spacing: 10px;
-                                            Text { text: "Cline"; width: 110px; color: Theme.text; font-size: 13px; vertical-alignment: center; }
-                                            Field { horizontal-stretch: 1; text <=> root.model-cline; placeholder: "default (auto)"; }
-                                        }
-                                        HorizontalLayout {
-                                            spacing: 10px;
-                                            Text { text: "Goose"; width: 110px; color: Theme.text; font-size: 13px; vertical-alignment: center; }
-                                            Field { horizontal-stretch: 1; text <=> root.model-goose; placeholder: "default (auto)"; }
-                                        }
-                                        HorizontalLayout {
-                                            spacing: 10px;
-                                            Text { text: "Mistral Vibe"; width: 110px; color: Theme.text; font-size: 13px; vertical-alignment: center; }
-                                            Field { horizontal-stretch: 1; text <=> root.model-vibe; placeholder: "default (auto)"; }
-                                        }
-                                        HorizontalLayout {
-                                            spacing: 10px;
-                                            Text { text: "Roo Code"; width: 110px; color: Theme.text; font-size: 13px; vertical-alignment: center; }
-                                            Field { horizontal-stretch: 1; text <=> root.model-roo; placeholder: "default (auto)"; }
-                                        }
-                                        HorizontalLayout {
-                                            spacing: 10px;
-                                            Text { text: "Kilo Code"; width: 110px; color: Theme.text; font-size: 13px; vertical-alignment: center; }
-                                            Field { horizontal-stretch: 1; text <=> root.model-kilo; placeholder: "default (auto)"; }
+                                            Text { text: row.title; width: 120px; color: Theme.text; font-size: 13px; vertical-alignment: center; }
+                                            Field {
+                                                horizontal-stretch: 1;
+                                                text: row.model;
+                                                placeholder: "default (auto)";
+                                                edited => { root.model-changed(row.index, self.text); }
+                                            }
+                                            ActionButton {
+                                                label: "auto";
+                                                button-width: 64px;
+                                                button-height: 30px;
+                                                enabled: row.model != "";
+                                                clicked => { root.reset-model(row.index); }
+                                            }
                                         }
                                     }
                                 }

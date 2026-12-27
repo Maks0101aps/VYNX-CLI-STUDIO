@@ -10,7 +10,7 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use tokio::process::Command;
-use vynx_core::ProviderId;
+use vynx_core::{InstallKind, ProviderId};
 
 use crate::process::probe_version;
 use crate::process_tree::ProcessTree;
@@ -24,23 +24,19 @@ const ANTIGRAVITY_DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(60);
 const ANTIGRAVITY_INSTALL_TIMEOUT: Duration = Duration::from_secs(300);
 
 pub fn package(provider: ProviderId) -> &'static str {
-    match provider {
-        ProviderId::Codex => "@openai/codex",
-        ProviderId::Antigravity => "antigravity.google/cli",
-        ProviderId::Opencode => "@opencode/cli",
-        ProviderId::Claude => "@anthropic-ai/claude-code",
-        ProviderId::Workbuddy => "@tencent-ai/codebuddy-code",
-        ProviderId::Zcode => "zcode-app-cli",
-        ProviderId::Kimi => "@moonshot-ai/kimi-code",
-        ProviderId::Qwen => "@qwen-code/qwen-code",
-        ProviderId::Copilot => "@github/copilot",
-        ProviderId::Aider => "aider-chat",
-        ProviderId::Cline => "cline",
-        ProviderId::Goose => "block/goose",
-        ProviderId::Vibe => "mistral-vibe",
-        ProviderId::Roo => "@quantum-ai/roo-code-cli",
-        ProviderId::Kilo => "@kilocode/cli",
-    }
+    provider.meta().package
+}
+
+pub fn install_kind(provider: ProviderId) -> InstallKind {
+    provider.meta().install_kind
+}
+
+pub fn install_command(provider: ProviderId) -> &'static str {
+    provider.meta().install_command
+}
+
+pub fn auto_installable(provider: ProviderId) -> bool {
+    provider.meta().install_kind.auto_installable()
 }
 
 fn root(provider: ProviderId) -> PathBuf {
@@ -167,26 +163,25 @@ const NODE_HELP: &str = "Install Node.js LTS with npm from nodejs.org and restar
 const REGISTRY: &str = "https://registry.npmjs.org/";
 
 fn npm_command(provider: ProviderId, prefix: &Path) -> Result<Command, String> {
-    if provider == ProviderId::Antigravity {
-        return Err("Antigravity CLI is not installed via npm".into());
-    }
-    if provider == ProviderId::Aider {
-        return Err(
-            "Aider is installed via Python: run `pip install aider-install && aider-install` or `uv tool install aider-chat`."
-                .into(),
-        );
-    }
-    if provider == ProviderId::Goose {
-        return Err(
-            "Goose is distributed as a native binary: install from https://block.github.io/goose/docs/getting-started/installation."
-                .into(),
-        );
-    }
-    if provider == ProviderId::Vibe {
-        return Err(
-            "Mistral Vibe is installed via Python: run `uv tool install mistral-vibe` or `pip install mistral-vibe`."
-                .into(),
-        );
+    match provider.meta().install_kind {
+        InstallKind::Npm => {}
+        InstallKind::OfficialScript => {
+            return Err(format!("{} is not installed via npm", provider.title()));
+        }
+        InstallKind::PipUv => {
+            return Err(format!(
+                "{} is installed via Python: run `{}`.",
+                provider.title(),
+                provider.meta().install_command
+            ));
+        }
+        InstallKind::Manual => {
+            return Err(format!(
+                "{} is distributed as a native binary: install from {}.",
+                provider.title(),
+                provider.meta().install_command
+            ));
+        }
     }
     let node = which::which("node").map_err(|_| NODE_HELP.to_string())?;
     let npm = which::which(if cfg!(windows) { "npm.cmd" } else { "npm" })

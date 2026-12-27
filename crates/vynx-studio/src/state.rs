@@ -373,7 +373,10 @@ impl StudioViewState {
         }
         let mut queue = Vec::new();
         for (i, agent) in self.agents.iter_mut().enumerate() {
-            if agent.checking || !(index == i as i32 || (index == -1 && !agent.available)) {
+            if agent.checking
+                || !agent.provider.meta().install_kind.auto_installable()
+                || !(index == i as i32 || (index == -1 && !agent.available))
+            {
                 continue;
             }
             agent.installing = true;
@@ -442,6 +445,36 @@ impl StudioViewState {
             .unwrap_or(AccessMode::ReadOnly)
     }
 
+    pub fn set_provider_model(&mut self, index: usize, model: String) {
+        if let Some(&provider) = ProviderId::ALL.get(index) {
+            let trimmed = model.trim().to_string();
+            let target = self.project_config.providers.entry(provider).or_default();
+            target.model = if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed)
+            };
+            self.dirty_config = true;
+            self.status_text = format!(
+                "{} model set to {}",
+                provider.title(),
+                target.model.as_deref().unwrap_or("default (auto)")
+            );
+        }
+    }
+
+    pub fn save_current_settings(&mut self) -> Command {
+        let default_access = self.selected_default_access();
+        self.project_config.default_access = Some(default_access);
+        self.dirty_config = true;
+        self.status_text = "Saving settings and checking trust…".to_string();
+        Command::SaveConfig {
+            project: self.project.clone(),
+            config: self.project_config.clone(),
+            expected_original: self.config_original.clone(),
+        }
+    }
+
     pub fn model_rows(&self) -> Vec<ModelRow> {
         ProviderId::ALL
             .iter()
@@ -449,9 +482,11 @@ impl StudioViewState {
                 provider: provider.as_str().to_string(),
                 title: provider.title().to_string(),
                 model: self
-                    .configs
+                    .project_config
+                    .providers
                     .get(provider)
                     .and_then(|c| c.model.clone())
+                    .or_else(|| self.configs.get(provider).and_then(|c| c.model.clone()))
                     .unwrap_or_default(),
             })
             .collect()
@@ -1429,13 +1464,18 @@ mod tests {
         }
         state.agents[0].available = true;
         assert!(state.begin_install(20).is_empty());
-        assert_eq!(state.begin_install(-1), ProviderId::ALL[1..]);
+        let expected: Vec<ProviderId> = ProviderId::ALL[1..]
+            .iter()
+            .copied()
+            .filter(|p| p.meta().install_kind.auto_installable())
+            .collect();
+        assert_eq!(state.begin_install(-1), expected);
         assert!(state.begin_install(1).is_empty());
         assert!(state.begin_prompt("test").is_err());
         state.finish_install(ProviderId::Antigravity, Err("network error".into()));
         assert!(state.installing());
         assert_eq!(state.agents[1].install_error, "network error");
-        for provider in &ProviderId::ALL[2..] {
+        for provider in &expected[1..] {
             state.finish_install(*provider, Ok("1.0.0".into()));
         }
         assert!(!state.installing());

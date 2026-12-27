@@ -2,10 +2,18 @@
 
 All notable changes to VYNX are documented in this file.
 
-## [0.5.0.1.9] - 2026-12-27
+## [0.5.1] - 2026-12-27
 
 ### Added
-- **Cursor Agent CLI provider (`cursor` / `cursor-agent`)**: added `ProviderId::Cursor` (with `cursor-agent`, `cursor-cli` aliases), `CursorAdapter` (`--print`, `--output-format json`, `--mode plan` / `--force`, `--model`, `-- <task>`), JSON result/usage/cost parser, TUI presets (`sonnet-4`, `gpt-5`, `composer-1`), Studio UI integration, and end-to-end tests.
+- **Unified `ProviderMeta` registry** (`crates/vynx-core/src/model.rs`): single source of truth for all 15 providers (`title`, `as_str`, `default_program`, `package`, `InstallKind`, `install_command`, `login_hint`, `color_rgb`, `model_hint`, `manual_model_detail`, and curated `ModelPreset` lists).
+- **Dynamic Models & Roles UI in VYNX Studio**: replaced 15 hardcoded `model-*` Slint properties with a single dynamic `model-rows` model, added a provider filter field (`Filter providers…`), and per-provider `auto` reset button.
+- **Smart Install UX**: `AgentCard` now exposes `install-kind`, `install-command`, and `auto-installable`. Non-npm/non-script CLIs (`aider`, `vibe`, `goose`) display their exact install command instead of attempting an npm install.
+
+### Changed
+- Synchronized `Cargo.toml` workspace version to `0.5.1` and restored `VYNX_VERSION = env!("CARGO_PKG_VERSION")`.
+- Removed duplicated provider `match` blocks across `install.rs`, `tui/app.rs`, `tui/theme.rs`, `tui/ui.rs`, `app-window.slint`, and `vynx-studio/src/lib.rs`.
+- Updated `README.md` with the complete 15-provider table, install methods, and aliases.
+- Removed stale Cursor Agent entry from `CHANGELOG.md` (replaced by Roo Code & Kilo Code).
 
 ## [0.5.0.1.10] - 2026-12-27
 

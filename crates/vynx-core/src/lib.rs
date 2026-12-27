@@ -13,12 +13,13 @@ pub mod store;
 pub mod trust;
 pub mod worktree;
 
-/// Display version of VYNX.
-pub const VYNX_VERSION: &str = "0.5.0.1.10";
+/// Display version of VYNX, sourced directly from workspace Cargo.toml.
+pub const VYNX_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub use error::VynxError;
 pub use model::{
-    AccessMode, FailureKind, MergeStatus, MergeStrategy, ProviderId, RunKind, RunStatus,
+    AccessMode, FailureKind, InstallKind, MergeStatus, MergeStrategy, ModelPreset, ProviderId,
+    ProviderMeta, RunKind, RunStatus,
 };
 pub use run::{
     FileChange, MergeReport, ProjectRef, RunRecord, StepMerge, StepRecord, Usage, format_duration,

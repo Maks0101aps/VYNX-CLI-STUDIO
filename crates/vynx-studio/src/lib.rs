@@ -183,6 +183,9 @@ fn sync_window(window: &MainWindow, state: &StudioViewState) {
             installing: a.installing,
             install_error: a.install_error.as_str().into(),
             package: vynx_agents::install::package(a.provider).into(),
+            install_kind: a.provider.meta().install_kind.label().into(),
+            install_command: a.provider.meta().install_command.into(),
+            auto_installable: a.provider.meta().install_kind.auto_installable(),
             custom_binary: state
                 .configs
                 .get(&a.provider)
@@ -253,6 +256,27 @@ fn sync_window(window: &MainWindow, state: &StudioViewState) {
     window.set_quota_rows(ModelRc::new(VecModel::from(quotas)));
 }
 
+fn sync_model_rows(window: &MainWindow, state: &StudioViewState) {
+    let filter = window.get_model_filter().trim().to_ascii_lowercase();
+    let rows: Vec<ModelCard> = state
+        .model_rows()
+        .into_iter()
+        .enumerate()
+        .filter(|(_, row)| {
+            filter.is_empty()
+                || row.title.to_ascii_lowercase().contains(&filter)
+                || row.provider.to_ascii_lowercase().contains(&filter)
+        })
+        .map(|(idx, row)| ModelCard {
+            index: idx as i32,
+            provider: SharedString::from(row.provider),
+            title: SharedString::from(row.title),
+            model: SharedString::from(row.model),
+        })
+        .collect();
+    window.set_model_rows(ModelRc::new(VecModel::from(rows)));
+}
+
 /// Populate editable fields from the model (on startup and project switch).
 fn sync_editors(window: &MainWindow, state: &StudioViewState) {
     window.set_search_text(SharedString::default());
@@ -260,22 +284,8 @@ fn sync_editors(window: &MainWindow, state: &StudioViewState) {
     window.set_prompt_text(SharedString::from(state.prompt_text.clone()));
     window.set_team_task(SharedString::from(state.team_task.clone()));
     window.set_project_input(SharedString::from(state.project_input.clone()));
-    let models = state.model_rows();
-    window.set_model_codex(SharedString::from(models[0].model.clone()));
-    window.set_model_antigravity(SharedString::from(models[1].model.clone()));
-    window.set_model_opencode(SharedString::from(models[2].model.clone()));
-    window.set_model_claude(SharedString::from(models[3].model.clone()));
-    window.set_model_workbuddy(SharedString::from(models[4].model.clone()));
-    window.set_model_zcode(SharedString::from(models[5].model.clone()));
-    window.set_model_kimi(SharedString::from(models[6].model.clone()));
-    window.set_model_qwen(SharedString::from(models[7].model.clone()));
-    window.set_model_copilot(SharedString::from(models[8].model.clone()));
-    window.set_model_aider(SharedString::from(models[9].model.clone()));
-    window.set_model_cline(SharedString::from(models[10].model.clone()));
-    window.set_model_goose(SharedString::from(models[11].model.clone()));
-    window.set_model_vibe(SharedString::from(models[12].model.clone()));
-    window.set_model_roo(SharedString::from(models[13].model.clone()));
-    window.set_model_kilo(SharedString::from(models[14].model.clone()));
+    window.set_model_filter(SharedString::default());
+    sync_model_rows(window, state);
 }
 
 fn sync_from_storage(window: &MainWindow) {
@@ -657,36 +667,44 @@ pub fn run(project_arg: Option<PathBuf>) -> Result<(), slint::PlatformError> {
         });
     }
     {
+        window.on_model_changed(move |idx, val| {
+            if idx >= 0 {
+                with_ui_state(|st| st.set_provider_model(idx as usize, val.to_string()));
+            }
+        });
+    }
+    {
+        let weak_reset_model = window.as_weak();
+        window.on_reset_model(move |idx| {
+            if idx >= 0 {
+                with_ui_state(|st| st.set_provider_model(idx as usize, String::new()));
+                if let Some(window) = weak_reset_model.upgrade() {
+                    with_ui_state(|st| sync_model_rows(&window, st));
+                    sync_from_storage(&window);
+                }
+            }
+        });
+    }
+    {
+        let weak_filter_model = window.as_weak();
+        window.on_model_filter_changed(move || {
+            if let Some(window) = weak_filter_model.upgrade() {
+                with_ui_state(|st| sync_model_rows(&window, st));
+            }
+        });
+    }
+    {
         let weak_for_settings = window.as_weak();
         let sender = sender.clone();
         window.on_save_settings(move || {
             let Some(window) = weak_for_settings.upgrade() else {
                 return;
             };
-            let models = [
-                window.get_model_codex().to_string(),
-                window.get_model_antigravity().to_string(),
-                window.get_model_opencode().to_string(),
-                window.get_model_claude().to_string(),
-                window.get_model_workbuddy().to_string(),
-                window.get_model_zcode().to_string(),
-                window.get_model_kimi().to_string(),
-                window.get_model_qwen().to_string(),
-                window.get_model_copilot().to_string(),
-                window.get_model_aider().to_string(),
-                window.get_model_cline().to_string(),
-                window.get_model_goose().to_string(),
-                window.get_model_vibe().to_string(),
-                window.get_model_roo().to_string(),
-                window.get_model_kilo().to_string(),
-            ];
-            let cmd = with_ui_state(|st| {
-                let access = st.selected_default_access();
-                st.save_settings(models, access)
-            });
+            let cmd = with_ui_state(|st| st.save_current_settings());
             if let Some(cmd) = cmd {
                 send_command(&sender, cmd);
             }
+            with_ui_state(|st| sync_model_rows(&window, st));
             sync_from_storage(&window);
         });
     }

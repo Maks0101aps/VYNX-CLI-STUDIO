@@ -46,23 +46,8 @@ pub fn selected_style() -> Style {
 }
 
 pub fn provider_color(provider: ProviderId) -> Color {
-    match provider {
-        ProviderId::Codex => CYAN,
-        ProviderId::Antigravity => VIOLET,
-        ProviderId::Opencode => AMBER,
-        ProviderId::Claude => GREEN,
-        ProviderId::Workbuddy => Color::Rgb(96, 165, 250),
-        ProviderId::Zcode => Color::Rgb(56, 189, 248),
-        ProviderId::Kimi => Color::Rgb(244, 114, 182),
-        ProviderId::Qwen => Color::Rgb(129, 140, 248),
-        ProviderId::Copilot => Color::Rgb(192, 132, 252),
-        ProviderId::Aider => Color::Rgb(74, 222, 128),
-        ProviderId::Cline => Color::Rgb(45, 212, 191),
-        ProviderId::Goose => Color::Rgb(251, 146, 60),
-        ProviderId::Vibe => Color::Rgb(249, 115, 22),
-        ProviderId::Roo => Color::Rgb(168, 85, 247),
-        ProviderId::Kilo => Color::Rgb(250, 204, 21),
-    }
+    let (r, g, b) = provider.meta().color_rgb;
+    Color::Rgb(r, g, b)
 }
 
 pub fn status_color(status: RunStatus) -> Color {

@@ -1,4 +1,4 @@
-# VYNX 0.5.0.1.10
+# VYNX 0.5.1
 
 Open CMD, PowerShell, Windows Terminal, or Bash in your project directory and run `vynx` (or `vynx menu`). This launches the full-screen VYNX TUI built on **Ratatui + Crossterm** with arrow-key navigation. All classic subcommands remain available for automation and scripting.
 
@@ -92,13 +92,13 @@ See [CHANGELOG.md](CHANGELOG.md) for the full release history (`0.3.1`–`0.5.0`
 
 The shared `vynx-engine` executes steps, streams events, handles cancellation, and persists results. Default step timeout is 600 seconds. Common secret key patterns are heuristically redacted in logs and history — always review files before sharing them publicly.
 
-**One terminal for Codex, Antigravity, OpenCode, and Claude Code.**
+**One terminal & desktop Studio for 15 official AI coding CLIs.**
 
 VYNX is a Rust core, CLI/TUI, and desktop Studio that orchestrates already-installed official agent CLIs from one place: checks availability, runs single tasks and role chains (planner → builder → reviewer → …), and saves run history, responses, errors, and changed files.
 
 VYNX does **not** call provider APIs directly, does **not** store logins, tokens, or API keys, and does **not** bypass limits. Authentication, billing, and rate limits remain inside the official CLIs and provider accounts.
 
-> Status: `0.5.0` includes the core + CLI/TUI, shared `vynx-app` controller, graphical `vynx-studio` on Slint (all 9 sections + Team Builder + history filter/diff/export/delete), 4 official CLI providers (Codex, Antigravity, OpenCode, Claude Code), multi-turn chat (`--continue`), official CLI quota queries, and `vynx config` inspection.
+> Status: `0.5.1` includes the core + CLI/TUI, shared `vynx-app` controller, graphical `vynx-studio` on Slint (all 9 sections + dynamic Models & Roles + Team Builder + history filter/diff/export/delete), unified `ProviderMeta` registry for 15 CLI providers, multi-turn chat (`--continue`), official CLI quota queries, and `vynx config` inspection.
 
 ---
 
@@ -170,23 +170,23 @@ vynx history show <ID>
 
 Sign in using each CLI's own command — VYNX never stores credentials:
 
-| Agent | Sign-in command |
-| --- | --- |
-| Codex | `codex login` |
-| Antigravity | run `agy login` in your terminal and sign in with your Google account |
-| OpenCode | `opencode auth login` |
-| Claude Code | `claude login` |
-| WorkBuddy | `codebuddy login` |
-| ZCode (GLM) | run `zcode` or set `ZAI_API_KEY` / `BIGMODEL_API_KEY` |
-| Kimi Code | `kimi login` |
-| Qwen Code | run `qwen` (Qwen OAuth) or set `DASHSCOPE_API_KEY` / `OPENAI_API_KEY` |
-| GitHub Copilot | `copilot login` (or `gh auth login`) |
-| Aider | set `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, or provider key for `aider` |
-| Cline | `cline auth` |
-| Goose | `goose configure` |
-| Mistral Vibe | run `vibe` or set `MISTRAL_API_KEY` |
-| Roo Code | run `roo` or set your provider API key |
-| Kilo Code | `kilocode auth` |
+| Agent | CLI binary | Install method | Sign-in / setup |
+| --- | --- | --- | --- |
+| Codex | `codex` | `npm install -g @openai/codex` | `codex login` |
+| Antigravity | `agy` | official installer (`antigravity.google/cli`) | `agy login` |
+| OpenCode | `opencode` | `npm install -g @opencode/cli` | `opencode auth login` |
+| Claude Code | `claude` | `npm install -g @anthropic-ai/claude-code` | `claude login` |
+| WorkBuddy | `codebuddy` | `npm install -g @tencent-ai/codebuddy-code` | `codebuddy login` |
+| ZCode (GLM) | `zcode` | `npm install -g zcode-app-cli` | run `zcode` or set `ZAI_API_KEY` / `BIGMODEL_API_KEY` |
+| Kimi Code | `kimi` | `npm install -g @moonshot-ai/kimi-code` | `kimi login` |
+| Qwen Code | `qwen` | `npm install -g @qwen-code/qwen-code` | run `qwen` (OAuth) or set `DASHSCOPE_API_KEY` / `OPENAI_API_KEY` |
+| GitHub Copilot | `copilot` | `npm install -g @github/copilot` | `copilot login` (or `gh auth login`) |
+| Aider | `aider` | `uv tool install aider-chat` | set `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` |
+| Cline | `cline` | `npm install -g cline` | `cline auth` |
+| Goose | `goose` | native binary (`block.github.io/goose`) | `goose configure` |
+| Mistral Vibe | `vibe` | `uv tool install mistral-vibe` | run `vibe` or set `MISTRAL_API_KEY` |
+| Roo Code | `roo` | `npm install -g @quantum-ai/roo-code-cli` | run `roo` or set your provider API key |
+| Kilo Code | `kilocode` | `npm install -g @kilocode/cli` | `kilocode auth` |
 
 ---
 

@@ -795,23 +795,7 @@ fn draw_diagnostics(frame: &mut Frame, app: &App, area: Rect) {
 }
 
 fn login_hint_for(p: ProviderId) -> &'static str {
-    match p {
-        ProviderId::Codex => "run `codex login` in your terminal",
-        ProviderId::Antigravity => "run `agy login` and sign in with your Google account",
-        ProviderId::Opencode => "run `opencode auth login`",
-        ProviderId::Claude => "run `claude login` and sign in with your Anthropic account",
-        ProviderId::Workbuddy => "run `codebuddy login` in your terminal",
-        ProviderId::Zcode => "configure `zcode` or set ZAI_API_KEY / BIGMODEL_API_KEY",
-        ProviderId::Kimi => "run `kimi login` and sign in with your Moonshot account",
-        ProviderId::Qwen => "run `qwen` to sign in or set DASHSCOPE_API_KEY / OPENAI_API_KEY",
-        ProviderId::Copilot => "run `copilot login` (or `gh auth login`) with your GitHub account",
-        ProviderId::Aider => "set OPENAI_API_KEY, ANTHROPIC_API_KEY, or provider key for `aider`",
-        ProviderId::Cline => "run `cline auth` or set your provider API key",
-        ProviderId::Goose => "run `goose configure` to set up your provider and API key",
-        ProviderId::Vibe => "run `vibe` to configure or set MISTRAL_API_KEY",
-        ProviderId::Roo => "configure `roo` or set your provider API key",
-        ProviderId::Kilo => "run `kilocode auth` and sign in with your Kilo Code account",
-    }
+    p.meta().login_hint
 }
 
 fn draw_settings(frame: &mut Frame, app: &App, area: Rect) {

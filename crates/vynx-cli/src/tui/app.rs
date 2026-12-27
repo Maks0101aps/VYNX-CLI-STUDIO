@@ -200,39 +200,7 @@ impl ModelPicker {
         }
         out.push(ModelChoice {
             label: "Enter model manually…".to_string(),
-            detail: match self.provider {
-                ProviderId::Codex => "exact model ID from `codex`".into(),
-                ProviderId::Antigravity => "e.g. model slug from `agy` (see list in /model)".into(),
-                ProviderId::Opencode => {
-                    "provider/model format (e.g. anthropic/claude-sonnet-5-5)".into()
-                }
-                ProviderId::Claude => "exact model ID or alias from `claude` (e.g. sonnet)".into(),
-                ProviderId::Workbuddy => {
-                    "exact model ID from `codebuddy` (e.g. deepseek-v3)".into()
-                }
-                ProviderId::Zcode => "GLM model ID from `zcode` (e.g. glm-5.4)".into(),
-                ProviderId::Kimi => "Kimi model ID from `kimi` (e.g. kimi-k2.5)".into(),
-                ProviderId::Qwen => "Qwen model ID from `qwen` (e.g. qwen3-coder-plus)".into(),
-                ProviderId::Copilot => {
-                    "model ID from `copilot` (e.g. claude-sonnet-4.5, gpt-5)".into()
-                }
-                ProviderId::Aider => {
-                    "provider/model ID for `aider` (e.g. anthropic/claude-sonnet-4-6)".into()
-                }
-                ProviderId::Cline => {
-                    "model ID for `cline` (e.g. anthropic/claude-sonnet-4-6)".into()
-                }
-                ProviderId::Goose => "model ID for `goose` (e.g. claude-sonnet-4-6, gpt-5)".into(),
-                ProviderId::Vibe => {
-                    "Mistral model ID for `vibe` (e.g. devstral-2, mistral-large-latest)".into()
-                }
-                ProviderId::Roo => {
-                    "model ID for `roo` (e.g. anthropic/claude-sonnet-4-6, openai/gpt-5)".into()
-                }
-                ProviderId::Kilo => {
-                    "provider/model ID for `kilocode` (e.g. anthropic/claude-sonnet-4.6)".into()
-                }
-            },
+            detail: self.provider.meta().manual_model_detail.to_string(),
             value: None,
             manual: true,
         });
@@ -253,166 +221,17 @@ impl ModelPicker {
     }
 
     pub fn hint(&self) -> &'static str {
-        match self.provider {
-            ProviderId::Codex => {
-                "See all models available for your account with /model inside Codex CLI."
-            }
-            ProviderId::Antigravity => {
-                "Options from Antigravity CLI docs. Availability depends on your account."
-            }
-            ProviderId::Opencode => {
-                "Format: provider/model. Connected providers and models: /models in OpenCode."
-            }
-            ProviderId::Claude => {
-                "Aliases (sonnet, opus, haiku) or full model IDs supported by Claude Code CLI."
-            }
-            ProviderId::Workbuddy => {
-                "Model IDs supported by WorkBuddy / CodeBuddy Code CLI (`codebuddy --model`)."
-            }
-            ProviderId::Zcode => {
-                "GLM model IDs supported by ZCode CLI (`zcode --model`, e.g. glm-5.4, glm-4.7)."
-            }
-            ProviderId::Kimi => {
-                "Model IDs supported by Kimi Code CLI (`kimi --model`, e.g. kimi-k2.5)."
-            }
-            ProviderId::Qwen => {
-                "Model IDs supported by Qwen Code CLI (`qwen --model`, e.g. qwen3-coder-plus)."
-            }
-            ProviderId::Copilot => {
-                "Model IDs supported by GitHub Copilot CLI (`copilot --model`, e.g. claude-sonnet-4.5, gpt-5)."
-            }
-            ProviderId::Aider => {
-                "Model IDs supported by Aider (`aider --model`, e.g. anthropic/claude-sonnet-4-6, deepseek/deepseek-chat)."
-            }
-            ProviderId::Cline => {
-                "Model IDs supported by Cline CLI (`cline -m`, e.g. anthropic/claude-sonnet-4-6, openai/gpt-5)."
-            }
-            ProviderId::Goose => {
-                "Model IDs supported by Goose CLI (`goose run --model`, configured via `goose configure`)."
-            }
-            ProviderId::Vibe => {
-                "Model IDs supported by Mistral Vibe CLI (`vibe --model`, e.g. devstral-2)."
-            }
-            ProviderId::Roo => {
-                "Model IDs supported by Roo Code CLI (`roo --model`, e.g. anthropic/claude-sonnet-4-6)."
-            }
-            ProviderId::Kilo => {
-                "Model IDs supported by Kilo Code CLI (`kilocode run --model`, e.g. anthropic/claude-sonnet-4.6)."
-            }
-        }
+        self.provider.meta().model_hint
     }
 }
 
-fn presets_for(provider: ProviderId) -> &'static [(&'static str, &'static str)] {
-    match provider {
-        ProviderId::Codex => &[("gpt-6.2-sol", "example from Codex CLI docs")],
-        ProviderId::Antigravity => &[
-            (
-                "gemini-4-hydrogen-medium",
-                "example from Antigravity CLI docs",
-            ),
-            (
-                "gemini-4-argon-high",
-                "Gemini Argon (High) · Antigravity CLI",
-            ),
-            (
-                "gemini-3.8-flash-high",
-                "Gemini 3.8 Flash (High) · Antigravity CLI",
-            ),
-            (
-                "gemini-3.6-flash-medium",
-                "Gemini 3.6 Flash (Medium) · Antigravity CLI",
-            ),
-        ],
-        ProviderId::Opencode => &[
-            ("anthropic/claude-sonnet-5-5", "example from OpenCode docs"),
-            ("openai/gpt-6.1-sol", "example from OpenCode docs"),
-        ],
-        ProviderId::Claude => &[
-            ("sonnet", "Claude Sonnet · balanced default"),
-            ("opus", "Claude Opus · complex reasoning"),
-            ("haiku", "Claude Haiku · fast lightweight tasks"),
-        ],
-        ProviderId::Workbuddy => &[
-            ("deepseek-v3", "DeepSeek V3 · WorkBuddy / CodeBuddy"),
-            ("deepseek-r1", "DeepSeek R1 · reasoning"),
-            ("glm-4.7", "GLM 4.7 · WorkBuddy"),
-        ],
-        ProviderId::Zcode => &[
-            ("glm-5.4", "GLM-5.4 · latest flagship Z.ai / Zhipu model"),
-            ("glm-5.2", "GLM-5.2 · balanced coding model"),
-            ("glm-4.7", "GLM-4.7 · fast coding model"),
-        ],
-        ProviderId::Kimi => &[
-            ("kimi-k2.5", "Kimi K2.5 · flagship Moonshot coding model"),
-            ("kimi-k2-thinking", "Kimi K2 Thinking · deep reasoning"),
-            (
-                "kimi-for-coding",
-                "Kimi for Coding · coding-optimized default",
-            ),
-        ],
-        ProviderId::Qwen => &[
-            (
-                "qwen3-coder-plus",
-                "Qwen3 Coder Plus · flagship coding model",
-            ),
-            (
-                "qwen3-coder-flash",
-                "Qwen3 Coder Flash · fast lightweight coding",
-            ),
-            ("qwen3-max", "Qwen3 Max · complex reasoning & architecture"),
-        ],
-        ProviderId::Copilot => &[
-            (
-                "claude-sonnet-4.5",
-                "Claude Sonnet 4.5 · via GitHub Copilot",
-            ),
-            ("gpt-5", "GPT-5 · via GitHub Copilot"),
-            ("gemini-2.5-pro", "Gemini 2.5 Pro · via GitHub Copilot"),
-        ],
-        ProviderId::Aider => &[
-            (
-                "anthropic/claude-sonnet-4-6",
-                "Claude Sonnet 4.6 · via Aider",
-            ),
-            ("openai/gpt-5", "GPT-5 · via Aider"),
-            ("deepseek/deepseek-chat", "DeepSeek Chat · via Aider"),
-        ],
-        ProviderId::Cline => &[
-            (
-                "anthropic/claude-sonnet-4-6",
-                "Claude Sonnet 4.6 · via Cline",
-            ),
-            ("openai/gpt-5", "GPT-5 · via Cline"),
-            ("google/gemini-2.5-pro", "Gemini 2.5 Pro · via Cline"),
-        ],
-        ProviderId::Goose => &[
-            ("claude-sonnet-4-6", "Claude Sonnet 4.6 · via Goose"),
-            ("gpt-5", "GPT-5 · via Goose"),
-            ("gemini-2.5-pro", "Gemini 2.5 Pro · via Goose"),
-        ],
-        ProviderId::Vibe => &[
-            ("devstral-2", "Devstral 2 · flagship Mistral coding model"),
-            ("devstral-small-2", "Devstral Small 2 · fast coding model"),
-            ("mistral-large-latest", "Mistral Large · general reasoning"),
-        ],
-        ProviderId::Roo => &[
-            (
-                "anthropic/claude-sonnet-4-6",
-                "Claude Sonnet 4.6 · via Roo Code",
-            ),
-            ("openai/gpt-5", "GPT-5 · via Roo Code"),
-            ("google/gemini-2.5-pro", "Gemini 2.5 Pro · via Roo Code"),
-        ],
-        ProviderId::Kilo => &[
-            (
-                "anthropic/claude-sonnet-4.6",
-                "Claude Sonnet 4.6 · via Kilo Code",
-            ),
-            ("openai/gpt-5.4-mini", "GPT-5.4 Mini · via Kilo Code"),
-            ("google/gemini-2.5-pro", "Gemini 2.5 Pro · via Kilo Code"),
-        ],
-    }
+fn presets_for(provider: ProviderId) -> Vec<(&'static str, &'static str)> {
+    provider
+        .meta()
+        .presets
+        .iter()
+        .map(|p| (p.id, p.detail))
+        .collect()
 }
 
 #[derive(Debug, Clone)]

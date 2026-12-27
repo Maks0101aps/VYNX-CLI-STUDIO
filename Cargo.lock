@@ -5372,7 +5372,7 @@ dependencies = [
 
 [[package]]
 name = "vynx-agents"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "chrono",
  "libc",
@@ -5387,7 +5387,7 @@ dependencies = [
 
 [[package]]
 name = "vynx-app"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "dunce",
  "tokio",
@@ -5398,7 +5398,7 @@ dependencies = [
 
 [[package]]
 name = "vynx-cli"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "chrono",
  "clap",
@@ -5415,7 +5415,7 @@ dependencies = [
 
 [[package]]
 name = "vynx-core"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "chrono",
  "serde",
@@ -5427,7 +5427,7 @@ dependencies = [
 
 [[package]]
 name = "vynx-engine"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "tokio",
  "vynx-agents",
@@ -5436,7 +5436,7 @@ dependencies = [
 
 [[package]]
 name = "vynx-studio"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "slint",
  "slint-build",
