@@ -187,6 +187,9 @@ pub enum AgentArg {
     /// Zhipu AI / Z.ai ZCode CLI (`zcode`, GLM models).
     #[value(alias = "glm", alias = "z-code", alias = "zai")]
     Zcode,
+    /// Moonshot AI Kimi Code CLI (`kimi`).
+    #[value(alias = "kimi-code", alias = "kimi-cli", alias = "moonshot")]
+    Kimi,
 }
 
 impl From<AgentArg> for ProviderId {
@@ -198,6 +201,7 @@ impl From<AgentArg> for ProviderId {
             AgentArg::Claude => ProviderId::Claude,
             AgentArg::Workbuddy => ProviderId::Workbuddy,
             AgentArg::Zcode => ProviderId::Zcode,
+            AgentArg::Kimi => ProviderId::Kimi,
         }
     }
 }

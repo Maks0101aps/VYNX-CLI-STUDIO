@@ -211,6 +211,7 @@ impl ModelPicker {
                     "exact model ID from `codebuddy` (e.g. deepseek-v3)".into()
                 }
                 ProviderId::Zcode => "GLM model ID from `zcode` (e.g. glm-5.4)".into(),
+                ProviderId::Kimi => "Kimi model ID from `kimi` (e.g. kimi-k2.5)".into(),
             },
             value: None,
             manual: true,
@@ -250,6 +251,9 @@ impl ModelPicker {
             }
             ProviderId::Zcode => {
                 "GLM model IDs supported by ZCode CLI (`zcode --model`, e.g. glm-5.4, glm-4.7)."
+            }
+            ProviderId::Kimi => {
+                "Model IDs supported by Kimi Code CLI (`kimi --model`, e.g. kimi-k2.5)."
             }
         }
     }
@@ -294,6 +298,11 @@ fn presets_for(provider: ProviderId) -> &'static [(&'static str, &'static str)] 
             ("glm-5.4", "GLM-5.4 · latest flagship Z.ai / Zhipu model"),
             ("glm-5.2", "GLM-5.2 · balanced coding model"),
             ("glm-4.7", "GLM-4.7 · fast coding model"),
+        ],
+        ProviderId::Kimi => &[
+            ("kimi-k2.5", "Kimi K2.5 · flagship Moonshot coding model"),
+            ("kimi-k2-thinking", "Kimi K2 Thinking · deep reasoning"),
+            ("kimi-for-coding", "Kimi for Coding · coding-optimized default"),
         ],
     }
 }

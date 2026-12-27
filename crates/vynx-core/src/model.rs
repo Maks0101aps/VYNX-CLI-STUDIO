@@ -25,16 +25,20 @@ pub enum ProviderId {
     /// Zhipu AI / Z.ai ZCode CLI (`zcode`, GLM models).
     #[serde(alias = "glm", alias = "z-code", alias = "zai")]
     Zcode,
+    /// Moonshot AI Kimi Code CLI (`kimi`).
+    #[serde(alias = "kimi-code", alias = "kimi-cli", alias = "moonshot")]
+    Kimi,
 }
 
 impl ProviderId {
-    pub const ALL: [ProviderId; 6] = [
+    pub const ALL: [ProviderId; 7] = [
         ProviderId::Codex,
         ProviderId::Antigravity,
         ProviderId::Opencode,
         ProviderId::Claude,
         ProviderId::Workbuddy,
         ProviderId::Zcode,
+        ProviderId::Kimi,
     ];
 
     /// Default command name and string representation in configs.
@@ -46,6 +50,7 @@ impl ProviderId {
             ProviderId::Claude => "claude",
             ProviderId::Workbuddy => "workbuddy",
             ProviderId::Zcode => "zcode",
+            ProviderId::Kimi => "kimi",
         }
     }
 
@@ -58,6 +63,7 @@ impl ProviderId {
             ProviderId::Claude => "claude",
             ProviderId::Workbuddy => "codebuddy",
             ProviderId::Zcode => "zcode",
+            ProviderId::Kimi => "kimi",
         }
     }
 
@@ -70,6 +76,7 @@ impl ProviderId {
             ProviderId::Claude => "Claude Code",
             ProviderId::Workbuddy => "WorkBuddy",
             ProviderId::Zcode => "ZCode (GLM)",
+            ProviderId::Kimi => "Kimi Code",
         }
     }
 }
@@ -93,8 +100,9 @@ impl FromStr for ProviderId {
                 Ok(ProviderId::Workbuddy)
             }
             "zcode" | "glm" | "z-code" | "zai" => Ok(ProviderId::Zcode),
+            "kimi" | "kimi-code" | "kimi-cli" | "moonshot" => Ok(ProviderId::Kimi),
             other => Err(format!(
-                "unknown agent '{other}' (expected codex, antigravity, opencode, claude, workbuddy, or zcode)"
+                "unknown agent '{other}' (expected codex, antigravity, opencode, claude, workbuddy, zcode, or kimi)"
             )),
         }
     }

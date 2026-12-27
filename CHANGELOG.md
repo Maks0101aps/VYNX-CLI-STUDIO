@@ -2,6 +2,11 @@
 
 All notable changes to VYNX are documented in this file.
 
+## [0.5.0.1.2] - 2026-12-27
+
+### Added
+- **Kimi Code CLI provider (`kimi`)**: added `ProviderId::Kimi` (with `kimi-code`, `kimi-cli`, `moonshot` aliases), `KimiAdapter` (`--print`, `--output-format stream-json`, `--plan` / `--yolo`, `--model`, `--prompt`), streaming JSONL parser with tool/text/usage events, npm installer metadata (`@moonshot-ai/kimi-code`), TUI presets (`kimi-k2.5`, `kimi-k2-thinking`, `kimi-for-coding`), Studio UI integration, and end-to-end tests.
+
 ## [0.5.0.1.1] - 2026-12-27
 
 ### Added

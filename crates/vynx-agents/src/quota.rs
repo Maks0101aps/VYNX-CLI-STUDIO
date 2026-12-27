@@ -142,6 +142,9 @@ pub async fn fetch_quota(
         ProviderId::Zcode => {
             Err("ZCode (GLM) does not expose account quota through its CLI".to_string())
         }
+        ProviderId::Kimi => {
+            Err("Kimi Code does not expose account quota through its CLI".to_string())
+        }
     }
 }
 

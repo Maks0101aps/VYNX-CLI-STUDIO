@@ -10,6 +10,7 @@ pub mod classify;
 pub mod claude;
 pub mod codex;
 pub mod install;
+pub mod kimi;
 pub mod opencode;
 pub mod parser;
 pub mod process;
@@ -27,6 +28,7 @@ pub use antigravity::AntigravityAdapter;
 pub use classify::classify_failure;
 pub use claude::ClaudeAdapter;
 pub use codex::CodexAdapter;
+pub use kimi::KimiAdapter;
 pub use opencode::OpenCodeAdapter;
 pub use parser::{AgentEvent, OutputParser, ParseOutcome, strip_ansi};
 pub use process::{
@@ -43,6 +45,7 @@ static OPENCODE: OpenCodeAdapter = OpenCodeAdapter;
 static CLAUDE: ClaudeAdapter = ClaudeAdapter;
 static WORKBUDDY: WorkbuddyAdapter = WorkbuddyAdapter;
 static ZCODE: ZcodeAdapter = ZcodeAdapter;
+static KIMI: KimiAdapter = KimiAdapter;
 
 /// Adapter for the selected provider.
 pub fn adapter_for(provider: ProviderId) -> &'static dyn AgentAdapter {
@@ -53,5 +56,6 @@ pub fn adapter_for(provider: ProviderId) -> &'static dyn AgentAdapter {
         ProviderId::Claude => &CLAUDE,
         ProviderId::Workbuddy => &WORKBUDDY,
         ProviderId::Zcode => &ZCODE,
+        ProviderId::Kimi => &KIMI,
     }
 }

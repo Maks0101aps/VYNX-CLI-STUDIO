@@ -4371,3 +4371,36 @@ fn run_single_zcode_works_end_to_end() {
     assert_eq!(usage.input_tokens, Some(50));
     assert_eq!(usage.output_tokens, Some(20));
 }
+
+#[test]
+fn run_single_kimi_works_end_to_end() {
+    let env = TestEnv::new("run-kimi");
+    env.set_project_config(&fake_config(json!({})));
+    let project = env.project_arg();
+
+    let out = env.run_with_env(
+        &[
+            "run",
+            "--agent",
+            "kimi",
+            "--project",
+            &project,
+            "--json",
+            "Summarize architecture",
+        ],
+        &[("FAKE_PROVIDER", "kimi")],
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", describe(&out));
+    let record = stdout_record(&out);
+    assert_eq!(record.steps[0].agent, ProviderId::Kimi);
+    assert!(
+        record.steps[0]
+            .final_response
+            .as_deref()
+            .unwrap()
+            .contains("FAKE kimi response")
+    );
+    let usage = record.steps[0].usage.as_ref().unwrap();
+    assert_eq!(usage.input_tokens, Some(60));
+    assert_eq!(usage.output_tokens, Some(22));
+}
