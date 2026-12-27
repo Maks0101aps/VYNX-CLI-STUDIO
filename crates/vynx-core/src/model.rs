@@ -34,10 +34,13 @@ pub enum ProviderId {
     /// GitHub Copilot CLI (`copilot`).
     #[serde(alias = "github-copilot", alias = "gh-copilot")]
     Copilot,
+    /// Aider AI pair programming CLI (`aider`).
+    #[serde(alias = "aider-chat")]
+    Aider,
 }
 
 impl ProviderId {
-    pub const ALL: [ProviderId; 9] = [
+    pub const ALL: [ProviderId; 10] = [
         ProviderId::Codex,
         ProviderId::Antigravity,
         ProviderId::Opencode,
@@ -47,6 +50,7 @@ impl ProviderId {
         ProviderId::Kimi,
         ProviderId::Qwen,
         ProviderId::Copilot,
+        ProviderId::Aider,
     ];
 
     /// Default command name and string representation in configs.
@@ -61,6 +65,7 @@ impl ProviderId {
             ProviderId::Kimi => "kimi",
             ProviderId::Qwen => "qwen",
             ProviderId::Copilot => "copilot",
+            ProviderId::Aider => "aider",
         }
     }
 
@@ -76,6 +81,7 @@ impl ProviderId {
             ProviderId::Kimi => "kimi",
             ProviderId::Qwen => "qwen",
             ProviderId::Copilot => "copilot",
+            ProviderId::Aider => "aider",
         }
     }
 
@@ -91,6 +97,7 @@ impl ProviderId {
             ProviderId::Kimi => "Kimi Code",
             ProviderId::Qwen => "Qwen Code",
             ProviderId::Copilot => "GitHub Copilot",
+            ProviderId::Aider => "Aider",
         }
     }
 }
@@ -117,8 +124,9 @@ impl FromStr for ProviderId {
             "kimi" | "kimi-code" | "kimi-cli" | "moonshot" => Ok(ProviderId::Kimi),
             "qwen" | "qwen-code" | "qwen-cli" => Ok(ProviderId::Qwen),
             "copilot" | "github-copilot" | "gh-copilot" => Ok(ProviderId::Copilot),
+            "aider" | "aider-chat" => Ok(ProviderId::Aider),
             other => Err(format!(
-                "unknown agent '{other}' (expected codex, antigravity, opencode, claude, workbuddy, zcode, kimi, qwen, or copilot)"
+                "unknown agent '{other}' (expected codex, antigravity, opencode, claude, workbuddy, zcode, kimi, qwen, copilot, or aider)"
             )),
         }
     }

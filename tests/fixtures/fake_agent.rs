@@ -189,6 +189,9 @@ fn main() -> ExitCode {
                 .any(|pair| pair[0] == "--allow-tool" && pair[1] == "write")
                 || args.iter().any(|arg| arg == "--allow-all")
         }
+        "aider" => args
+            .windows(2)
+            .any(|pair| pair[0] == "--chat-mode" && pair[1] == "code"),
         _ => false,
     };
     let provider_key = provider.to_uppercase();
@@ -232,6 +235,7 @@ fn main() -> ExitCode {
         "kimi" => emit_kimi(&args, written_file.as_deref()),
         "qwen" => emit_qwen(&args, written_file.as_deref()),
         "copilot" => emit_copilot(&args, written_file.as_deref()),
+        "aider" => emit_aider(&args, written_file.as_deref()),
         other => {
             eprintln!("fake agent: unknown provider {other}");
             return ExitCode::from(2);
@@ -256,6 +260,7 @@ fn emit_missing_answer(provider: &str) {
         "kimi" => println!("{{\"type\":\"result\",\"result\":\"\"}}"),
         "qwen" => println!("{{\"response\":\"\"}}"),
         "copilot" => println!("{{\"result\":\"\"}}"),
+        "aider" => println!(""),
         "opencode" => {
             println!("{{\"type\":\"step_start\",\"part\":{{\"type\":\"step-start\"}}}}");
             println!(
@@ -432,6 +437,25 @@ fn emit_copilot(args: &[String], written_file: Option<&str>) {
         "{{\"result\":{},\"usage\":{{\"input_tokens\":85,\"output_tokens\":30}}}}",
         json_string(&answer)
     );
+}
+
+fn flag_value(args: &[String], flag: &str) -> String {
+    let mut index = 0;
+    while index < args.len() {
+        if args[index] == flag {
+            return args.get(index + 1).cloned().unwrap_or_default();
+        }
+        index += 1;
+    }
+    String::new()
+}
+
+fn emit_aider(args: &[String], written_file: Option<&str>) {
+    let prompt = flag_value(args, "--message");
+    if let Some(path) = written_file {
+        eprintln!("fake note: aider modified file {path}");
+    }
+    println!("FAKE aider response. Task: {prompt}");
 }
 
 fn emit_opencode(args: &[String], written_file: Option<&str>) {

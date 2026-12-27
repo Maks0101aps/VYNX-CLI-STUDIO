@@ -196,6 +196,9 @@ pub enum AgentArg {
     /// GitHub Copilot CLI (`copilot`).
     #[value(alias = "github-copilot", alias = "gh-copilot")]
     Copilot,
+    /// Aider AI pair programming CLI (`aider`).
+    #[value(alias = "aider-chat")]
+    Aider,
 }
 
 impl From<AgentArg> for ProviderId {
@@ -210,6 +213,7 @@ impl From<AgentArg> for ProviderId {
             AgentArg::Kimi => ProviderId::Kimi,
             AgentArg::Qwen => ProviderId::Qwen,
             AgentArg::Copilot => ProviderId::Copilot,
+            AgentArg::Aider => ProviderId::Aider,
         }
     }
 }

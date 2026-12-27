@@ -34,6 +34,7 @@ pub fn package(provider: ProviderId) -> &'static str {
         ProviderId::Kimi => "@moonshot-ai/kimi-code",
         ProviderId::Qwen => "@qwen-code/qwen-code",
         ProviderId::Copilot => "@github/copilot",
+        ProviderId::Aider => "aider-chat",
     }
 }
 
@@ -129,6 +130,7 @@ fn login_command_in(base: &Path, provider: ProviderId) -> Option<String> {
         ProviderId::Kimi => " login",
         ProviderId::Qwen => "",
         ProviderId::Copilot => " login",
+        ProviderId::Aider => "",
         ProviderId::Antigravity => unreachable!("antigravity handled above"),
     };
     Some(shell_command(&launcher, args))
@@ -157,6 +159,12 @@ const REGISTRY: &str = "https://registry.npmjs.org/";
 fn npm_command(provider: ProviderId, prefix: &Path) -> Result<Command, String> {
     if provider == ProviderId::Antigravity {
         return Err("Antigravity CLI is not installed via npm".into());
+    }
+    if provider == ProviderId::Aider {
+        return Err(
+            "Aider is installed via Python: run `pip install aider-install && aider-install` or `uv tool install aider-chat`."
+                .into(),
+        );
     }
     let node = which::which("node").map_err(|_| NODE_HELP.to_string())?;
     let npm = which::which(if cfg!(windows) { "npm.cmd" } else { "npm" })

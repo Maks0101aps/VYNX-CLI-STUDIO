@@ -4471,3 +4471,33 @@ fn run_single_copilot_works_end_to_end() {
     assert_eq!(usage.input_tokens, Some(85));
     assert_eq!(usage.output_tokens, Some(30));
 }
+
+#[test]
+fn run_single_aider_works_end_to_end() {
+    let env = TestEnv::new("run-aider");
+    env.set_project_config(&fake_config(json!({})));
+    let project = env.project_arg();
+
+    let out = env.run_with_env(
+        &[
+            "run",
+            "--agent",
+            "aider",
+            "--project",
+            &project,
+            "--json",
+            "Add docstrings",
+        ],
+        &[("FAKE_PROVIDER", "aider")],
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", describe(&out));
+    let record = stdout_record(&out);
+    assert_eq!(record.steps[0].agent, ProviderId::Aider);
+    assert!(
+        record.steps[0]
+            .final_response
+            .as_deref()
+            .unwrap()
+            .contains("FAKE aider response")
+    );
+}

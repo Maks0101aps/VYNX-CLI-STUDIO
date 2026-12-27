@@ -216,6 +216,9 @@ impl ModelPicker {
                 ProviderId::Copilot => {
                     "model ID from `copilot` (e.g. claude-sonnet-4.5, gpt-5)".into()
                 }
+                ProviderId::Aider => {
+                    "provider/model ID for `aider` (e.g. anthropic/claude-sonnet-4-6)".into()
+                }
             },
             value: None,
             manual: true,
@@ -265,6 +268,9 @@ impl ModelPicker {
             ProviderId::Copilot => {
                 "Model IDs supported by GitHub Copilot CLI (`copilot --model`, e.g. claude-sonnet-4.5, gpt-5)."
             }
+            ProviderId::Aider => {
+                "Model IDs supported by Aider (`aider --model`, e.g. anthropic/claude-sonnet-4-6, deepseek/deepseek-chat)."
+            }
         }
     }
 }
@@ -312,17 +318,37 @@ fn presets_for(provider: ProviderId) -> &'static [(&'static str, &'static str)] 
         ProviderId::Kimi => &[
             ("kimi-k2.5", "Kimi K2.5 · flagship Moonshot coding model"),
             ("kimi-k2-thinking", "Kimi K2 Thinking · deep reasoning"),
-            ("kimi-for-coding", "Kimi for Coding · coding-optimized default"),
+            (
+                "kimi-for-coding",
+                "Kimi for Coding · coding-optimized default",
+            ),
         ],
         ProviderId::Qwen => &[
-            ("qwen3-coder-plus", "Qwen3 Coder Plus · flagship coding model"),
-            ("qwen3-coder-flash", "Qwen3 Coder Flash · fast lightweight coding"),
+            (
+                "qwen3-coder-plus",
+                "Qwen3 Coder Plus · flagship coding model",
+            ),
+            (
+                "qwen3-coder-flash",
+                "Qwen3 Coder Flash · fast lightweight coding",
+            ),
             ("qwen3-max", "Qwen3 Max · complex reasoning & architecture"),
         ],
         ProviderId::Copilot => &[
-            ("claude-sonnet-4.5", "Claude Sonnet 4.5 · via GitHub Copilot"),
+            (
+                "claude-sonnet-4.5",
+                "Claude Sonnet 4.5 · via GitHub Copilot",
+            ),
             ("gpt-5", "GPT-5 · via GitHub Copilot"),
             ("gemini-2.5-pro", "Gemini 2.5 Pro · via GitHub Copilot"),
+        ],
+        ProviderId::Aider => &[
+            (
+                "anthropic/claude-sonnet-4-6",
+                "Claude Sonnet 4.6 · via Aider",
+            ),
+            ("openai/gpt-5", "GPT-5 · via Aider"),
+            ("deepseek/deepseek-chat", "DeepSeek Chat · via Aider"),
         ],
     }
 }

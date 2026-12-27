@@ -2,6 +2,11 @@
 
 All notable changes to VYNX are documented in this file.
 
+## [0.5.0.1.5] - 2026-12-27
+
+### Added
+- **Aider CLI provider (`aider`)**: added `ProviderId::Aider` (with `aider-chat` alias), `AiderAdapter` (`--no-auto-commits`, `--no-pretty`, `--chat-mode ask | code`, `--yes-always`, `--model`, `--message`), plain-text & optional JSON parser, TUI presets (`anthropic/claude-sonnet-4-6`, `openai/gpt-5`, `deepseek/deepseek-chat`), Studio UI integration, and end-to-end tests.
+
 ## [0.5.0.1.4] - 2026-12-27
 
 ### Added

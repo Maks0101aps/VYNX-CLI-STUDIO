@@ -127,4 +127,10 @@ export component AgentIcon inherits Rectangle {
         commands: "M12 4C6.5 4 3 7.5 3 12.5V16C3 17.7 4.3 19 6 19H9.5L12 16.5L14.5 19H18C19.7 19 21 17.7 21 16V12.5C21 7.5 17.5 4 12 4ZM8.5 11A1.5 1.5 0 1 1 8.5 14A1.5 1.5 0 1 1 8.5 11ZM15.5 11A1.5 1.5 0 1 1 15.5 14A1.5 1.5 0 1 1 15.5 11Z";
         fill: #c084fc;
     }
+    if agent == "Aider" : Path {
+        width: root.size; height: root.size;
+        viewbox-width: 24; viewbox-height: 24;
+        commands: "M12 3L21 20H16.8L14.9 16H9.1L7.2 20H3L12 3ZM12 9.4L10.3 13H13.7L12 9.4Z";
+        fill: #4ade80;
+    }
 }

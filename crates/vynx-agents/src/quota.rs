@@ -130,27 +130,10 @@ pub async fn fetch_quota(
             let binary = resolve_binary(provider, config).map_err(|e| e.to_string())?;
             fetch_antigravity(&binary).await
         }
-        ProviderId::Opencode => {
-            Err("OpenCode does not expose account quota through its CLI".to_string())
-        }
-        ProviderId::Claude => {
-            Err("Claude Code does not expose account quota through its CLI".to_string())
-        }
-        ProviderId::Workbuddy => {
-            Err("WorkBuddy does not expose account quota through its CLI".to_string())
-        }
-        ProviderId::Zcode => {
-            Err("ZCode (GLM) does not expose account quota through its CLI".to_string())
-        }
-        ProviderId::Kimi => {
-            Err("Kimi Code does not expose account quota through its CLI".to_string())
-        }
-        ProviderId::Qwen => {
-            Err("Qwen Code does not expose account quota through its CLI".to_string())
-        }
-        ProviderId::Copilot => {
-            Err("GitHub Copilot does not expose account quota through its CLI".to_string())
-        }
+        other => Err(format!(
+            "{} does not expose account quota through its CLI",
+            other.title()
+        )),
     }
 }
 

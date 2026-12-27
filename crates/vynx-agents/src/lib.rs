@@ -5,6 +5,7 @@
 //! directly (without a shell), and parses structured output into common events.
 
 pub mod adapter;
+pub mod aider;
 pub mod antigravity;
 pub mod classify;
 pub mod claude;
@@ -26,6 +27,7 @@ use vynx_core::ProviderId;
 pub use adapter::{
     AgentAdapter, AgentError, CliVersion, Invocation, InvocationContext, VersionCompatibility,
 };
+pub use aider::AiderAdapter;
 pub use antigravity::AntigravityAdapter;
 pub use classify::classify_failure;
 pub use claude::ClaudeAdapter;
@@ -52,6 +54,7 @@ static ZCODE: ZcodeAdapter = ZcodeAdapter;
 static KIMI: KimiAdapter = KimiAdapter;
 static QWEN: QwenAdapter = QwenAdapter;
 static COPILOT: CopilotAdapter = CopilotAdapter;
+static AIDER: AiderAdapter = AiderAdapter;
 
 /// Adapter for the selected provider.
 pub fn adapter_for(provider: ProviderId) -> &'static dyn AgentAdapter {
@@ -65,5 +68,6 @@ pub fn adapter_for(provider: ProviderId) -> &'static dyn AgentAdapter {
         ProviderId::Kimi => &KIMI,
         ProviderId::Qwen => &QWEN,
         ProviderId::Copilot => &COPILOT,
+        ProviderId::Aider => &AIDER,
     }
 }
