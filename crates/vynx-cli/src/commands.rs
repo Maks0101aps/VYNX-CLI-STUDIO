@@ -46,6 +46,7 @@ pub async fn dispatch(cli: Cli) -> Result<i32, VynxError> {
         Command::Worktrees(args) => cmd_worktrees(args),
         Command::Config(args) => cmd_config(args),
         Command::Mcp(args) => cmd_mcp(args),
+        Command::Skills(args) => cmd_skills(args),
         Command::Update(args) => cmd_update(args).await,
     }
 }
@@ -1761,6 +1762,88 @@ fn set_mcp_enabled(
         if enable { "Enabled" } else { "Disabled" }
     );
     Ok(0)
+}
+
+fn cmd_skills(args: SkillsArgs) -> Result<i32, VynxError> {
+    use vynx_core::skills::{
+        discover_skills, global_skills_dir, project_skills_dir, remove_skill, write_skill,
+    };
+
+    match args.command {
+        SkillsCommand::List { project, json } => {
+            let project = canonical_project(&project)?;
+            let skills = discover_skills(&project);
+            if json {
+                println!("{}", serde_json::to_string_pretty(&skills)?);
+                return Ok(0);
+            }
+            if skills.is_empty() {
+                println!(
+                    "No skills found. Create one with `vynx skills add <name> --description <text>`."
+                );
+                return Ok(0);
+            }
+            println!("Skills ({}):", skills.len());
+            for s in &skills {
+                println!(
+                    "  [{}] {} — {}",
+                    s.scope.as_str(),
+                    s.name,
+                    if s.description.is_empty() {
+                        "(no description)"
+                    } else {
+                        &s.description
+                    }
+                );
+            }
+            Ok(0)
+        }
+        SkillsCommand::Add {
+            name,
+            description,
+            body,
+            global,
+            project,
+        } => {
+            let dir = if global {
+                global_skills_dir()
+            } else {
+                project_skills_dir(&canonical_project(&project)?)
+            };
+            let path = write_skill(&dir, &name, &description, &body)?;
+            println!("Created skill '{name}' at {}", display_path(&path));
+            Ok(0)
+        }
+        SkillsCommand::Show { name, project } => {
+            let project = canonical_project(&project)?;
+            let skills = discover_skills(&project);
+            let Some(skill) = skills.into_iter().find(|s| s.name == name) else {
+                return Err(VynxError::message(format!("skill '{name}' not found")));
+            };
+            println!(
+                "# {} [{}]\n{}\n\n{}",
+                skill.name,
+                skill.scope.as_str(),
+                skill.description,
+                skill.body
+            );
+            Ok(0)
+        }
+        SkillsCommand::Remove {
+            name,
+            global,
+            project,
+        } => {
+            let dir = if global {
+                global_skills_dir()
+            } else {
+                project_skills_dir(&canonical_project(&project)?)
+            };
+            remove_skill(&dir, &name)?;
+            println!("Removed skill '{name}' from {}", display_path(&dir));
+            Ok(0)
+        }
+    }
 }
 
 async fn cmd_update(args: UpdateArgs) -> Result<i32, VynxError> {

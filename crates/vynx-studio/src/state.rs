@@ -1404,8 +1404,7 @@ impl StudioViewState {
                 outcome: Ok(Some(info)),
             } => {
                 self.update_banner = format!("Update v{} available", info.latest_version);
-                self.status_text =
-                    format!("New VYNX v{} available on GitHub", info.latest_version);
+                self.status_text = format!("New VYNX v{} available on GitHub", info.latest_version);
                 self.available_update = Some(info.clone());
             }
             AppEvent::UpdateDownloaded { outcome } => {

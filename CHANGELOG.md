@@ -2,6 +2,11 @@
 
 All notable changes to VYNX are documented in this file.
 
+## [0.5.3.1] - 2026-12-27
+
+### Added
+- **Skills system (`vynx-core::skills` + `vynx skills list|add|show|remove`)**: discovers `SKILL.md` files in `$VYNX_HOME/skills/<name>/SKILL.md` (global) and `.vynx/skills/<name>/SKILL.md` (project), parses YAML frontmatter (`name`, `description`) and markdown instructions, and supports creating, inspecting, and removing skills.
+
 ## [0.5.3] - 2026-12-27
 
 ### Added

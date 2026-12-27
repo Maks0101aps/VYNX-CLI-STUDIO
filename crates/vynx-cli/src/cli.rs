@@ -65,8 +65,53 @@ pub enum Command {
     Config(ConfigArgs),
     /// Manage Model Context Protocol (MCP) servers (.vynx/mcp.json and global)
     Mcp(McpArgs),
+    /// Manage reusable agent Skills (.vynx/skills/<name>/SKILL.md and global)
+    Skills(SkillsArgs),
     /// Check GitHub Releases for a newer VYNX version and optionally download it
     Update(UpdateArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct SkillsArgs {
+    #[command(subcommand)]
+    pub command: SkillsCommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum SkillsCommand {
+    /// List discovered skills (merged global + project)
+    List {
+        #[arg(long, value_name = "PATH", default_value = ".")]
+        project: PathBuf,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Create or update a SKILL.md entry
+    Add {
+        name: String,
+        #[arg(long)]
+        description: String,
+        #[arg(long, default_value = "Follow these instructions carefully.")]
+        body: String,
+        #[arg(long)]
+        global: bool,
+        #[arg(long, value_name = "PATH", default_value = ".")]
+        project: PathBuf,
+    },
+    /// Show the full instructions of a skill
+    Show {
+        name: String,
+        #[arg(long, value_name = "PATH", default_value = ".")]
+        project: PathBuf,
+    },
+    /// Remove a skill directory
+    Remove {
+        name: String,
+        #[arg(long)]
+        global: bool,
+        #[arg(long, value_name = "PATH", default_value = ".")]
+        project: PathBuf,
+    },
 }
 
 #[derive(Debug, Args)]

@@ -10,12 +10,13 @@ pub mod mcp;
 pub mod model;
 pub mod roles;
 pub mod run;
+pub mod skills;
 pub mod store;
 pub mod trust;
 pub mod worktree;
 
-/// Display version of VYNX, sourced directly from workspace Cargo.toml.
-pub const VYNX_VERSION: &str = env!("CARGO_PKG_VERSION");
+/// Display version of VYNX.
+pub const VYNX_VERSION: &str = "0.5.3.1";
 
 pub use error::VynxError;
 pub use model::{
