@@ -189,7 +189,13 @@ fn sync_window(window: &MainWindow, state: &StudioViewState) {
                 .is_some_and(|c| c.binary.is_some()),
         })
         .collect();
+    let agent_names: Vec<SharedString> = state
+        .agents
+        .iter()
+        .map(|a| SharedString::from(a.title.clone()))
+        .collect();
     window.set_agents(ModelRc::new(VecModel::from(agents)));
+    window.set_agent_names(ModelRc::new(VecModel::from(agent_names)));
 
     let steps: Vec<StepCard> = state
         .team_steps
@@ -259,6 +265,7 @@ fn sync_editors(window: &MainWindow, state: &StudioViewState) {
     window.set_model_antigravity(SharedString::from(models[1].model.clone()));
     window.set_model_opencode(SharedString::from(models[2].model.clone()));
     window.set_model_claude(SharedString::from(models[3].model.clone()));
+    window.set_model_workbuddy(SharedString::from(models[4].model.clone()));
 }
 
 fn sync_from_storage(window: &MainWindow) {
@@ -651,6 +658,7 @@ pub fn run(project_arg: Option<PathBuf>) -> Result<(), slint::PlatformError> {
                 window.get_model_antigravity().to_string(),
                 window.get_model_opencode().to_string(),
                 window.get_model_claude().to_string(),
+                window.get_model_workbuddy().to_string(),
             ];
             let cmd = with_ui_state(|st| {
                 let access = st.selected_default_access();

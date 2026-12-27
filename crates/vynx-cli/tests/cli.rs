@@ -240,12 +240,11 @@ fn fake_binary_json() -> Value {
 
 fn fake_providers() -> Value {
     let fake = fake_binary_json();
-    json!({
-        "codex": { "binary": fake },
-        "antigravity": { "binary": fake },
-        "opencode": { "binary": fake },
-        "claude": { "binary": fake },
-    })
+    let mut map = serde_json::Map::new();
+    for provider in ProviderId::ALL {
+        map.insert(provider.as_str().to_string(), json!({ "binary": fake }));
+    }
+    Value::Object(map)
 }
 
 /// Project config with fake agents and extra fields.
@@ -271,14 +270,13 @@ fn missing_binary_config(root: &Path) -> Value {
         .join("no-such-agent-binary")
         .to_string_lossy()
         .into_owned();
+    let mut map = serde_json::Map::new();
+    for provider in ProviderId::ALL {
+        map.insert(provider.as_str().to_string(), json!({ "binary": missing }));
+    }
     json!({
         "version": 1,
-        "providers": {
-            "codex": { "binary": missing },
-            "antigravity": { "binary": missing },
-            "opencode": { "binary": missing },
-            "claude": { "binary": missing },
-        },
+        "providers": Value::Object(map),
     })
 }
 
@@ -391,12 +389,14 @@ fn doctor_and_providers_report_available_agents() {
     let list = statuses
         .as_array()
         .expect("doctor --json should return an array");
-    assert_eq!(list.len(), 4);
+    let expected_count = ProviderId::ALL.len();
+    assert_eq!(list.len(), expected_count);
     let providers: Vec<&str> = list
         .iter()
         .map(|s| s["provider"].as_str().unwrap())
         .collect();
-    assert_eq!(providers, ["codex", "antigravity", "opencode", "claude"]);
+    let expected_providers: Vec<&str> = ProviderId::ALL.iter().map(|p| p.as_str()).collect();
+    assert_eq!(providers, expected_providers);
     for status in list {
         assert_eq!(status["available"], json!(true), "{status}");
         let version = status["version"].as_str().unwrap();
@@ -419,13 +419,14 @@ fn doctor_and_providers_report_available_agents() {
     assert!(hint_by_provider[1].1.contains("agy login"));
     assert!(hint_by_provider[2].1.contains("opencode auth login"));
     assert!(hint_by_provider[3].1.contains("claude login"));
+    assert!(hint_by_provider[4].1.contains("codebuddy login"));
 
     // --- doctor (text) ---
     let out = env.run(&["doctor", "--project", &project]);
     assert_eq!(out.status.code(), Some(0), "{}", describe(&out));
     let body = stdout(&out);
     assert!(body.contains("VYNX doctor"), "{body}");
-    assert_eq!(body.matches("[ok]").count(), 4, "{body}");
+    assert_eq!(body.matches("[ok]").count(), expected_count, "{body}");
     assert!(body.contains("Codex"), "{body}");
     assert!(body.contains("Ready to work"), "{body}");
     assert!(body.contains("codex login"), "{body}");
@@ -434,15 +435,14 @@ fn doctor_and_providers_report_available_agents() {
     let out = env.run(&["providers", "--project", &project, "--json"]);
     assert_eq!(out.status.code(), Some(0), "{}", describe(&out));
     let statuses = stdout_json(&out);
-    assert_eq!(statuses.as_array().unwrap().len(), 4);
+    assert_eq!(statuses.as_array().unwrap().len(), expected_count);
 
     let out = env.run(&["providers", "--project", &project]);
     assert_eq!(out.status.code(), Some(0), "{}", describe(&out));
     let body = stdout(&out);
-    assert!(body.contains("[ok] codex"), "{body}");
-    assert!(body.contains("[ok] antigravity"), "{body}");
-    assert!(body.contains("[ok] opencode"), "{body}");
-    assert!(body.contains("[ok] claude"), "{body}");
+    for p in ProviderId::ALL {
+        assert!(body.contains(&format!("[ok] {}", p.as_str())), "{body}");
+    }
     assert!(
         env.calls().is_empty(),
         "doctor/providers should not launch agents"
@@ -470,7 +470,11 @@ fn doctor_without_available_agents_returns_one() {
     assert_eq!(out.status.code(), Some(1), "{}", describe(&out));
     let body = stdout(&out);
     assert!(body.contains("No agents available"), "{body}");
-    assert_eq!(body.matches("[--]").count(), 4, "{body}");
+    assert_eq!(
+        body.matches("[--]").count(),
+        ProviderId::ALL.len(),
+        "{body}"
+    );
 
     let out = env.run(&["providers", "--project", &project]);
     assert_eq!(out.status.code(), Some(1), "{}", describe(&out));
@@ -4299,4 +4303,38 @@ fn run_single_claude_works_end_to_end() {
     assert_eq!(usage.input_tokens, Some(40));
     assert_eq!(usage.output_tokens, Some(15));
     assert_eq!(usage.cost_usd, Some(0.002));
+}
+
+#[test]
+fn run_single_workbuddy_works_end_to_end() {
+    let env = TestEnv::new("run-workbuddy");
+    env.set_project_config(&fake_config(json!({})));
+    let project = env.project_arg();
+
+    let out = env.run_with_env(
+        &[
+            "run",
+            "--agent",
+            "workbuddy",
+            "--project",
+            &project,
+            "--json",
+            "Refactor parser",
+        ],
+        &[("FAKE_PROVIDER", "workbuddy")],
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", describe(&out));
+    let record = stdout_record(&out);
+    assert_eq!(record.steps[0].agent, ProviderId::Workbuddy);
+    assert!(
+        record.steps[0]
+            .final_response
+            .as_deref()
+            .unwrap()
+            .contains("FAKE workbuddy response")
+    );
+    let usage = record.steps[0].usage.as_ref().unwrap();
+    assert_eq!(usage.input_tokens, Some(35));
+    assert_eq!(usage.output_tokens, Some(12));
+    assert_eq!(usage.cost_usd, Some(0.0015));
 }

@@ -29,6 +29,7 @@ pub fn package(provider: ProviderId) -> &'static str {
         ProviderId::Antigravity => "antigravity.google/cli",
         ProviderId::Opencode => "@opencode/cli",
         ProviderId::Claude => "@anthropic-ai/claude-code",
+        ProviderId::Workbuddy => "@tencent-ai/codebuddy-code",
     }
 }
 
@@ -58,7 +59,11 @@ fn entry(prefix: &Path, provider: ProviderId) -> Option<PathBuf> {
         return None;
     }
     let bin = &manifest["bin"];
-    let relative = Path::new(bin.as_str().or_else(|| bin[provider.as_str()].as_str())?);
+    let relative = Path::new(
+        bin.as_str()
+            .or_else(|| bin[provider.default_program()].as_str())
+            .or_else(|| bin[provider.as_str()].as_str())?,
+    );
     if !relative
         .components()
         .all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
@@ -102,10 +107,11 @@ fn login_command_in(base: &Path, provider: ProviderId) -> Option<String> {
         }
         return Some(shell_command(&binary, " login"));
     }
+    let program = provider.default_program();
     let launcher = if cfg!(windows) {
-        prefix.join(format!("{provider}.cmd"))
+        prefix.join(format!("{program}.cmd"))
     } else {
-        prefix.join("bin").join(provider.as_str())
+        prefix.join("bin").join(program)
     };
     if !launcher.is_file() {
         return None;
@@ -114,6 +120,7 @@ fn login_command_in(base: &Path, provider: ProviderId) -> Option<String> {
         ProviderId::Codex => " login",
         ProviderId::Opencode => " auth login",
         ProviderId::Claude => " login",
+        ProviderId::Workbuddy => " login",
         ProviderId::Antigravity => unreachable!("antigravity handled above"),
     };
     Some(shell_command(&launcher, args))
@@ -158,7 +165,6 @@ fn npm_command(provider: ProviderId, prefix: &Path) -> Result<Command, String> {
     };
 
     let name = package(provider);
-    let scope = name.split('/').next().unwrap();
     cmd.current_dir(prefix)
         .args([
             "install",
@@ -171,9 +177,11 @@ fn npm_command(provider: ProviderId, prefix: &Path) -> Result<Command, String> {
             "--include=optional",
             "--loglevel=error",
         ])
-        .arg(format!("--registry={REGISTRY}"))
-        .arg(format!("--{scope}:registry={REGISTRY}"))
-        .arg(format!("{name}@latest"))
+        .arg(format!("--registry={REGISTRY}"));
+    if let Some(scope) = name.split('/').next().filter(|s| s.starts_with('@')) {
+        cmd.arg(format!("--{scope}:registry={REGISTRY}"));
+    }
+    cmd.arg(format!("{name}@latest"))
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .kill_on_drop(true);

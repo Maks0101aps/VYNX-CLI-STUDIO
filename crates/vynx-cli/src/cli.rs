@@ -181,6 +181,9 @@ pub enum AgentArg {
     /// Anthropic Claude Code CLI (`claude`).
     #[value(alias = "claude-code")]
     Claude,
+    /// Tencent WorkBuddy / CodeBuddy Code CLI (`codebuddy`).
+    #[value(alias = "codebuddy", alias = "codebuddy-code", alias = "workbuddy-ai")]
+    Workbuddy,
 }
 
 impl From<AgentArg> for ProviderId {
@@ -190,6 +193,7 @@ impl From<AgentArg> for ProviderId {
             AgentArg::Antigravity => ProviderId::Antigravity,
             AgentArg::Opencode => ProviderId::Opencode,
             AgentArg::Claude => ProviderId::Claude,
+            AgentArg::Workbuddy => ProviderId::Workbuddy,
         }
     }
 }

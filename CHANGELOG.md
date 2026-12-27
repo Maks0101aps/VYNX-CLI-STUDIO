@@ -2,6 +2,12 @@
 
 All notable changes to VYNX are documented in this file.
 
+## [0.5.0.1] - 2026-12-27
+
+### Added
+- **WorkBuddy AI CLI provider (`workbuddy` / `codebuddy`)**: added `ProviderId::Workbuddy` (with `codebuddy`, `codebuddy-code`, `workbuddy-ai` aliases), `WorkbuddyAdapter` (`--output-format json`, `--permission-mode plan | acceptEdits`, `--dangerously-skip-permissions`), JSON result/usage/cost parser, npm installer metadata (`@tencent-ai/codebuddy-code`), TUI presets, Studio UI integration, and end-to-end tests.
+- **Scalable multi-provider UI & probing**: refactored CLI `probe_all` to run concurrently over `ProviderId::ALL`, made VYNX Studio's sidebar agent list, Composer dropdown, and Models & Roles provider fields scrollable and dynamic.
+
 ## [0.5.0] - 2026-12-26
 
 ### Added

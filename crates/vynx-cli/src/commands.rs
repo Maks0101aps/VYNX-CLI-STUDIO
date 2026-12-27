@@ -92,17 +92,19 @@ fn configs_for_optional_project(
 }
 
 async fn probe_all(configs: &BTreeMap<ProviderId, ProviderConfig>) -> Vec<ProviderStatus> {
-    let codex_cfg = provider_cfg(configs, ProviderId::Codex);
-    let antigravity_cfg = provider_cfg(configs, ProviderId::Antigravity);
-    let opencode_cfg = provider_cfg(configs, ProviderId::Opencode);
-    let claude_cfg = provider_cfg(configs, ProviderId::Claude);
-    let (codex, antigravity, opencode, claude) = tokio::join!(
-        probe(ProviderId::Codex, &codex_cfg),
-        probe(ProviderId::Antigravity, &antigravity_cfg),
-        probe(ProviderId::Opencode, &opencode_cfg),
-        probe(ProviderId::Claude, &claude_cfg),
-    );
-    vec![codex, antigravity, opencode, claude]
+    let mut set = tokio::task::JoinSet::new();
+    for (idx, provider) in ProviderId::ALL.into_iter().enumerate() {
+        let cfg = provider_cfg(configs, provider);
+        set.spawn(async move { (idx, probe(provider, &cfg).await) });
+    }
+    let mut indexed = Vec::with_capacity(ProviderId::ALL.len());
+    while let Some(res) = set.join_next().await {
+        if let Ok(item) = res {
+            indexed.push(item);
+        }
+    }
+    indexed.sort_by_key(|(idx, _)| *idx);
+    indexed.into_iter().map(|(_, status)| status).collect()
 }
 
 async fn probe_providers(

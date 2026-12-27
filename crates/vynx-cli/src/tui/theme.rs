@@ -51,6 +51,7 @@ pub fn provider_color(provider: ProviderId) -> Color {
         ProviderId::Antigravity => VIOLET,
         ProviderId::Opencode => AMBER,
         ProviderId::Claude => GREEN,
+        ProviderId::Workbuddy => Color::Rgb(96, 165, 250),
     }
 }
 

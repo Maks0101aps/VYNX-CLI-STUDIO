@@ -136,6 +136,9 @@ pub async fn fetch_quota(
         ProviderId::Claude => {
             Err("Claude Code does not expose account quota through its CLI".to_string())
         }
+        ProviderId::Workbuddy => {
+            Err("WorkBuddy does not expose account quota through its CLI".to_string())
+        }
     }
 }
 

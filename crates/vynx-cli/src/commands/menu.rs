@@ -12,16 +12,35 @@ fn ask(label: &str) -> Result<String, VynxError> {
     Ok(input.trim().to_owned())
 }
 
+fn provider_to_arg(provider: ProviderId) -> AgentArg {
+    match provider {
+        ProviderId::Codex => AgentArg::Codex,
+        ProviderId::Antigravity => AgentArg::Antigravity,
+        ProviderId::Opencode => AgentArg::Opencode,
+        ProviderId::Claude => AgentArg::Claude,
+        ProviderId::Workbuddy => AgentArg::Workbuddy,
+    }
+}
+
 fn choose() -> Result<Option<AgentArg>, VynxError> {
-    println!("  1  Codex      2  Antigravity      3  OpenCode      4  Claude Code");
-    Ok(match ask("Agent (Enter to go back)")?.as_str() {
-        "1" => Some(AgentArg::Codex),
-        "2" => Some(AgentArg::Antigravity),
-        "3" => Some(AgentArg::Opencode),
-        "4" => Some(AgentArg::Claude),
-        "" => None,
-        _ => return Err(VynxError::message("Choose a number from 1 to 4")),
-    })
+    let items: Vec<String> = ProviderId::ALL
+        .iter()
+        .enumerate()
+        .map(|(i, p)| format!("{}  {}", i + 1, p.title()))
+        .collect();
+    println!("  {}", items.join("    "));
+    let raw = ask("Agent (Enter to go back)")?;
+    if raw.is_empty() {
+        return Ok(None);
+    }
+    let max = ProviderId::ALL.len();
+    let idx = raw
+        .parse::<usize>()
+        .ok()
+        .and_then(|n| n.checked_sub(1))
+        .filter(|i| *i < max)
+        .ok_or_else(|| VynxError::message(format!("Choose a number from 1 to {max}")))?;
+    Ok(Some(provider_to_arg(ProviderId::ALL[idx])))
 }
 
 fn input(task: String) -> TaskInput {

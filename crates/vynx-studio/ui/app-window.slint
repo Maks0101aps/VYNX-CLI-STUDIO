@@ -96,7 +96,7 @@ export component MainWindow inherits Window {
     callback search();
     callback new-chat();
 
-    in property <string> app-version: "0.5.0";
+    in property <string> app-version: "0.5.0.1";
     in property <string> project-path: "";
     in property <string> project-name: "";
     in property <string> trust-label: "";
@@ -109,6 +109,7 @@ export component MainWindow inherits Window {
     in property <bool> busy: false;
     in property <[NavItem]> nav: [];
     in property <[AgentCard]> agents: [];
+    in property <[string]> agent-names: [];
     in property <[StepCard]> team-steps: [];
     in property <[RunCard]> runs: [];
     in property <[UsageCard]> usage-rows: [];
@@ -139,6 +140,7 @@ export component MainWindow inherits Window {
     in-out property <string> model-antigravity: "";
     in-out property <string> model-opencode: "";
     in-out property <string> model-claude: "";
+    in-out property <string> model-workbuddy: "";
     in-out property <int> default-access-index: 0;
 
     callback select-tab(int);
@@ -339,28 +341,36 @@ export component MainWindow inherits Window {
                             Tool { glyph: Icons.download; size: 26px; hint: "Install and update CLIs"; clicked => { root.select-tab(2); } }
                             Tool { glyph: Icons.refresh; enabled: !root.installing; size: 26px; hint: "Refresh CLI status"; clicked => { root.refresh-probes(); } }
                         }
-                        for agent[i] in root.agents : Rectangle {
-                            height: 36px; border-radius: 6px;
-                            background: root.tab == 0 && root.selected-agent == i ? #303035 : agent-hit.has-hover ? #333 : transparent;
-                            agent-hit := Hit {
-                                enabled: !root.busy; hint: agent.state-label;
-                                clicked => { root.select-agent(i); root.select-tab(0); }
-                            }
-                            HorizontalLayout {
-                                padding-left: 8px; padding-right: 5px; spacing: 7px;
-                                padding-top: 5px; padding-bottom: 5px;
-                                AgentIcon { agent: agent.title; size: 17px; }
-                                Label { text: agent.title; font-weight: 500; horizontal-stretch: 1; }
-                                if (agent.available && !agent.installing) || agent.checking : HorizontalLayout {
-                                    horizontal-stretch: 0; spacing: 6px; padding-right: 5px;
-                                    Note { text: agent.checking ? "Checking" : "Ready"; font-size: 11px; }
-                                    Rectangle { width: 6px; Rectangle { width: 6px; height: 6px; border-radius: 3px; background: agent.state-color; } }
-                                }
-                                if (!agent.available && !agent.checking) || agent.installing : DownloadButton {
-                                    working: agent.installing;
-                                    enabled: !root.busy && !root.installing && !agent.checking;
-                                    hint: "Install " + agent.package + "@latest from npm for VYNX";
-                                    clicked => { root.install(i); }
+                        ScrollView {
+                            max-height: 205px;
+                            viewport-width: self.visible-width;
+                            VerticalLayout {
+                                alignment: start;
+                                spacing: 2px;
+                                for agent[i] in root.agents : Rectangle {
+                                    height: 36px; border-radius: 6px;
+                                    background: root.tab == 0 && root.selected-agent == i ? #303035 : agent-hit.has-hover ? #333 : transparent;
+                                    agent-hit := Hit {
+                                        enabled: !root.busy; hint: agent.state-label;
+                                        clicked => { root.select-agent(i); root.select-tab(0); }
+                                    }
+                                    HorizontalLayout {
+                                        padding-left: 8px; padding-right: 5px; spacing: 7px;
+                                        padding-top: 5px; padding-bottom: 5px;
+                                        AgentIcon { agent: agent.title; size: 17px; }
+                                        Label { text: agent.title; font-weight: 500; horizontal-stretch: 1; }
+                                        if (agent.available && !agent.installing) || agent.checking : HorizontalLayout {
+                                            horizontal-stretch: 0; spacing: 6px; padding-right: 5px;
+                                            Note { text: agent.checking ? "Checking" : "Ready"; font-size: 11px; }
+                                            Rectangle { width: 6px; Rectangle { width: 6px; height: 6px; border-radius: 3px; background: agent.state-color; } }
+                                        }
+                                        if (!agent.available && !agent.checking) || agent.installing : DownloadButton {
+                                            working: agent.installing;
+                                            enabled: !root.busy && !root.installing && !agent.checking;
+                                            hint: "Install " + agent.package + "@latest from npm for VYNX";
+                                            clicked => { root.install(i); }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -444,7 +454,7 @@ export component MainWindow inherits Window {
                             text <=> root.prompt-text;
                             isolated: root.isolated;
                             agent: root.agents[root.selected-agent].title;
-                            names: [root.agents[0].title, root.agents[1].title, root.agents[2].title, root.agents[3].title];
+                            names: root.agent-names;
                             select(i) => { root.select-agent(i); }
                             toggle => { root.toggle-isolated(); }
                             submit => { root.send-prompt(); }
@@ -558,25 +568,37 @@ export component MainWindow inherits Window {
                                 padding: 16px;
                                 spacing: 12px;
                                 Text { text: "MODELS BY PROVIDER"; color: Theme.muted; font-size: 11px; font-weight: 600; }
-                                HorizontalLayout {
-                                    spacing: 10px;
-                                    Text { text: "Codex"; width: 90px; color: Theme.text; font-size: 13px; vertical-alignment: center; }
-                                    Field { horizontal-stretch: 1; text <=> root.model-codex; placeholder: "default (auto)"; }
-                                }
-                                HorizontalLayout {
-                                    spacing: 10px;
-                                    Text { text: "Antigravity"; width: 90px; color: Theme.text; font-size: 13px; vertical-alignment: center; }
-                                    Field { horizontal-stretch: 1; text <=> root.model-antigravity; placeholder: "default (auto)"; }
-                                }
-                                HorizontalLayout {
-                                    spacing: 10px;
-                                    Text { text: "OpenCode"; width: 90px; color: Theme.text; font-size: 13px; vertical-alignment: center; }
-                                    Field { horizontal-stretch: 1; text <=> root.model-opencode; placeholder: "default (auto)"; }
-                                }
-                                HorizontalLayout {
-                                    spacing: 10px;
-                                    Text { text: "Claude Code"; width: 90px; color: Theme.text; font-size: 13px; vertical-alignment: center; }
-                                    Field { horizontal-stretch: 1; text <=> root.model-claude; placeholder: "default (auto)"; }
+                                ScrollView {
+                                    max-height: 195px;
+                                    viewport-width: self.visible-width;
+                                    VerticalLayout {
+                                        spacing: 8px;
+                                        HorizontalLayout {
+                                            spacing: 10px;
+                                            Text { text: "Codex"; width: 110px; color: Theme.text; font-size: 13px; vertical-alignment: center; }
+                                            Field { horizontal-stretch: 1; text <=> root.model-codex; placeholder: "default (auto)"; }
+                                        }
+                                        HorizontalLayout {
+                                            spacing: 10px;
+                                            Text { text: "Antigravity"; width: 110px; color: Theme.text; font-size: 13px; vertical-alignment: center; }
+                                            Field { horizontal-stretch: 1; text <=> root.model-antigravity; placeholder: "default (auto)"; }
+                                        }
+                                        HorizontalLayout {
+                                            spacing: 10px;
+                                            Text { text: "OpenCode"; width: 110px; color: Theme.text; font-size: 13px; vertical-alignment: center; }
+                                            Field { horizontal-stretch: 1; text <=> root.model-opencode; placeholder: "default (auto)"; }
+                                        }
+                                        HorizontalLayout {
+                                            spacing: 10px;
+                                            Text { text: "Claude Code"; width: 110px; color: Theme.text; font-size: 13px; vertical-alignment: center; }
+                                            Field { horizontal-stretch: 1; text <=> root.model-claude; placeholder: "default (auto)"; }
+                                        }
+                                        HorizontalLayout {
+                                            spacing: 10px;
+                                            Text { text: "WorkBuddy"; width: 110px; color: Theme.text; font-size: 13px; vertical-alignment: center; }
+                                            Field { horizontal-stretch: 1; text <=> root.model-workbuddy; placeholder: "default (auto)"; }
+                                        }
+                                    }
                                 }
                                 HorizontalLayout {
                                     spacing: 10px;

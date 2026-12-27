@@ -169,7 +169,7 @@ fn main() -> ExitCode {
                 .any(|pair| pair[0] == "--mode" && pair[1] == "accept-edits")
                 || args.iter().any(|arg| arg == "--dangerously-skip-permissions")
         }
-        "claude" => {
+        "claude" | "workbuddy" => {
             args.windows(2)
                 .any(|pair| pair[0] == "--permission-mode" && pair[1] == "acceptEdits")
                 || args.iter().any(|arg| arg == "--dangerously-skip-permissions")
@@ -213,6 +213,7 @@ fn main() -> ExitCode {
         "antigravity" => emit_antigravity(&args, written_file.as_deref()),
         "opencode" => emit_opencode(&args, written_file.as_deref()),
         "claude" => emit_claude(&args, written_file.as_deref()),
+        "workbuddy" => emit_workbuddy(&args, written_file.as_deref()),
         other => {
             eprintln!("fake agent: unknown provider {other}");
             return ExitCode::from(2);
@@ -232,7 +233,7 @@ fn emit_missing_answer(provider: &str) {
         "antigravity" => println!(
             "{{\"conversation_id\":\"fake-antigravity\",\"status\":\"SUCCESS\",\"response\":\"\",\"usage\":{{}}}}"
         ),
-        "claude" => println!("{{\"type\":\"result\",\"is_error\":false,\"result\":\"\"}}"),
+        "claude" | "workbuddy" => println!("{{\"type\":\"result\",\"is_error\":false,\"result\":\"\"}}"),
         "opencode" => {
             println!("{{\"type\":\"step_start\",\"part\":{{\"type\":\"step-start\"}}}}");
             println!(
@@ -244,6 +245,12 @@ fn emit_missing_answer(provider: &str) {
 }
 
 fn detect_provider(args: &[String]) -> String {
+    if let Ok(explicit) = env::var("FAKE_PROVIDER") {
+        let trimmed = explicit.trim();
+        if !trimmed.is_empty() {
+            return trimmed.to_ascii_lowercase();
+        }
+    }
     if args.first().map(String::as_str) == Some("exec") {
         "codex".to_string()
     } else if args
@@ -340,6 +347,18 @@ fn emit_claude(args: &[String], written_file: Option<&str>) {
     }
     println!(
         "{{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":{},\"total_cost_usd\":0.002,\"usage\":{{\"input_tokens\":40,\"output_tokens\":15,\"cache_read_input_tokens\":4}}}}",
+        json_string(&answer)
+    );
+}
+
+fn emit_workbuddy(args: &[String], written_file: Option<&str>) {
+    let prompt = antigravity_prompt(args);
+    let answer = format!("FAKE workbuddy response. Task: {prompt}");
+    if let Some(path) = written_file {
+        eprintln!("fake note: workbuddy modified file {path}");
+    }
+    println!(
+        "{{\"type\":\"result\",\"is_error\":false,\"result\":{},\"total_cost_usd\":0.0015,\"usage\":{{\"input_tokens\":35,\"output_tokens\":12}}}}",
         json_string(&answer)
     );
 }

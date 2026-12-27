@@ -207,6 +207,9 @@ impl ModelPicker {
                     "provider/model format (e.g. anthropic/claude-sonnet-5-5)".into()
                 }
                 ProviderId::Claude => "exact model ID or alias from `claude` (e.g. sonnet)".into(),
+                ProviderId::Workbuddy => {
+                    "exact model ID from `codebuddy` (e.g. deepseek-v3)".into()
+                }
             },
             value: None,
             manual: true,
@@ -241,6 +244,9 @@ impl ModelPicker {
             ProviderId::Claude => {
                 "Aliases (sonnet, opus, haiku) or full model IDs supported by Claude Code CLI."
             }
+            ProviderId::Workbuddy => {
+                "Model IDs supported by WorkBuddy / CodeBuddy Code CLI (`codebuddy --model`)."
+            }
         }
     }
 }
@@ -274,6 +280,11 @@ fn presets_for(provider: ProviderId) -> &'static [(&'static str, &'static str)] 
             ("sonnet", "Claude Sonnet · balanced default"),
             ("opus", "Claude Opus · complex reasoning"),
             ("haiku", "Claude Haiku · fast lightweight tasks"),
+        ],
+        ProviderId::Workbuddy => &[
+            ("deepseek-v3", "DeepSeek V3 · WorkBuddy / CodeBuddy"),
+            ("deepseek-r1", "DeepSeek R1 · reasoning"),
+            ("glm-4.7", "GLM 4.7 · WorkBuddy"),
         ],
     }
 }
@@ -2459,8 +2470,8 @@ mod tests {
         let (root, mut app) = test_app("settings");
         app.switch_menu(3);
         app.focus = Focus::Content;
-        // Rows: 0..3 models, 4 planner agent, 5 planner access.
-        app.settings_index = 5;
+        // Rows: 0..ProviderId::ALL.len() models, then planner agent, then planner access.
+        app.settings_index = ProviderId::ALL.len() + 1;
         let before = app.project_cfg.effective_team()[0].effective_access();
         app.handle_key(key(KeyCode::Right));
         assert_ne!(

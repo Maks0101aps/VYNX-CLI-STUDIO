@@ -1,4 +1,4 @@
-# VYNX 0.5.0
+# VYNX 0.5.0.1
 
 Open CMD, PowerShell, Windows Terminal, or Bash in your project directory and run `vynx` (or `vynx menu`). This launches the full-screen VYNX TUI built on **Ratatui + Crossterm** with arrow-key navigation. All classic subcommands remain available for automation and scripting.
 
@@ -176,6 +176,7 @@ Sign in using each CLI's own command — VYNX never stores credentials:
 | Antigravity | run `agy login` in your terminal and sign in with your Google account |
 | OpenCode | `opencode auth login` |
 | Claude Code | `claude login` |
+| WorkBuddy | `codebuddy login` |
 
 ---
 

@@ -199,22 +199,26 @@ export component Composer inherits Panel {
                 }
                 provider := Hit { hint: "Select agent"; enabled: !root.busy; clicked => { menu.show(); } }
                 menu := PopupWindow {
-                    x: 0px; y: -122px;
-                    width: 154px; height: 118px;
+                    x: 0px; y: -(min(root.names.length * 28px + 10px, 240px) + 4px);
+                    width: 170px; height: min(root.names.length * 28px + 10px, 240px);
                     Panel {
                         bg: #292929; border: #444;
-                        VerticalLayout {
-                            padding: 5px;
-                            for name[i] in root.names : Rectangle {
-                                border-radius: 6px;
-                                background: pick.has-hover ? #434343 : transparent;
-                                HorizontalLayout {
-                                    padding-left: 9px; padding-right: 9px; spacing: 7px;
-                                    AgentIcon { agent: name; size: 16px; }
-                                    Label { text: name; horizontal-stretch: 1; }
-                                    if name == root.agent : Icon { glyph: Icons.check; size: 14px; }
+                        ScrollView {
+                            viewport-width: self.visible-width;
+                            VerticalLayout {
+                                padding: 5px;
+                                for name[i] in root.names : Rectangle {
+                                    height: 28px;
+                                    border-radius: 6px;
+                                    background: pick.has-hover ? #434343 : transparent;
+                                    HorizontalLayout {
+                                        padding-left: 9px; padding-right: 9px; spacing: 7px;
+                                        AgentIcon { agent: name; size: 16px; }
+                                        Label { text: name; horizontal-stretch: 1; }
+                                        if name == root.agent : Icon { glyph: Icons.check; size: 14px; }
+                                    }
+                                    pick := Hit { hint: name; clicked => { menu.close(); root.select(i); } }
                                 }
-                                pick := Hit { hint: name; clicked => { menu.close(); root.select(i); } }
                             }
                         }
                     }
