@@ -2,6 +2,13 @@
 
 All notable changes to VYNX are documented in this file.
 
+## [0.5.2] - 2026-12-27
+
+### Added
+- **Built-in Team Presets** (`TEAM_PRESETS` in `vynx-core/src/roles.rs`): one-click team pipelines in VYNX Studio (**Default**, **Fast**, **Multi-vendor**, **Open-source**).
+- **Model Preset Cycling in VYNX Studio**: added a **preset** button on every provider row in Models & Roles to cycle through curated models from `ProviderMeta::presets` and back to `auto`.
+- **Installed-Only Sidebar Filter in VYNX Studio**: added a **Ready / All** toggle in the `CLI Agents` sidebar header to hide unavailable CLIs when working with a subset of the 15 providers.
+
 ## [0.5.1] - 2026-12-27
 
 ### Added

@@ -154,6 +154,7 @@ pub struct StudioViewState {
     pub tab: usize,
     pub agents: Vec<AgentView>,
     pub selected_agent: usize,
+    pub show_only_installed: bool,
     pub chat_model_override: String,
     pub prompt_text: String,
     pub chat_lines: Vec<ChatLine>,
@@ -261,6 +262,7 @@ impl StudioViewState {
             tab: TAB_CHAT,
             agents,
             selected_agent: 0,
+            show_only_installed: false,
             chat_model_override: String::new(),
             prompt_text: String::new(),
             chat_lines: Vec::new(),
@@ -461,6 +463,52 @@ impl StudioViewState {
                 target.model.as_deref().unwrap_or("default (auto)")
             );
         }
+    }
+
+    pub fn toggle_show_only_installed(&mut self) {
+        self.show_only_installed = !self.show_only_installed;
+        self.status_text = if self.show_only_installed {
+            "Showing installed CLIs only in sidebar".to_string()
+        } else {
+            format!("Showing all {} CLIs in sidebar", self.agents.len())
+        };
+    }
+
+    pub fn cycle_provider_model_preset(&mut self, index: usize) {
+        let Some(&provider) = ProviderId::ALL.get(index) else {
+            return;
+        };
+        let presets = provider.meta().presets;
+        if presets.is_empty() {
+            return;
+        }
+        let current = self
+            .project_config
+            .providers
+            .get(&provider)
+            .and_then(|c| c.model.as_deref())
+            .or_else(|| self.configs.get(&provider).and_then(|c| c.model.as_deref()))
+            .unwrap_or("");
+        let next = match presets.iter().position(|p| p.id == current) {
+            None => presets[0].id.to_string(),
+            Some(pos) if pos + 1 < presets.len() => presets[pos + 1].id.to_string(),
+            Some(_) => String::new(),
+        };
+        self.set_provider_model(index, next);
+    }
+
+    pub fn apply_team_preset(&mut self, index: usize) {
+        let Some(preset) = vynx_core::TEAM_PRESETS.get(index) else {
+            return;
+        };
+        self.project_config.team = Some((preset.steps)());
+        self.dirty_config = true;
+        self.team_steps = team_rows(&self.project_config);
+        self.selected_step = 0;
+        self.status_text = format!(
+            "Applied team preset: {} ({})",
+            preset.label, preset.description
+        );
     }
 
     pub fn save_current_settings(&mut self) -> Command {
@@ -2191,5 +2239,32 @@ mod tests {
             panic!("expected StartRun");
         };
         assert_eq!(spec.model.as_deref(), Some("gpt-5-codex"));
+    }
+
+    #[test]
+    fn team_presets_model_presets_and_installed_filter() {
+        let mut state = empty_state();
+        assert!(!state.show_only_installed);
+        state.toggle_show_only_installed();
+        assert!(state.show_only_installed);
+        state.toggle_show_only_installed();
+        assert!(!state.show_only_installed);
+
+        // Apply Open-source preset (index 3: Qwen -> Aider -> Kilo).
+        state.apply_team_preset(3);
+        assert!(state.dirty_config);
+        assert_eq!(state.team_steps.len(), 3);
+        assert_eq!(state.team_steps[0].agent, ProviderId::Qwen.title());
+        assert_eq!(state.team_steps[1].agent, ProviderId::Aider.title());
+        assert_eq!(state.team_steps[2].agent, ProviderId::Kilo.title());
+
+        // Cycle model presets for Codex (index 0: auto -> first preset -> auto).
+        state.cycle_provider_model_preset(0);
+        assert_eq!(
+            state.model_rows()[0].model,
+            ProviderId::Codex.meta().presets[0].id
+        );
+        state.cycle_provider_model_preset(0);
+        assert_eq!(state.model_rows()[0].model, "");
     }
 }

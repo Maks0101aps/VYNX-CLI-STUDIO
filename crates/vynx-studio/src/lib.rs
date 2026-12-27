@@ -144,6 +144,7 @@ fn sync_window(window: &MainWindow, state: &StudioViewState) {
     );
     window.set_jobs_label(SharedString::from(state.jobs.to_string()));
     window.set_dirty_config(state.dirty_config);
+    window.set_show_only_installed(state.show_only_installed);
     window.set_parallel(state.parallel);
     window.set_isolated(state.isolated);
     window.set_history_all(state.history_all_projects);
@@ -663,6 +664,38 @@ pub fn run(project_arg: Option<PathBuf>) -> Result<(), slint::PlatformError> {
             with_ui_state(|st| st.remove_team_step(idx.max(0) as usize));
             if let Some(window) = weak_remove_step.upgrade() {
                 sync_from_storage(&window);
+            }
+        });
+    }
+    {
+        let weak_installed_filter = window.as_weak();
+        window.on_toggle_installed_filter(move || {
+            with_ui_state(|st| st.toggle_show_only_installed());
+            if let Some(window) = weak_installed_filter.upgrade() {
+                sync_from_storage(&window);
+            }
+        });
+    }
+    {
+        let weak_preset = window.as_weak();
+        window.on_apply_team_preset(move |idx| {
+            if idx >= 0 {
+                with_ui_state(|st| st.apply_team_preset(idx as usize));
+                if let Some(window) = weak_preset.upgrade() {
+                    sync_from_storage(&window);
+                }
+            }
+        });
+    }
+    {
+        let weak_cycle_model = window.as_weak();
+        window.on_cycle_model_preset(move |idx| {
+            if idx >= 0 {
+                with_ui_state(|st| st.cycle_provider_model_preset(idx as usize));
+                if let Some(window) = weak_cycle_model.upgrade() {
+                    with_ui_state(|st| sync_model_rows(&window, st));
+                    sync_from_storage(&window);
+                }
             }
         });
     }

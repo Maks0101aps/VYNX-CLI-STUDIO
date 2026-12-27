@@ -1,4 +1,4 @@
-# VYNX 0.5.1
+# VYNX 0.5.2
 
 Open CMD, PowerShell, Windows Terminal, or Bash in your project directory and run `vynx` (or `vynx menu`). This launches the full-screen VYNX TUI built on **Ratatui + Crossterm** with arrow-key navigation. All classic subcommands remain available for automation and scripting.
 
@@ -98,7 +98,7 @@ VYNX is a Rust core, CLI/TUI, and desktop Studio that orchestrates already-insta
 
 VYNX does **not** call provider APIs directly, does **not** store logins, tokens, or API keys, and does **not** bypass limits. Authentication, billing, and rate limits remain inside the official CLIs and provider accounts.
 
-> Status: `0.5.1` includes the core + CLI/TUI, shared `vynx-app` controller, graphical `vynx-studio` on Slint (all 9 sections + dynamic Models & Roles + Team Builder + history filter/diff/export/delete), unified `ProviderMeta` registry for 15 CLI providers, multi-turn chat (`--continue`), official CLI quota queries, and `vynx config` inspection.
+> Status: `0.5.2` includes the core + CLI/TUI, shared `vynx-app` controller, graphical `vynx-studio` on Slint (all 9 sections + dynamic Models & Roles with preset cycling & filter + Team Presets + installed-only sidebar filter + history filter/diff/export/delete), unified `ProviderMeta` registry for 15 CLI providers, multi-turn chat (`--continue`), official CLI quota queries, and `vynx config` inspection.
 
 ---
 

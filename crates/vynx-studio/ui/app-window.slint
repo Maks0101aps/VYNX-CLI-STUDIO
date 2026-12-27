@@ -106,7 +106,7 @@ export component MainWindow inherits Window {
     callback search();
     callback new-chat();
 
-    in property <string> app-version: "0.5.1";
+    in property <string> app-version: "0.5.2";
     in property <string> project-path: "";
     in property <string> project-name: "";
     in property <string> trust-label: "";
@@ -170,10 +170,14 @@ export component MainWindow inherits Window {
     callback cycle-team-step-access(int);
     callback add-team-step();
     callback remove-team-step(int);
+    in property <bool> show-only-installed: false;
+    callback toggle-installed-filter();
     callback save-settings();
     callback model-changed(int, string);
+    callback cycle-model-preset(int);
     callback reset-model(int);
     callback model-filter-changed();
+    callback apply-team-preset(int);
     callback grant-trust();
     callback revoke-trust();
     callback load-history();
@@ -346,8 +350,13 @@ export component MainWindow inherits Window {
                         }
                         Divider { background: #303035; }
                         HorizontalLayout {
-                            height: 30px; padding-left: 7px;
-                            Note { text: "CLI Agents"; font-weight: 500; horizontal-stretch: 1; }
+                            height: 30px; padding-left: 7px; spacing: 2px;
+                            Note { text: root.show-only-installed ? "Installed CLIs" : "CLI Agents"; font-weight: 500; horizontal-stretch: 1; }
+                            ActionButton {
+                                label: root.show-only-installed ? "All" : "Ready";
+                                button-width: 50px; button-height: 22px;
+                                clicked => { root.toggle-installed-filter(); }
+                            }
                             Tool { glyph: Icons.download; size: 26px; hint: "Install and update CLIs"; clicked => { root.select-tab(2); } }
                             Tool { glyph: Icons.refresh; enabled: !root.installing; size: 26px; hint: "Refresh CLI status"; clicked => { root.refresh-probes(); } }
                         }
@@ -358,7 +367,9 @@ export component MainWindow inherits Window {
                                 alignment: start;
                                 spacing: 2px;
                                 for agent[i] in root.agents : Rectangle {
-                                    height: 36px; border-radius: 6px;
+                                    height: (!root.show-only-installed || agent.available || agent.checking || agent.installing || root.selected-agent == i) ? 36px : 0px;
+                                    visible: !root.show-only-installed || agent.available || agent.checking || agent.installing || root.selected-agent == i;
+                                    border-radius: 6px;
                                     background: root.tab == 0 && root.selected-agent == i ? #303035 : agent-hit.has-hover ? #333 : transparent;
                                     agent-hit := Hit {
                                         enabled: !root.busy; hint: agent.state-label;
@@ -607,8 +618,14 @@ export component MainWindow inherits Window {
                                                 edited => { root.model-changed(row.index, self.text); }
                                             }
                                             ActionButton {
+                                                label: "preset";
+                                                button-width: 68px;
+                                                button-height: 30px;
+                                                clicked => { root.cycle-model-preset(row.index); }
+                                            }
+                                            ActionButton {
                                                 label: "auto";
-                                                button-width: 64px;
+                                                button-width: 58px;
                                                 button-height: 30px;
                                                 enabled: row.model != "";
                                                 clicked => { root.reset-model(row.index); }
@@ -624,6 +641,15 @@ export component MainWindow inherits Window {
                                         button-width: 210px;
                                         clicked => { root.cycle-access(); }
                                     }
+                                    Rectangle { horizontal-stretch: 1; }
+                                }
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    Text { text: "TEAM PRESETS"; color: Theme.muted; font-size: 11px; font-weight: 600; vertical-alignment: center; }
+                                    ActionButton { label: "Default"; button-width: 82px; button-height: 26px; clicked => { root.apply-team-preset(0); } }
+                                    ActionButton { label: "Fast"; button-width: 68px; button-height: 26px; clicked => { root.apply-team-preset(1); } }
+                                    ActionButton { label: "Multi-vendor"; button-width: 110px; button-height: 26px; clicked => { root.apply-team-preset(2); } }
+                                    ActionButton { label: "Open-source"; button-width: 108px; button-height: 26px; clicked => { root.apply-team-preset(3); } }
                                     Rectangle { horizontal-stretch: 1; }
                                 }
                                 HorizontalLayout {

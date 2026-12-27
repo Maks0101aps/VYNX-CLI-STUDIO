@@ -69,6 +69,82 @@ pub fn default_team() -> Vec<TeamStepConfig> {
     ]
 }
 
+/// Built-in reusable team pipeline preset.
+#[derive(Debug, Clone, Copy)]
+pub struct TeamPreset {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub description: &'static str,
+    pub steps: fn() -> Vec<TeamStepConfig>,
+}
+
+fn fast_team() -> Vec<TeamStepConfig> {
+    vec![
+        TeamStepConfig::new(
+            RoleKind::Builder,
+            ProviderId::Claude,
+            AccessMode::WorkspaceWrite,
+        ),
+        TeamStepConfig::new(RoleKind::Reviewer, ProviderId::Codex, AccessMode::ReadOnly),
+    ]
+}
+
+fn multi_vendor_team() -> Vec<TeamStepConfig> {
+    vec![
+        TeamStepConfig::new(
+            RoleKind::Planner,
+            ProviderId::Antigravity,
+            AccessMode::ReadOnly,
+        ),
+        TeamStepConfig::new(
+            RoleKind::Builder,
+            ProviderId::Codex,
+            AccessMode::WorkspaceWrite,
+        ),
+        TeamStepConfig::new(RoleKind::Reviewer, ProviderId::Claude, AccessMode::ReadOnly),
+    ]
+}
+
+fn open_source_team() -> Vec<TeamStepConfig> {
+    vec![
+        TeamStepConfig::new(RoleKind::Planner, ProviderId::Qwen, AccessMode::ReadOnly),
+        TeamStepConfig::new(
+            RoleKind::Builder,
+            ProviderId::Aider,
+            AccessMode::WorkspaceWrite,
+        ),
+        TeamStepConfig::new(RoleKind::Reviewer, ProviderId::Kilo, AccessMode::ReadOnly),
+    ]
+}
+
+/// Built-in team presets shown in VYNX Studio and CLI helpers.
+pub const TEAM_PRESETS: [TeamPreset; 4] = [
+    TeamPreset {
+        id: "default",
+        label: "Default",
+        description: "Antigravity → Codex → OpenCode",
+        steps: default_team,
+    },
+    TeamPreset {
+        id: "fast",
+        label: "Fast",
+        description: "Claude Code → Codex",
+        steps: fast_team,
+    },
+    TeamPreset {
+        id: "multi-vendor",
+        label: "Multi-vendor",
+        description: "Antigravity → Codex → Claude Code",
+        steps: multi_vendor_team,
+    },
+    TeamPreset {
+        id: "open-source",
+        label: "Open-source",
+        description: "Qwen Code → Aider → Kilo Code",
+        steps: open_source_team,
+    },
+];
+
 const PLANNER_INSTRUCTIONS: &str = "\
 You are Planner on the VYNX team. Inspect the project and the user's task, \
 and produce a concise step-by-step implementation plan: which files and modules \

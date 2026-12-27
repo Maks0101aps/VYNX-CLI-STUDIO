@@ -21,6 +21,7 @@ pub use model::{
     AccessMode, FailureKind, InstallKind, MergeStatus, MergeStrategy, ModelPreset, ProviderId,
     ProviderMeta, RunKind, RunStatus,
 };
+pub use roles::{TEAM_PRESETS, TeamPreset};
 pub use run::{
     FileChange, MergeReport, ProjectRef, RunRecord, StepMerge, StepRecord, Usage, format_duration,
     now_rfc3339,
