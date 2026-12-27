@@ -37,10 +37,13 @@ pub enum ProviderId {
     /// Aider AI pair programming CLI (`aider`).
     #[serde(alias = "aider-chat")]
     Aider,
+    /// Cline autonomous coding CLI (`cline`).
+    #[serde(alias = "cline-cli")]
+    Cline,
 }
 
 impl ProviderId {
-    pub const ALL: [ProviderId; 10] = [
+    pub const ALL: [ProviderId; 11] = [
         ProviderId::Codex,
         ProviderId::Antigravity,
         ProviderId::Opencode,
@@ -51,6 +54,7 @@ impl ProviderId {
         ProviderId::Qwen,
         ProviderId::Copilot,
         ProviderId::Aider,
+        ProviderId::Cline,
     ];
 
     /// Default command name and string representation in configs.
@@ -66,6 +70,7 @@ impl ProviderId {
             ProviderId::Qwen => "qwen",
             ProviderId::Copilot => "copilot",
             ProviderId::Aider => "aider",
+            ProviderId::Cline => "cline",
         }
     }
 
@@ -82,6 +87,7 @@ impl ProviderId {
             ProviderId::Qwen => "qwen",
             ProviderId::Copilot => "copilot",
             ProviderId::Aider => "aider",
+            ProviderId::Cline => "cline",
         }
     }
 
@@ -98,6 +104,7 @@ impl ProviderId {
             ProviderId::Qwen => "Qwen Code",
             ProviderId::Copilot => "GitHub Copilot",
             ProviderId::Aider => "Aider",
+            ProviderId::Cline => "Cline",
         }
     }
 }
@@ -125,8 +132,9 @@ impl FromStr for ProviderId {
             "qwen" | "qwen-code" | "qwen-cli" => Ok(ProviderId::Qwen),
             "copilot" | "github-copilot" | "gh-copilot" => Ok(ProviderId::Copilot),
             "aider" | "aider-chat" => Ok(ProviderId::Aider),
+            "cline" | "cline-cli" => Ok(ProviderId::Cline),
             other => Err(format!(
-                "unknown agent '{other}' (expected codex, antigravity, opencode, claude, workbuddy, zcode, kimi, qwen, copilot, or aider)"
+                "unknown agent '{other}' (expected codex, antigravity, opencode, claude, workbuddy, zcode, kimi, qwen, copilot, aider, or cline)"
             )),
         }
     }

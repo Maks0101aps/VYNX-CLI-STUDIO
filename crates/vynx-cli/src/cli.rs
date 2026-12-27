@@ -199,6 +199,9 @@ pub enum AgentArg {
     /// Aider AI pair programming CLI (`aider`).
     #[value(alias = "aider-chat")]
     Aider,
+    /// Cline autonomous coding CLI (`cline`).
+    #[value(alias = "cline-cli")]
+    Cline,
 }
 
 impl From<AgentArg> for ProviderId {
@@ -214,6 +217,7 @@ impl From<AgentArg> for ProviderId {
             AgentArg::Qwen => ProviderId::Qwen,
             AgentArg::Copilot => ProviderId::Copilot,
             AgentArg::Aider => ProviderId::Aider,
+            AgentArg::Cline => ProviderId::Cline,
         }
     }
 }

@@ -9,6 +9,7 @@ pub mod aider;
 pub mod antigravity;
 pub mod classify;
 pub mod claude;
+pub mod cline;
 pub mod codex;
 pub mod copilot;
 pub mod install;
@@ -31,6 +32,7 @@ pub use aider::AiderAdapter;
 pub use antigravity::AntigravityAdapter;
 pub use classify::classify_failure;
 pub use claude::ClaudeAdapter;
+pub use cline::ClineAdapter;
 pub use codex::CodexAdapter;
 pub use copilot::CopilotAdapter;
 pub use kimi::KimiAdapter;
@@ -55,6 +57,7 @@ static KIMI: KimiAdapter = KimiAdapter;
 static QWEN: QwenAdapter = QwenAdapter;
 static COPILOT: CopilotAdapter = CopilotAdapter;
 static AIDER: AiderAdapter = AiderAdapter;
+static CLINE: ClineAdapter = ClineAdapter;
 
 /// Adapter for the selected provider.
 pub fn adapter_for(provider: ProviderId) -> &'static dyn AgentAdapter {
@@ -69,5 +72,6 @@ pub fn adapter_for(provider: ProviderId) -> &'static dyn AgentAdapter {
         ProviderId::Qwen => &QWEN,
         ProviderId::Copilot => &COPILOT,
         ProviderId::Aider => &AIDER,
+        ProviderId::Cline => &CLINE,
     }
 }

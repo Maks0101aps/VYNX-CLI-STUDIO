@@ -96,7 +96,7 @@ export component MainWindow inherits Window {
     callback search();
     callback new-chat();
 
-    in property <string> app-version: "0.5.0.1.5";
+    in property <string> app-version: "0.5.0.1.6";
     in property <string> project-path: "";
     in property <string> project-name: "";
     in property <string> trust-label: "";
@@ -146,6 +146,7 @@ export component MainWindow inherits Window {
     in-out property <string> model-qwen: "";
     in-out property <string> model-copilot: "";
     in-out property <string> model-aider: "";
+    in-out property <string> model-cline: "";
     in-out property <int> default-access-index: 0;
 
     callback select-tab(int);
@@ -627,6 +628,11 @@ export component MainWindow inherits Window {
                                             spacing: 10px;
                                             Text { text: "Aider"; width: 110px; color: Theme.text; font-size: 13px; vertical-alignment: center; }
                                             Field { horizontal-stretch: 1; text <=> root.model-aider; placeholder: "default (auto)"; }
+                                        }
+                                        HorizontalLayout {
+                                            spacing: 10px;
+                                            Text { text: "Cline"; width: 110px; color: Theme.text; font-size: 13px; vertical-alignment: center; }
+                                            Field { horizontal-stretch: 1; text <=> root.model-cline; placeholder: "default (auto)"; }
                                         }
                                     }
                                 }

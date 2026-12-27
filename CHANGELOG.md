@@ -2,6 +2,11 @@
 
 All notable changes to VYNX are documented in this file.
 
+## [0.5.0.1.6] - 2026-12-27
+
+### Added
+- **Cline CLI provider (`cline`)**: added `ProviderId::Cline` (with `cline-cli` alias), `ClineAdapter` (`--json`, `-p` / `--yolo`, `-m`, `-- <task>`), NDJSON event/usage/cost parser, npm installer metadata (`cline`), TUI presets, Studio UI integration, and end-to-end tests.
+
 ## [0.5.0.1.5] - 2026-12-27
 
 ### Added

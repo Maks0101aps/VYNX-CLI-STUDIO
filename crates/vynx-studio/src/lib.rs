@@ -271,6 +271,7 @@ fn sync_editors(window: &MainWindow, state: &StudioViewState) {
     window.set_model_qwen(SharedString::from(models[7].model.clone()));
     window.set_model_copilot(SharedString::from(models[8].model.clone()));
     window.set_model_aider(SharedString::from(models[9].model.clone()));
+    window.set_model_cline(SharedString::from(models[10].model.clone()));
 }
 
 fn sync_from_storage(window: &MainWindow) {
@@ -669,6 +670,7 @@ pub fn run(project_arg: Option<PathBuf>) -> Result<(), slint::PlatformError> {
                 window.get_model_qwen().to_string(),
                 window.get_model_copilot().to_string(),
                 window.get_model_aider().to_string(),
+                window.get_model_cline().to_string(),
             ];
             let cmd = with_ui_state(|st| {
                 let access = st.selected_default_access();

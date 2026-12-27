@@ -219,6 +219,9 @@ impl ModelPicker {
                 ProviderId::Aider => {
                     "provider/model ID for `aider` (e.g. anthropic/claude-sonnet-4-6)".into()
                 }
+                ProviderId::Cline => {
+                    "model ID for `cline` (e.g. anthropic/claude-sonnet-4-6)".into()
+                }
             },
             value: None,
             manual: true,
@@ -270,6 +273,9 @@ impl ModelPicker {
             }
             ProviderId::Aider => {
                 "Model IDs supported by Aider (`aider --model`, e.g. anthropic/claude-sonnet-4-6, deepseek/deepseek-chat)."
+            }
+            ProviderId::Cline => {
+                "Model IDs supported by Cline CLI (`cline -m`, e.g. anthropic/claude-sonnet-4-6, openai/gpt-5)."
             }
         }
     }
@@ -349,6 +355,14 @@ fn presets_for(provider: ProviderId) -> &'static [(&'static str, &'static str)] 
             ),
             ("openai/gpt-5", "GPT-5 · via Aider"),
             ("deepseek/deepseek-chat", "DeepSeek Chat · via Aider"),
+        ],
+        ProviderId::Cline => &[
+            (
+                "anthropic/claude-sonnet-4-6",
+                "Claude Sonnet 4.6 · via Cline",
+            ),
+            ("openai/gpt-5", "GPT-5 · via Cline"),
+            ("google/gemini-2.5-pro", "Gemini 2.5 Pro · via Cline"),
         ],
     }
 }

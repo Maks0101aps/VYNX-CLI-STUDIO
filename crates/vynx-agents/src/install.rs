@@ -35,6 +35,7 @@ pub fn package(provider: ProviderId) -> &'static str {
         ProviderId::Qwen => "@qwen-code/qwen-code",
         ProviderId::Copilot => "@github/copilot",
         ProviderId::Aider => "aider-chat",
+        ProviderId::Cline => "cline",
     }
 }
 
@@ -131,6 +132,7 @@ fn login_command_in(base: &Path, provider: ProviderId) -> Option<String> {
         ProviderId::Qwen => "",
         ProviderId::Copilot => " login",
         ProviderId::Aider => "",
+        ProviderId::Cline => " auth",
         ProviderId::Antigravity => unreachable!("antigravity handled above"),
     };
     Some(shell_command(&launcher, args))

@@ -57,6 +57,7 @@ pub fn provider_color(provider: ProviderId) -> Color {
         ProviderId::Qwen => Color::Rgb(129, 140, 248),
         ProviderId::Copilot => Color::Rgb(192, 132, 252),
         ProviderId::Aider => Color::Rgb(74, 222, 128),
+        ProviderId::Cline => Color::Rgb(45, 212, 191),
     }
 }
 
