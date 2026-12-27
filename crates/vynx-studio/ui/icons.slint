@@ -29,15 +29,18 @@ export global Icons {
     out property <string> list: "M3 6H5M8 6H21M3 12H5M8 12H21M3 18H5M8 18H21";
     out property <string> file: "M5 2H14L19 7V22H5Z M14 2V8H19 M8 12H16 M8 16H14";
     out property <string> gear: "M10 2H14L15 5L18 6L21 6L23 10L20 12L21 15L22 17L19 20L16 19L14 22H10L8 19L5 20L2 17L4 13L1 10L3 6L6 6L9 5Z M12 8A4 4 0 1 0 12 16A4 4 0 1 0 12 8";
+    out property <string> blocks: "M3 3H10V10H3Z M14 3H21V10H14Z M3 14H10V21H3Z M14 14H21V21H14Z";
+    out property <string> sun: "M12 7A5 5 0 1 0 12 17A5 5 0 1 0 12 7 M12 1V3 M12 21V23 M4.2 4.2L5.6 5.6 M18.4 18.4L19.8 19.8 M1 12H3 M21 12H23 M4.2 19.8L5.6 18.4 M18.4 5.6L19.8 4.2";
+    out property <string> moon: "M21 12.8A9 9 0 1 1 11.2 3A7 7 0 0 0 21 12.8Z";
     public pure function nav(i: int) -> string {
-        return i == 0 ? chat : i == 1 ? team : i == 2 ? pulse : i == 3 ? gear : i == 4 ? history : i == 5 ? shield : i == 6 ? chart : i == 7 ? key : i == 9 ? code : folder;
+        return i == 0 ? chat : i == 1 ? team : i == 2 ? pulse : i == 3 ? gear : i == 4 ? history : i == 5 ? shield : i == 6 ? chart : i == 7 ? key : i == 9 ? code : i == 10 ? blocks : folder;
     }
 }
 
 export component Icon inherits Rectangle {
     in property <string> glyph;
     in property <length> size: 17px;
-    in property <color> tint: #aeaeae;
+    in property <color> tint: #8e8e98;
     width: size;
     min-height: size;
     Path {
@@ -69,6 +72,7 @@ export component Mark inherits Rectangle {
 export component AgentIcon inherits Rectangle {
     in property <string> agent;
     in property <length> size: 18px;
+    in property <bool> light: false;
     width: size;
     min-height: size;
     if agent == "Antigravity" : Path {
@@ -82,14 +86,14 @@ export component AgentIcon inherits Rectangle {
         viewbox-width: 24; viewbox-height: 24;
         commands: "M12 2L21 7V17L12 22L3 17V7Z M7 9L10 12L7 15M12 15H17";
         stroke-width: size / 11;
-        stroke: #e9e9e9;
+        stroke: root.light ? #1f2937 : #e9e9e9;
         stroke-line-cap: round;
     }
     if agent == "OpenCode" : Path {
         width: root.size; height: root.size;
         viewbox-width: 24; viewbox-height: 24;
         commands: "M3 2H21V22H3Z M8 7V17H16V7Z";
-        fill: #e0dfd8;
+        fill: root.light ? #27272a : #e0dfd8;
     }
     if agent == "Claude Code" : Path {
         width: root.size; height: root.size;

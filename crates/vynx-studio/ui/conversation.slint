@@ -38,7 +38,7 @@ export component Conversation inherits Rectangle {
             { glyph: Icons.list, title: "Create implementation plan", prompt: "Create a step-by-step implementation plan for the following task: " }
         ] : Rectangle {
             height: 39px; border-radius: 7px;
-            background: over.has-hover ? #222226 : transparent;
+            background: over.has-hover ? Theme.surface-hover : transparent;
             Rectangle {
                 y: parent.height; x: 12px; width: parent.width - 24px;
                 height: 1px; background: Theme.line;
@@ -46,9 +46,9 @@ export component Conversation inherits Rectangle {
             animate background { duration: 100ms; }
             HorizontalLayout {
                 padding-left: 14px; padding-right: 14px; spacing: 12px;
-                Icon { glyph: item.glyph; tint: over.has-hover ? Theme.accent : #aaaab2; size: 16px; }
-                Label { text: item.title; horizontal-stretch: 1; color: over.has-hover ? #fff : #d3d3d3; }
-                Icon { glyph: Icons.arrow; size: 15px; tint: over.has-hover ? Theme.accent : #888; }
+                Icon { glyph: item.glyph; tint: over.has-hover ? Theme.accent : Theme.muted; size: 16px; }
+                Label { text: item.title; horizontal-stretch: 1; color: over.has-hover ? Theme.text-strong : Theme.text; }
+                Icon { glyph: Icons.arrow; size: 15px; tint: over.has-hover ? Theme.accent : Theme.muted; }
             }
             over := Hit { hint: "Insert into input"; enabled: !root.busy; clicked => { root.suggest(item.prompt); } }
         }
@@ -65,7 +65,7 @@ export component Conversation inherits Rectangle {
                 HorizontalLayout {
                     spacing: 6px;
                     if msg.from-user : Rectangle { horizontal-stretch: 1; }
-                    if !msg.from-user && !root.team : AgentIcon { agent: msg.title; size: 16px; }
+                    if !msg.from-user && !root.team : AgentIcon { agent: msg.title; size: 16px; light: Theme.light; }
                     Label { text: msg.title; font-weight: 600; }
                     Note { text: msg.meta; font-size: 11px; }
                     if !msg.from-user : Rectangle { horizontal-stretch: 1; }
@@ -74,15 +74,15 @@ export component Conversation inherits Rectangle {
                     if msg.from-user : Rectangle { width: root.width * 0.15; }
                     Rectangle {
                         horizontal-stretch: 1;
-                        background: msg.from-user ? #252525 : transparent;
+                        background: msg.from-user ? Theme.bubble-user : transparent;
                         border-width: msg.from-user ? 1px : 0px;
-                        border-color: #333;
+                        border-color: Theme.border;
                         border-radius: 13px;
                         VerticalLayout {
                             padding: msg.from-user ? 13px : 0px;
                             TextInput {
                                 read-only: true; single-line: false;
-                                text: msg.body; color: #dfdfdf;
+                                text: msg.body; color: Theme.text-body;
                                 font-size: 14px; wrap: word-wrap;
                                 min-width: 0px;
                             }
@@ -109,8 +109,8 @@ export component Composer inherits Panel {
     callback stop();
     forward-focus: input;
     height: 98px;
-    bg: #1c1c20;
-    border: input.has-focus ? #64646c : #35353b;
+    bg: Theme.surface;
+    border: input.has-focus ? Theme.border-strong : Theme.border;
     border-radius: 12px;
     animate border-color { duration: 100ms; }
     VerticalLayout {
@@ -122,7 +122,7 @@ export component Composer inherits Panel {
             if root.text == "" : Label {
                 x: 5px; y: 0px; width: parent.width - 10px;
                 vertical-alignment: top;
-                color: #979797; font-size: 14px;
+                color: Theme.muted; font-size: 14px;
                 text: root.team ? "Describe a task for the team…" : "Ask about the project or describe a task…";
             }
             scroll := ScrollView {
@@ -158,7 +158,7 @@ export component Composer inherits Panel {
             Rectangle {
                 width: root.team ? 148px : 108px;
                 border-radius: 7px;
-                background: mode.has-hover ? #303030 : transparent;
+                background: mode.has-hover ? Theme.surface-hover : transparent;
                 HorizontalLayout {
                     padding-left: 6px; spacing: 7px;
                     Icon { glyph: Icons.branch; size: 16px; tint: (root.team ? root.parallel : root.isolated) ? Theme.accent : Theme.muted; }
@@ -171,10 +171,10 @@ export component Composer inherits Panel {
                         width: 22px;
                         Rectangle {
                             width: 22px; height: 13px; border-radius: 7px;
-                            background: root.isolated ? Theme.accent : #484848;
+                            background: root.isolated ? Theme.accent : Theme.toggle-off;
                             Rectangle {
                                 width: 9px; height: 9px; x: root.isolated ? 11px : 2px;
-                                border-radius: 5px; background: root.isolated ? #171717 : #cecece;
+                                border-radius: 5px; background: root.isolated ? Theme.accent-ink : Theme.toggle-knob;
                                 animate x { duration: 100ms; }
                             }
                         }
@@ -190,10 +190,10 @@ export component Composer inherits Panel {
             Rectangle { horizontal-stretch: 1; }
             if !root.team : Rectangle {
                 width: 123px; border-radius: 7px;
-                background: provider.has-hover ? #323232 : transparent;
+                background: provider.has-hover ? Theme.surface-hover : transparent;
                 HorizontalLayout {
                     alignment: center; spacing: 7px;
-                    AgentIcon { agent: root.agent; size: 16px; }
+                    AgentIcon { agent: root.agent; size: 16px; light: Theme.light; }
                     Text { text: root.agent; font-size: 13px; font-weight: 600; color: Theme.text; vertical-alignment: center; }
                     Icon { glyph: Icons.down; size: 12px; }
                 }
@@ -202,7 +202,7 @@ export component Composer inherits Panel {
                     x: 0px; y: -(min(root.names.length * 28px + 10px, 240px) + 4px);
                     width: 170px; height: min(root.names.length * 28px + 10px, 240px);
                     Panel {
-                        bg: #292929; border: #444;
+                        bg: Theme.surface; border: Theme.border-strong;
                         ScrollView {
                             viewport-width: self.visible-width;
                             VerticalLayout {
@@ -210,12 +210,12 @@ export component Composer inherits Panel {
                                 for name[i] in root.names : Rectangle {
                                     height: 28px;
                                     border-radius: 6px;
-                                    background: pick.has-hover ? #434343 : transparent;
+                                    background: pick.has-hover ? Theme.surface-hover : transparent;
                                     HorizontalLayout {
                                         padding-left: 9px; padding-right: 9px; spacing: 7px;
-                                        AgentIcon { agent: name; size: 16px; }
+                                        AgentIcon { agent: name; size: 16px; light: Theme.light; }
                                         Label { text: name; horizontal-stretch: 1; }
-                                        if name == root.agent : Icon { glyph: Icons.check; size: 14px; }
+                                        if name == root.agent : Icon { glyph: Icons.check; size: 14px; tint: Theme.accent; }
                                     }
                                     pick := Hit { hint: name; clicked => { menu.close(); root.select(i); } }
                                 }
@@ -227,9 +227,9 @@ export component Composer inherits Panel {
             if root.team : Note { text: "Team"; font-weight: 600; }
             Rectangle {
                 width: 34px; height: 34px; border-radius: 17px;
-                background: !send.enabled ? #34343a : send.has-hover ? #fff1ce : Theme.accent;
-                if !root.busy : Icon { glyph: Icons.send; size: 19px; tint: send.enabled ? #171717 : #acacac; }
-                if root.busy : Rectangle { width: 11px; height: 11px; border-radius: 2px; background: #171717; }
+                background: !send.enabled ? Theme.surface-active : send.has-hover ? Theme.accent-hover : Theme.accent;
+                if !root.busy : Icon { glyph: Icons.send; size: 19px; tint: send.enabled ? Theme.accent-ink : Theme.disabled-text; }
+                if root.busy : Rectangle { width: 11px; height: 11px; border-radius: 2px; background: Theme.accent-ink; }
                 send := Hit {
                     hint: root.busy ? "Stop run" : "Enter to send, Shift+Enter for new line";
                     enabled: root.busy || (!root.installing && root.text != "");

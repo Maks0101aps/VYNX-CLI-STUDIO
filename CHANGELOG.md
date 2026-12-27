@@ -2,6 +2,16 @@
 
 All notable changes to VYNX are documented in this file.
 
+## [0.5.4.1] - 2026-12-27
+
+### Added
+- **Studio Constructor (`Studio Constructor` tab, `vynx-core::studio_config`)**:
+  - Build VYNX Studio like a modular constructor — toggle optional workspace modules on/off (`Built-in Code Editor`, `Agent Team`, `Task History`, `Token Usage`, `Access Check`, `Live Details Pane`) with one-click presets (`Minimal AI`, `AI Studio (Default)`, `Full IDE + Code`), persisted automatically in `~/.vynx/studio.json`.
+  - **Built-in Code Editor is OFF by default**: fresh installs stay clean and AI-first (just like CLI providers are opt-in); users who want manual code editing enable it with one switch in the Studio Constructor.
+- **Daylight Paper Light Theme + Obsidian Dark Theme**:
+  - Full semantic design token system across every Studio component (`Theme.light` + native Slint `ColorScheme` sync).
+  - Instant one-click Sun/Moon toggle in the top bar and visual Dark/Light preview cards in the Studio Constructor.
+
 ## [0.5.4] - 2026-12-27
 
 ### Added

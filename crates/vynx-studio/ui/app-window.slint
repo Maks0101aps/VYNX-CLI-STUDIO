@@ -1,5 +1,5 @@
 import { Palette, ScrollView } from "std-widgets.slint";
-import { DownloadButton, ActionButton, Panel, Field, Tag, Theme, Label, Note, Hit, Divider, TabButton, Tool } from "theme.slint";
+import { DownloadButton, ActionButton, Panel, Field, Tag, Theme, Label, Note, Hit, Divider, TabButton, Tool, Switch } from "theme.slint";
 
 import { Icon, Icons, AgentIcon, Mark } from "icons.slint";
 import { Conversation, Composer, Message } from "conversation.slint";
@@ -107,7 +107,7 @@ export component MainWindow inherits Window {
     private property <bool> collapsed;
     private property <bool> hide-details;
     private property <bool> workspace: tab == 0 || tab == 1;
-    private property <bool> show-details: workspace && !hide-details;
+    private property <bool> show-details: root.mod-details-pane && workspace && !hide-details;
     private property <bool> sidebar: !collapsed && (!show-details || root.view-width >= 1080px);
     in-out property <string> search-text;
     in property <[SearchResult]> results;
@@ -116,7 +116,23 @@ export component MainWindow inherits Window {
     callback search();
     callback new-chat();
 
-    in property <string> app-version: "0.5.4";
+    in property <string> app-version: "0.5.4.1";
+    in property <bool> light-theme: false;
+    in property <bool> mod-code-editor: false;
+    in property <bool> mod-agent-team: true;
+    in property <bool> mod-task-history: true;
+    in property <bool> mod-token-usage: true;
+    in property <bool> mod-access-check: true;
+    in property <bool> mod-details-pane: true;
+    in property <string> active-preset: "AI Studio (Default)";
+    callback toggle-theme();
+    callback set-light-theme(bool);
+    callback toggle-module(string);
+    callback apply-studio-preset(int);
+    changed light-theme => {
+        Theme.light = root.light-theme;
+        Palette.color-scheme = root.light-theme ? ColorScheme.light : ColorScheme.dark;
+    }
     in property <[EditorFileCard]> editor-files: [];
     in property <[CompletionCard]> editor-completions: [];
     in property <string> editor-active-file: "";
@@ -225,7 +241,8 @@ export component MainWindow inherits Window {
     callback switch-project();
 
     init => {
-        Palette.color-scheme = ColorScheme.dark;
+        Theme.light = root.light-theme;
+        Palette.color-scheme = root.light-theme ? ColorScheme.light : ColorScheme.dark;
     }
 
     VerticalLayout {
@@ -250,18 +267,54 @@ export component MainWindow inherits Window {
                             }
                         }
                     }
-                    for i in [0, 1, 9, 4, 6] : Tool {
-                        glyph: Icons.nav(i); size: 30px; icon-size: 17px;
-                        hint: root.nav[i].label; active: root.tab == i;
-                        clicked => { root.select-tab(i); }
+                    Tool {
+                        glyph: Icons.nav(0); size: 30px; icon-size: 17px;
+                        hint: root.nav[0].label; active: root.tab == 0;
+                        clicked => { root.select-tab(0); }
                     }
-                    HorizontalLayout { alignment: center; Divider { width: 22px; background: #343439; } }
-                    for i in [2, 7, 8] : Tool {
-                        glyph: Icons.nav(i); size: 30px; icon-size: 17px;
-                        hint: root.nav[i].label; active: root.tab == i;
-                        clicked => { root.select-tab(i); }
+                    if root.mod-agent-team : Tool {
+                        glyph: Icons.nav(1); size: 30px; icon-size: 17px;
+                        hint: root.nav[1].label; active: root.tab == 1;
+                        clicked => { root.select-tab(1); }
+                    }
+                    if root.mod-code-editor : Tool {
+                        glyph: Icons.nav(9); size: 30px; icon-size: 17px;
+                        hint: root.nav[9].label; active: root.tab == 9;
+                        clicked => { root.select-tab(9); }
+                    }
+                    if root.mod-task-history : Tool {
+                        glyph: Icons.nav(4); size: 30px; icon-size: 17px;
+                        hint: root.nav[4].label; active: root.tab == 4;
+                        clicked => { root.select-tab(4); }
+                    }
+                    if root.mod-token-usage : Tool {
+                        glyph: Icons.nav(6); size: 30px; icon-size: 17px;
+                        hint: root.nav[6].label; active: root.tab == 6;
+                        clicked => { root.select-tab(6); }
+                    }
+                    HorizontalLayout { alignment: center; Divider { width: 22px; background: Theme.border; } }
+                    Tool {
+                        glyph: Icons.nav(2); size: 30px; icon-size: 17px;
+                        hint: root.nav[2].label; active: root.tab == 2;
+                        clicked => { root.select-tab(2); }
+                    }
+                    if root.mod-access-check : Tool {
+                        glyph: Icons.nav(7); size: 30px; icon-size: 17px;
+                        hint: root.nav[7].label; active: root.tab == 7;
+                        clicked => { root.select-tab(7); }
+                    }
+                    Tool {
+                        glyph: Icons.nav(8); size: 30px; icon-size: 17px;
+                        hint: root.nav[8].label; active: root.tab == 8;
+                        clicked => { root.select-tab(8); }
                     }
                     Rectangle { vertical-stretch: 1; }
+                    Tool {
+                        glyph: Icons.blocks; size: 30px; icon-size: 17px;
+                        tint: root.tab == 10 ? Theme.accent : Theme.muted;
+                        hint: root.nav[10].label; active: root.tab == 10;
+                        clicked => { root.select-tab(10); }
+                    }
                     Tool {
                         glyph: Icons.shield; size: 30px; icon-size: 17px;
                         tint: root.trust-can-grant ? root.trust-color : Theme.muted;
@@ -275,7 +328,7 @@ export component MainWindow inherits Window {
                     }
                 }
             }
-            Rectangle { width: 1px; background: #303035; }
+            Rectangle { width: 1px; background: Theme.line; }
             if root.sidebar : Rectangle {
                 width: root.view-width < 1200px ? 228px : 241px;
                 background: Theme.sidebar;
@@ -298,7 +351,7 @@ export component MainWindow inherits Window {
                             if root.results.length == 0 : Note { text: "Nothing found"; height: 40px; horizontal-alignment: center; }
                             for result in root.results : Rectangle {
                                 height: 36px; border-radius: 7px;
-                                background: result-hit.has-hover ? #393939 : transparent;
+                                background: result-hit.has-hover ? Theme.surface-hover : transparent;
                                 HorizontalLayout {
                                     padding-left: 7px; spacing: 8px;
                                     Icon { glyph: Icons.nav(result.tab); }
@@ -327,8 +380,8 @@ export component MainWindow inherits Window {
                         }
                         Rectangle {
                             height: 32px; border-radius: 6px;
-                            background: project-hit.has-hover ? #303035 : #252529;
-                            border-color: #343439; border-width: 1px;
+                            background: project-hit.has-hover ? Theme.surface-hover : Theme.surface-alt;
+                            border-color: Theme.border; border-width: 1px;
                             HorizontalLayout {
                                 padding-left: 9px; padding-right: 8px; spacing: 8px;
                                 Icon { glyph: Icons.folder; tint: Theme.accent; }
@@ -337,24 +390,44 @@ export component MainWindow inherits Window {
                             }
                             project-hit := Hit { hint: root.project-path; clicked => { root.select-tab(8); } }
                         }
-                        for i in [0,1] : Rectangle {
+                        Rectangle {
                             height: 32px; border-radius: 6px;
-                            background: root.tab == i ? #303035 : nav-hit.has-hover ? #29292e : transparent;
+                            background: root.tab == 0 ? Theme.surface-active : chat-nav-hit.has-hover ? Theme.surface-hover : transparent;
                             HorizontalLayout {
                                 padding-left: 12px; spacing: 9px;
-                                Icon { glyph: Icons.nav(i); size: 16px; tint: root.tab == i ? #fff : Theme.muted; }
-                                Label { text: i == 0 ? "Agent chat" : root.nav[i].label; font-weight: root.tab == i ? 600 : 400; horizontal-stretch: 1; }
+                                Icon { glyph: Icons.nav(0); size: 16px; tint: root.tab == 0 ? Theme.text-strong : Theme.muted; }
+                                Label { text: "Agent chat"; font-weight: root.tab == 0 ? 600 : 400; horizontal-stretch: 1; }
                             }
-                            nav-hit := Hit { hint: root.nav[i].label; clicked => { root.select-tab(i); } }
+                            chat-nav-hit := Hit { hint: root.nav[0].label; clicked => { root.select-tab(0); } }
+                        }
+                        if root.mod-agent-team : Rectangle {
+                            height: 32px; border-radius: 6px;
+                            background: root.tab == 1 ? Theme.surface-active : team-nav-hit.has-hover ? Theme.surface-hover : transparent;
+                            HorizontalLayout {
+                                padding-left: 12px; spacing: 9px;
+                                Icon { glyph: Icons.nav(1); size: 16px; tint: root.tab == 1 ? Theme.text-strong : Theme.muted; }
+                                Label { text: root.nav[1].label; font-weight: root.tab == 1 ? 600 : 400; horizontal-stretch: 1; }
+                            }
+                            team-nav-hit := Hit { hint: root.nav[1].label; clicked => { root.select-tab(1); } }
+                        }
+                        if root.mod-code-editor : Rectangle {
+                            height: 32px; border-radius: 6px;
+                            background: root.tab == 9 ? Theme.surface-active : code-nav-hit.has-hover ? Theme.surface-hover : transparent;
+                            HorizontalLayout {
+                                padding-left: 12px; spacing: 9px;
+                                Icon { glyph: Icons.nav(9); size: 16px; tint: root.tab == 9 ? Theme.text-strong : Theme.muted; }
+                                Label { text: root.nav[9].label; font-weight: root.tab == 9 ? 600 : 400; horizontal-stretch: 1; }
+                            }
+                            code-nav-hit := Hit { hint: root.nav[9].label; clicked => { root.select-tab(9); } }
                         }
                         Rectangle { height: 6px; }
-                        Divider { background: #303035; }
-                        HorizontalLayout {
+                        if root.mod-task-history : Divider { background: Theme.line; }
+                        if root.mod-task-history : HorizontalLayout {
                             height: 32px; padding-left: 7px;
                             Note { text: root.history-all ? "All projects" : "Recent tasks"; font-weight: 600; horizontal-stretch: 1; }
                             Tool { glyph: Icons.history; size: 26px; hint: "Open history"; clicked => { root.select-tab(4); } }
                         }
-                        ScrollView {
+                        if root.mod-task-history : ScrollView {
                             vertical-stretch: 1;
                             viewport-width: self.visible-width;
                             VerticalLayout {
@@ -362,7 +435,7 @@ export component MainWindow inherits Window {
                                 if root.runs.length == 0 : Note { text: "Your tasks will appear here"; height: 30px; horizontal-alignment: center; }
                                 for i in min(root.runs.length, 10) : Rectangle {
                                     height: 51px; border-radius: 8px;
-                                    background: root.tab == 4 && root.selected-run == i ? #343439 : recent.has-hover ? #353535 : transparent;
+                                    background: root.tab == 4 && root.selected-run == i ? Theme.surface-active : recent.has-hover ? Theme.surface-hover : transparent;
                                     VerticalLayout {
                                         padding: 8px; spacing: 3px;
                                         Label { text: root.runs[i].task; }
@@ -380,7 +453,8 @@ export component MainWindow inherits Window {
                                 }
                             }
                         }
-                        Divider { background: #303035; }
+                        if !root.mod-task-history : Rectangle { vertical-stretch: 1; }
+                        Divider { background: Theme.line; }
                         HorizontalLayout {
                             height: 30px; padding-left: 7px; spacing: 2px;
                             Note { text: root.show-only-installed ? "Installed CLIs" : "CLI Agents"; font-weight: 500; horizontal-stretch: 1; }
@@ -402,7 +476,7 @@ export component MainWindow inherits Window {
                                     height: (!root.show-only-installed || agent.available || agent.checking || agent.installing || root.selected-agent == i) ? 36px : 0px;
                                     visible: !root.show-only-installed || agent.available || agent.checking || agent.installing || root.selected-agent == i;
                                     border-radius: 6px;
-                                    background: root.tab == 0 && root.selected-agent == i ? #303035 : agent-hit.has-hover ? #333 : transparent;
+                                    background: root.tab == 0 && root.selected-agent == i ? Theme.surface-active : agent-hit.has-hover ? Theme.surface-hover : transparent;
                                     agent-hit := Hit {
                                         enabled: !root.busy; hint: agent.state-label;
                                         clicked => { root.select-agent(i); root.select-tab(0); }
@@ -410,7 +484,7 @@ export component MainWindow inherits Window {
                                     HorizontalLayout {
                                         padding-left: 8px; padding-right: 5px; spacing: 7px;
                                         padding-top: 5px; padding-bottom: 5px;
-                                        AgentIcon { agent: agent.title; size: 17px; }
+                                        AgentIcon { agent: agent.title; size: 17px; light: Theme.light; }
                                         Label { text: agent.title; font-weight: 500; horizontal-stretch: 1; }
                                         if (agent.available && !agent.installing) || agent.checking : HorizontalLayout {
                                             horizontal-stretch: 0; spacing: 6px; padding-right: 5px;
@@ -431,7 +505,7 @@ export component MainWindow inherits Window {
                     }
                 }
             }
-            Rectangle { width: 1px; background: #2e2e33; }
+            Rectangle { width: 1px; background: Theme.line; }
             VerticalLayout {
                 horizontal-stretch: 1;
                 HorizontalLayout {
@@ -440,15 +514,15 @@ export component MainWindow inherits Window {
                         label: "Chat"; glyph: Icons.chat; active: root.tab == 0;
                         clicked => { root.select-tab(0); }
                     }
-                    TabButton {
+                    if root.mod-agent-team : TabButton {
                         label: "Team"; glyph: Icons.team; active: root.tab == 1;
                         clicked => { root.select-tab(1); }
                     }
-                    TabButton {
+                    if root.mod-code-editor : TabButton {
                         label: "Code"; glyph: Icons.code; active: root.tab == 9;
                         clicked => { root.select-tab(9); }
                     }
-                    if !root.workspace : TabButton {
+                    if !root.workspace && root.tab != 9 : TabButton {
                         label: root.nav[root.tab].label; glyph: Icons.nav(root.tab);
                         active: true;
                     }
@@ -470,7 +544,21 @@ export component MainWindow inherits Window {
                         label: "Stop"; button-width: 100px; button-height: 28px;
                         clicked => { root.cancel-run(); }
                     }
-                    if root.workspace : Tool {
+                    Tool {
+                        glyph: root.light-theme ? Icons.moon : Icons.sun;
+                        icon-size: 16px;
+                        tint: Theme.accent;
+                        hint: root.light-theme ? "Switch to Dark theme" : "Switch to Light theme";
+                        clicked => { root.toggle-theme(); }
+                    }
+                    Tool {
+                        glyph: Icons.blocks;
+                        icon-size: 16px;
+                        active: root.tab == 10;
+                        hint: "Studio Constructor — customize modules & theme";
+                        clicked => { root.select-tab(10); }
+                    }
+                    if root.workspace && root.mod-details-pane : Tool {
                         glyph: Icons.right; icon-size: 17px;
                         hint: root.show-details ? "Hide details" : "Show details";
                         clicked => { root.hide-details = !root.hide-details; }
@@ -592,7 +680,7 @@ export component MainWindow inherits Window {
                                         padding: 14px; spacing: 7px;
                                         HorizontalLayout {
                                             height: 26px; spacing: 10px;
-                                            AgentIcon { agent: card.title; size: 18px; }
+                                            AgentIcon { agent: card.title; size: 18px; light: Theme.light; }
                                             Text { text: card.title; vertical-alignment: center; color: Theme.text; font-size: 14px; font-weight: 600; }
                                             Note { text: card.package + " · " + card.install-kind; horizontal-stretch: 1; }
                                             if !card.installing : Note { text: card.state-label; color: card.state-color; }
@@ -620,7 +708,7 @@ export component MainWindow inherits Window {
                                         if card.available && card.login-hint != "" : TextInput {
                                             text: "Sign in  ·  " + card.login-hint;
                                             read-only: true; single-line: false; min-width: 0px;
-                                            color: #bbbbc3; font-size: 12px; wrap: word-wrap;
+                                            color: Theme.text-body; font-size: 12px; wrap: word-wrap;
                                         }
                                     }
                                 }
@@ -777,8 +865,8 @@ export component MainWindow inherits Window {
                                         for run[i] in root.runs : Rectangle {
                                             border-radius: 7px;
                                             border-width: 1px;
-                                            border-color: root.selected-run == i ? #525252 : #353535;
-                                            background: root.selected-run == i ? #303035 : #252525;
+                                            border-color: root.selected-run == i ? Theme.border-strong : Theme.border;
+                                            background: root.selected-run == i ? Theme.surface-active : Theme.surface-alt;
                                             min-height: 58px;
                                             VerticalLayout {
                                                 padding: 8px;
@@ -1048,7 +1136,7 @@ export component MainWindow inherits Window {
                                         for f in root.editor-files : Rectangle {
                                             height: 30px;
                                             border-radius: 6px;
-                                            background: root.editor-active-file == f.path ? #343439 : file-hit.has-hover ? #2b2b30 : transparent;
+                                            background: root.editor-active-file == f.path ? Theme.surface-active : file-hit.has-hover ? Theme.surface-hover : transparent;
                                             HorizontalLayout {
                                                 padding-left: 8px; padding-right: 8px; spacing: 6px;
                                                 Label { text: f.path; horizontal-stretch: 1; font-size: 12px; }
@@ -1071,18 +1159,18 @@ export component MainWindow inherits Window {
                                         text: root.editor-active-file == "" ? "Select a file on the left or create a new one" : (root.editor-dirty ? "* " : "") + root.editor-active-file;
                                         color: Theme.text; font-size: 13px; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1;
                                     }
-                                    if root.editor-active-file != "" : Tag { text: root.editor-language; tint: #38bdf8; }
-                                    if root.editor-active-file != "" : Tag { text: root.editor-lsp-badge; tint: #a78bfa; }
+                                    if root.editor-active-file != "" : Tag { text: root.editor-language; tint: #0284c7; }
+                                    if root.editor-active-file != "" : Tag { text: root.editor-lsp-badge; tint: #7c3aed; }
                                     ActionButton { label: "Save"; primary: root.editor-dirty; button-width: 68px; button-height: 28px; enabled: root.editor-active-file != ""; clicked => { root.editor-save(); } }
                                     ActionButton { label: "Reload"; button-width: 72px; button-height: 28px; enabled: root.editor-active-file != ""; clicked => { root.editor-reload(); } }
                                     ActionButton { label: "Ask Agent"; button-width: 92px; button-height: 28px; enabled: root.editor-active-file != ""; clicked => { root.editor-ask-agent(); } }
                                 }
                                 Rectangle {
                                     vertical-stretch: 1;
-                                    background: #141418;
+                                    background: Theme.code-bg;
                                     border-radius: 8px;
                                     border-width: 1px;
-                                    border-color: #2f2f36;
+                                    border-color: Theme.border;
                                     ed-scroll := ScrollView {
                                         viewport-width: self.visible-width;
                                         viewport-height: max(self.visible-height, code-input.preferred-height + 24px);
@@ -1093,7 +1181,7 @@ export component MainWindow inherits Window {
                                             enabled: root.editor-active-file != "";
                                             font-family: "Consolas";
                                             font-size: 13px;
-                                            color: #e5e7eb;
+                                            color: Theme.text-body;
                                             single-line: false;
                                             wrap: word-wrap;
                                             vertical-alignment: top;
@@ -1112,6 +1200,199 @@ export component MainWindow inherits Window {
                                         clicked => { root.editor-apply-completion(idx); }
                                     }
                                     Rectangle { horizontal-stretch: 1; }
+                                }
+                            }
+                        }
+                    }
+
+                    // ── 10. Studio Constructor ──
+                    if root.tab == 10 : ScrollView {
+                        vertical-stretch: 1;
+                        viewport-width: self.visible-width;
+                        VerticalLayout {
+                            alignment: start;
+                            spacing: 14px;
+                            Note {
+                                text: "Build VYNX Studio the way you work. Optional modules — including manual code editing — stay off until you turn them on. Saved automatically to ~/.vynx/studio.json.";
+                                wrap: word-wrap;
+                            }
+                            Panel {
+                                VerticalLayout {
+                                    padding: 16px;
+                                    spacing: 12px;
+                                    HorizontalLayout {
+                                        Text { text: "APPEARANCE & THEME"; color: Theme.muted; font-size: 11px; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; }
+                                        Tag { text: root.light-theme ? "Light" : "Dark"; tint: Theme.accent; }
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 12px;
+                                        // Dark theme card
+                                        Rectangle {
+                                            horizontal-stretch: 1;
+                                            height: 82px;
+                                            border-radius: 10px;
+                                            border-width: !root.light-theme ? 2px : 1px;
+                                            border-color: !root.light-theme ? Theme.accent : Theme.border;
+                                            background: #17171b;
+                                            HorizontalLayout {
+                                                padding: 14px;
+                                                spacing: 12px;
+                                                Rectangle {
+                                                    width: 44px; height: 44px; border-radius: 8px;
+                                                    background: #25252c; border-width: 1px; border-color: #3a3a44;
+                                                    Icon { glyph: Icons.moon; size: 20px; tint: #efbd78; }
+                                                }
+                                                VerticalLayout {
+                                                    alignment: center; spacing: 3px; horizontal-stretch: 1;
+                                                    Text { text: "Obsidian Dark"; color: #f0f0f5; font-size: 14px; font-weight: 600; }
+                                                    Text { text: "Low-glare charcoal surface with warm gold accents"; color: #9c9ca8; font-size: 11px; wrap: word-wrap; }
+                                                }
+                                                if !root.light-theme : Icon { glyph: Icons.check; size: 18px; tint: #efbd78; }
+                                            }
+                                            Hit { hint: "Use Obsidian Dark theme"; clicked => { root.set-light-theme(false); } }
+                                        }
+                                        // Light theme card
+                                        Rectangle {
+                                            horizontal-stretch: 1;
+                                            height: 82px;
+                                            border-radius: 10px;
+                                            border-width: root.light-theme ? 2px : 1px;
+                                            border-color: root.light-theme ? Theme.accent : Theme.border;
+                                            background: #f7f7fa;
+                                            HorizontalLayout {
+                                                padding: 14px;
+                                                spacing: 12px;
+                                                Rectangle {
+                                                    width: 44px; height: 44px; border-radius: 8px;
+                                                    background: #ffffff; border-width: 1px; border-color: #d6d6e0;
+                                                    Icon { glyph: Icons.sun; size: 20px; tint: #b86b11; }
+                                                }
+                                                VerticalLayout {
+                                                    alignment: center; spacing: 3px; horizontal-stretch: 1;
+                                                    Text { text: "Daylight Paper"; color: #18181f; font-size: 14px; font-weight: 600; }
+                                                    Text { text: "Crisp light canvas with high-contrast ink & bronze accents"; color: #5f5f6d; font-size: 11px; wrap: word-wrap; }
+                                                }
+                                                if root.light-theme : Icon { glyph: Icons.check; size: 18px; tint: #b86b11; }
+                                            }
+                                            Hit { hint: "Use Daylight Paper light theme"; clicked => { root.set-light-theme(true); } }
+                                        }
+                                    }
+                                }
+                            }
+                            Panel {
+                                VerticalLayout {
+                                    padding: 16px;
+                                    spacing: 12px;
+                                    HorizontalLayout {
+                                        Text { text: "WORKSPACE PRESETS"; color: Theme.muted; font-size: 11px; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; }
+                                        Tag { text: root.active-preset; tint: Theme.accent; }
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 10px;
+                                        ActionButton {
+                                            label: "Minimal AI";
+                                            primary: root.active-preset == "Minimal AI";
+                                            horizontal-stretch: 1;
+                                            button-height: 36px;
+                                            clicked => { root.apply-studio-preset(0); }
+                                        }
+                                        ActionButton {
+                                            label: "AI Studio (Default)";
+                                            primary: root.active-preset == "AI Studio (Default)";
+                                            horizontal-stretch: 1;
+                                            button-height: 36px;
+                                            clicked => { root.apply-studio-preset(1); }
+                                        }
+                                        ActionButton {
+                                            label: "Full IDE + Code";
+                                            primary: root.active-preset == "Full IDE + Code";
+                                            horizontal-stretch: 1;
+                                            button-height: 36px;
+                                            clicked => { root.apply-studio-preset(2); }
+                                        }
+                                    }
+                                }
+                            }
+                            Panel {
+                                VerticalLayout {
+                                    padding: 16px;
+                                    spacing: 12px;
+                                    Text { text: "MODULAR FEATURES"; color: Theme.muted; font-size: 11px; font-weight: 600; }
+                                    // Code Editor (off by default)
+                                    HorizontalLayout {
+                                        spacing: 12px;
+                                        Icon { glyph: Icons.code; size: 18px; tint: root.mod-code-editor ? Theme.accent : Theme.muted; }
+                                        VerticalLayout {
+                                            horizontal-stretch: 1; spacing: 2px;
+                                            HorizontalLayout {
+                                                spacing: 8px;
+                                                Label { text: "Built-in Code Editor (Manual Coding)"; font-weight: 600; }
+                                                Tag { text: "Off by default"; tint: Theme.muted; }
+                                            }
+                                            Note { text: "23-language file editor with instant symbol completions & external LSP bridge. Keep off if you only drive AI agents."; wrap: word-wrap; }
+                                        }
+                                        Switch { checked: root.mod-code-editor; hint: "Toggle Built-in Code Editor"; toggled => { root.toggle-module("code-editor"); } }
+                                    }
+                                    Divider {}
+                                    // Agent Team
+                                    HorizontalLayout {
+                                        spacing: 12px;
+                                        Icon { glyph: Icons.team; size: 18px; tint: root.mod-agent-team ? Theme.accent : Theme.muted; }
+                                        VerticalLayout {
+                                            horizontal-stretch: 1; spacing: 2px;
+                                            Label { text: "Agent Team Orchestrator"; font-weight: 600; }
+                                            Note { text: "Multi-agent role chains, parallel Git worktree runs, and merge controls."; wrap: word-wrap; }
+                                        }
+                                        Switch { checked: root.mod-agent-team; hint: "Toggle Agent Team"; toggled => { root.toggle-module("agent-team"); } }
+                                    }
+                                    Divider {}
+                                    // Task History
+                                    HorizontalLayout {
+                                        spacing: 12px;
+                                        Icon { glyph: Icons.history; size: 18px; tint: root.mod-task-history ? Theme.accent : Theme.muted; }
+                                        VerticalLayout {
+                                            horizontal-stretch: 1; spacing: 2px;
+                                            Label { text: "Task History & Diff Archive"; font-weight: 600; }
+                                            Note { text: "Browse past runs, inspect diffs, and export Markdown reports."; wrap: word-wrap; }
+                                        }
+                                        Switch { checked: root.mod-task-history; hint: "Toggle Task History"; toggled => { root.toggle-module("task-history"); } }
+                                    }
+                                    Divider {}
+                                    // Token Usage
+                                    HorizontalLayout {
+                                        spacing: 12px;
+                                        Icon { glyph: Icons.chart; size: 18px; tint: root.mod-token-usage ? Theme.accent : Theme.muted; }
+                                        VerticalLayout {
+                                            horizontal-stretch: 1; spacing: 2px;
+                                            Label { text: "Token Usage & Quotas"; font-weight: 600; }
+                                            Note { text: "Track local token counters, cost estimates, and CLI account quotas."; wrap: word-wrap; }
+                                        }
+                                        Switch { checked: root.mod-token-usage; hint: "Toggle Token Usage"; toggled => { root.toggle-module("token-usage"); } }
+                                    }
+                                    Divider {}
+                                    // Access Check
+                                    HorizontalLayout {
+                                        spacing: 12px;
+                                        Icon { glyph: Icons.key; size: 18px; tint: root.mod-access-check ? Theme.accent : Theme.muted; }
+                                        VerticalLayout {
+                                            horizontal-stretch: 1; spacing: 2px;
+                                            Label { text: "Access Check"; font-weight: 600; }
+                                            Note { text: "Run a quick read-only probe against any installed CLI agent."; wrap: word-wrap; }
+                                        }
+                                        Switch { checked: root.mod-access-check; hint: "Toggle Access Check"; toggled => { root.toggle-module("access-check"); } }
+                                    }
+                                    Divider {}
+                                    // Details Pane
+                                    HorizontalLayout {
+                                        spacing: 12px;
+                                        Icon { glyph: Icons.right; size: 18px; tint: root.mod-details-pane ? Theme.accent : Theme.muted; }
+                                        VerticalLayout {
+                                            horizontal-stretch: 1; spacing: 2px;
+                                            Label { text: "Live Details & Activity Pane"; font-weight: 600; }
+                                            Note { text: "Right-hand panel showing live team steps and activity feed alongside Chat."; wrap: word-wrap; }
+                                        }
+                                        Switch { checked: root.mod-details-pane; hint: "Toggle Live Details Pane"; toggled => { root.toggle-module("details-pane"); } }
+                                    }
                                 }
                             }
                         }
@@ -1145,15 +1426,15 @@ export component MainWindow inherits Window {
                             spacing: 5px;
                             for step[i] in root.team-steps : Rectangle {
                                 height: 54px; border-radius: 6px;
-                                background: step-area.has-hover ? #222226 : root.tab == 1 && root.selected-step == i ? #202024 : transparent;
+                                background: step-area.has-hover ? Theme.surface-hover : root.tab == 1 && root.selected-step == i ? Theme.surface-active : transparent;
                                 if i + 1 < root.team-steps.length : Rectangle {
-                                    x: 21px; y: 40px; width: 1px; height: 32px; background: #39393f;
+                                    x: 21px; y: 40px; width: 1px; height: 32px; background: Theme.border;
                                 }
                                 HorizontalLayout {
                                     spacing: 10px; padding-left: 10px; padding-right: 10px; padding-top: 10px; padding-bottom: 10px;
                                     Rectangle {
                                         width: 23px; height: 33px;
-                                        AgentIcon { agent: step.agent; size: 19px; }
+                                        AgentIcon { agent: step.agent; size: 19px; light: Theme.light; }
                                     }
                                     VerticalLayout {
                                         alignment: center; spacing: 3px;
@@ -1177,9 +1458,9 @@ export component MainWindow inherits Window {
                         label: "Stop step " + (root.selected-step + 1); button-width: 176px; button-height: 30px;
                         clicked => { root.cancel-step(root.selected-step + 1); }
                     }
-                    if root.tab == 0 : Rectangle {
-                        height: 29px; border-radius: 6px; border-width: 1px; border-color: #303035;
-                        background: team-hit.has-hover ? #28282d : #1b1b1e;
+                    if root.tab == 0 && root.mod-agent-team : Rectangle {
+                        height: 29px; border-radius: 6px; border-width: 1px; border-color: Theme.border;
+                        background: team-hit.has-hover ? Theme.surface-hover : Theme.surface-alt;
                         HorizontalLayout {
                             alignment: center; spacing: 7px;
                             Text { text: "Open team"; font-size: 12px; font-weight: 500; color: Theme.text; vertical-alignment: center; }
@@ -1207,7 +1488,7 @@ export component MainWindow inherits Window {
                         alignment: start; padding: 18px; spacing: 12px;
                         HorizontalLayout {
                             spacing: 8px;
-                            AgentIcon { agent: root.team-steps[root.selected-step].agent; }
+                            AgentIcon { agent: root.team-steps[root.selected-step].agent; light: Theme.light; }
                             Label { text: root.team-steps[root.selected-step].name; font-weight: 600; horizontal-stretch: 1; }
                             Note { text: root.team-steps[root.selected-step].status; color: root.team-steps[root.selected-step].status-color; }
                         }
@@ -1232,7 +1513,7 @@ export component MainWindow inherits Window {
                         for entry in root.activity : HorizontalLayout {
                             spacing: 10px;
                             Icon { glyph: Icons.list; size: 15px; }
-                            Text { text: entry; font-size: 13px; color: #bfbfbf; wrap: word-wrap; min-width: 0px; horizontal-stretch: 1; }
+                            Text { text: entry; font-size: 13px; color: Theme.text-body; wrap: word-wrap; min-width: 0px; horizontal-stretch: 1; }
                         }
                         HorizontalLayout {
                             spacing: 9px;
@@ -1243,20 +1524,20 @@ export component MainWindow inherits Window {
                 }
             }
         }
-        Divider { background: #363636; }
+        Divider { background: Theme.line; }
         Rectangle {
-            background: #1a1a1d; height: 25px;
+            background: Theme.statusbar-bg; height: 25px;
             HorizontalLayout {
                 padding-left: 16px; padding-right: 14px; spacing: 9px;
                 Icon { glyph: Icons.terminal; size: 15px; }
                 Note {
                     text: Theme.hint == "" || root.installing ? root.status-text : Theme.hint;
-                    color: Theme.hint == "" ? #bfbfbf : Theme.text;
+                    color: Theme.hint == "" ? Theme.muted : Theme.text;
                     horizontal-stretch: 1;
                 }
                 Icon { glyph: Icons.shield; size: 14px; tint: root.trust-color; }
                 Note { text: root.trust-can-grant ? "Approval required" : root.trust-can-revoke ? "Project trusted" : "Safe permissions"; }
-                Rectangle { width: 1px; Rectangle { height: 14px; background: #454545; } }
+                Rectangle { width: 1px; Rectangle { height: 14px; background: Theme.border; } }
                 Note { text: "VYNX  " + root.app-version; }
             }
         }
@@ -1266,8 +1547,8 @@ export component MainWindow inherits Window {
         y: Theme.rail-hint-y + 3px;
         height: 28px;
         width: caption.preferred-width + 20px;
-        border-width: 1px; border-color: #505050;
-        background: #2e2e33; border-radius: 6px;
+        border-width: 1px; border-color: Theme.border-strong;
+        background: Theme.tooltip-bg; border-radius: 6px;
         caption := Text {
             text: Theme.hint; color: Theme.text; font-size: 12px;
             horizontal-alignment: center; vertical-alignment: center;

@@ -15,7 +15,7 @@ use vynx_core::{
     AccessMode, MergeStrategy, ProviderId, RunRecord, RunStatus, format_duration, new_run_id,
 };
 
-pub const MENU_LABELS: [&str; 10] = [
+pub const MENU_LABELS: [&str; 11] = [
     "Chat",
     "Agent Team",
     "Diagnostics",
@@ -26,6 +26,7 @@ pub const MENU_LABELS: [&str; 10] = [
     "Access Check",
     "Switch Project",
     "Code Editor",
+    "Studio Constructor",
 ];
 
 pub const TAB_CHAT: usize = 0;
@@ -38,6 +39,7 @@ pub const TAB_USAGE: usize = 6;
 pub const TAB_ACCESS: usize = 7;
 pub const TAB_PROJECT: usize = 8;
 pub const TAB_EDITOR: usize = 9;
+pub const TAB_CONSTRUCTOR: usize = 10;
 
 /// Presentation parameters for a single agent card.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -210,6 +212,10 @@ pub struct StudioViewState {
     pub editor_language: vynx_core::editor::LanguageId,
     pub editor_lsp_badge: String,
     pub editor_completions: Vec<vynx_core::editor::CompletionItem>,
+
+    // Studio Constructor & Theme (0.5.4.1)
+    pub studio_profile_path: PathBuf,
+    pub studio_profile: vynx_core::studio_config::StudioProfile,
 }
 
 impl StudioViewState {
@@ -266,7 +272,13 @@ impl StudioViewState {
             })
             .collect();
         let team_steps = team_rows(&project_config);
-        let editor_files = vynx_core::editor::list_project_files(&project, 400);
+        let studio_profile_path = vynx_core::studio_config::studio_profile_path();
+        let studio_profile = vynx_core::studio_config::load_studio_profile(&studio_profile_path);
+        let editor_files = if studio_profile.modules.code_editor {
+            vynx_core::editor::list_project_files(&project, 400)
+        } else {
+            Vec::new()
+        };
         Self {
             project_input: project.display().to_string(),
             available_update: None,
@@ -280,6 +292,8 @@ impl StudioViewState {
             editor_language: vynx_core::editor::LanguageId::PlainText,
             editor_lsp_badge: "Local engine".to_string(),
             editor_completions: Vec::new(),
+            studio_profile_path,
+            studio_profile,
             project,
             trust_store_path,
             project_name,
@@ -461,13 +475,115 @@ impl StudioViewState {
         }
     }
 
+    /// Whether a given Studio tab is enabled in the user's modular profile.
+    pub fn is_tab_enabled(&self, index: usize) -> bool {
+        match index {
+            TAB_TEAM => self.studio_profile.modules.agent_team,
+            TAB_HISTORY => self.studio_profile.modules.task_history,
+            TAB_USAGE => self.studio_profile.modules.token_usage,
+            TAB_ACCESS => self.studio_profile.modules.access_check,
+            TAB_EDITOR => self.studio_profile.modules.code_editor,
+            _ => true,
+        }
+    }
+
     /// Switch active tab; automatically requests quotas on first visit to Token Stats.
     pub fn on_tab_selected(&mut self, index: usize) -> Option<Command> {
-        self.tab = index.min(MENU_LABELS.len() - 1);
+        let clamped = index.min(MENU_LABELS.len() - 1);
+        self.tab = if self.is_tab_enabled(clamped) {
+            clamped
+        } else {
+            TAB_CHAT
+        };
+        if self.tab == TAB_EDITOR && self.editor_files.is_empty() {
+            self.refresh_editor_files();
+        }
         if self.tab == TAB_USAGE && !self.quotas_requested {
             return Some(self.mark_quotas_checking());
         }
         None
+    }
+
+    pub fn toggle_theme(&mut self) {
+        self.studio_profile.theme = self.studio_profile.theme.toggled();
+        self.status_text = format!("Theme switched to {}", self.studio_profile.theme.label());
+        self.persist_studio_profile();
+    }
+
+    pub fn set_light_theme(&mut self, light: bool) {
+        self.studio_profile.theme = if light {
+            vynx_core::studio_config::StudioTheme::Light
+        } else {
+            vynx_core::studio_config::StudioTheme::Dark
+        };
+        self.status_text = format!("Theme switched to {}", self.studio_profile.theme.label());
+        self.persist_studio_profile();
+    }
+
+    pub fn toggle_module(&mut self, key: &str) {
+        let m = &mut self.studio_profile.modules;
+        let (label, enabled) = match key {
+            "code-editor" => {
+                m.code_editor = !m.code_editor;
+                ("Built-in Code Editor", m.code_editor)
+            }
+            "agent-team" => {
+                m.agent_team = !m.agent_team;
+                ("Agent Team", m.agent_team)
+            }
+            "task-history" => {
+                m.task_history = !m.task_history;
+                ("Task History", m.task_history)
+            }
+            "token-usage" => {
+                m.token_usage = !m.token_usage;
+                ("Token Usage", m.token_usage)
+            }
+            "access-check" => {
+                m.access_check = !m.access_check;
+                ("Access Check", m.access_check)
+            }
+            "details-pane" => {
+                m.details_pane = !m.details_pane;
+                ("Live Details Pane", m.details_pane)
+            }
+            _ => return,
+        };
+        if key == "code-editor" && enabled && self.editor_files.is_empty() {
+            self.refresh_editor_files();
+        }
+        if !self.is_tab_enabled(self.tab) {
+            self.tab = TAB_CHAT;
+        }
+        self.status_text = format!(
+            "{label} {} · saved to studio.json",
+            if enabled { "enabled" } else { "disabled" }
+        );
+        self.persist_studio_profile();
+    }
+
+    pub fn apply_studio_preset(&mut self, preset_index: usize) {
+        let Some(&preset) = vynx_core::studio_config::StudioPreset::ALL.get(preset_index) else {
+            return;
+        };
+        self.studio_profile.apply_preset(preset);
+        if self.studio_profile.modules.code_editor && self.editor_files.is_empty() {
+            self.refresh_editor_files();
+        }
+        if !self.is_tab_enabled(self.tab) {
+            self.tab = TAB_CHAT;
+        }
+        self.status_text = format!("Studio preset applied: {}", preset.label());
+        self.persist_studio_profile();
+    }
+
+    fn persist_studio_profile(&mut self) {
+        if let Err(err) = vynx_core::studio_config::save_studio_profile(
+            &self.studio_profile_path,
+            &self.studio_profile,
+        ) {
+            self.status_text = format!("Failed to save Studio profile: {err}");
+        }
     }
 
     pub fn selected_default_access(&self) -> AccessMode {
@@ -1034,8 +1150,7 @@ impl StudioViewState {
                 let lang = vynx_core::editor::LanguageId::from_path(Path::new(relative));
                 self.editor_language = lang;
                 self.editor_lsp_badge = vynx_agents::detect_lsp(lang).badge();
-                self.editor_completions =
-                    vynx_core::editor::suggest_completions(lang, &content, 8);
+                self.editor_completions = vynx_core::editor::suggest_completions(lang, &content, 8);
                 self.editor_saved_content.clone_from(&content);
                 self.editor_content = content;
                 self.editor_active_file = Some(relative.to_string());
@@ -2447,6 +2562,43 @@ mod tests {
         let prompt = state.ask_agent_about_active_file().unwrap();
         assert!(prompt.contains("src/demo.rs"));
         assert_eq!(state.tab, TAB_CHAT);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn studio_constructor_disables_code_editor_by_default_and_toggles_theme() {
+        let root = std::env::temp_dir().join(format!("vynx-studio-cfg-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let mut state = empty_state();
+        state.studio_profile_path = root.join("studio.json");
+        state.studio_profile = vynx_core::studio_config::StudioProfile::default();
+
+        // Code Editor is disabled by default; selecting it redirects to Chat.
+        assert!(!state.studio_profile.modules.code_editor);
+        assert!(!state.is_tab_enabled(TAB_EDITOR));
+        state.on_tab_selected(TAB_EDITOR);
+        assert_eq!(state.tab, TAB_CHAT);
+
+        // Enabling Code Editor unlocks the tab.
+        state.toggle_module("code-editor");
+        assert!(state.studio_profile.modules.code_editor);
+        state.on_tab_selected(TAB_EDITOR);
+        assert_eq!(state.tab, TAB_EDITOR);
+
+        // Switching theme to Light persists cleanly.
+        assert!(!state.studio_profile.theme.is_light());
+        state.set_light_theme(true);
+        assert!(state.studio_profile.theme.is_light());
+
+        // Minimal preset turns off Code Editor and returns to Chat.
+        state.apply_studio_preset(0);
+        assert!(!state.studio_profile.modules.code_editor);
+        assert_eq!(state.tab, TAB_CHAT);
+
+        let reloaded = vynx_core::studio_config::load_studio_profile(&state.studio_profile_path);
+        assert!(reloaded.theme.is_light());
+        assert!(!reloaded.modules.code_editor);
         let _ = std::fs::remove_dir_all(&root);
     }
 }

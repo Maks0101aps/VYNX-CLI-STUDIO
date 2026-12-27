@@ -87,13 +87,17 @@ fn sync_search(window: &MainWindow, state: &StudioViewState) {
             }
         };
         for (i, title) in MENU_LABELS.iter().enumerate() {
-            add(title, i, None);
+            if state.is_tab_enabled(i) {
+                add(title, i, None);
+            }
         }
         for (i, agent) in state.agents.iter().enumerate() {
             add(&agent.title, state::TAB_CHAT, Some(i));
         }
-        for (i, run) in state.history.iter().enumerate() {
-            add(&run.task, state::TAB_HISTORY, Some(i));
+        if state.studio_profile.modules.task_history {
+            for (i, run) in state.history.iter().enumerate() {
+                add(&run.task, state::TAB_HISTORY, Some(i));
+            }
         }
     }
     window.set_results(ModelRc::new(VecModel::from(results)));
@@ -108,6 +112,16 @@ fn sync_search(window: &MainWindow, state: &StudioViewState) {
 fn sync_window(window: &MainWindow, state: &StudioViewState) {
     let badge = state.trust_badge();
     window.set_app_version(SharedString::from(vynx_core::VYNX_VERSION));
+    window.set_light_theme(state.studio_profile.theme.is_light());
+    window.set_mod_code_editor(state.studio_profile.modules.code_editor);
+    window.set_mod_agent_team(state.studio_profile.modules.agent_team);
+    window.set_mod_task_history(state.studio_profile.modules.task_history);
+    window.set_mod_token_usage(state.studio_profile.modules.token_usage);
+    window.set_mod_access_check(state.studio_profile.modules.access_check);
+    window.set_mod_details_pane(state.studio_profile.modules.details_pane);
+    window.set_active_preset(SharedString::from(
+        state.studio_profile.active_preset_label(),
+    ));
     window.set_project_path(SharedString::from(state.project.display().to_string()));
     window.set_project_name(SharedString::from(state.project_name.clone()));
     window.set_trust_label(SharedString::from(badge.label));
@@ -411,8 +425,9 @@ pub fn run(project_arg: Option<PathBuf>) -> Result<(), slint::PlatformError> {
             if let Some(cmd) = auto_cmd {
                 send_command(&sender, cmd);
             }
+            let actual_tab = with_ui_state(|st| st.tab).unwrap_or(0);
             if let Some(window) = weak_for_tab.upgrade() {
-                window.set_tab(clamped.min(MENU_LABELS.len() - 1) as i32);
+                window.set_tab(actual_tab as i32);
                 sync_from_storage(&window);
             }
         });
@@ -1076,6 +1091,56 @@ pub fn run(project_arg: Option<PathBuf>) -> Result<(), slint::PlatformError> {
                 sync_from_storage(&window);
                 with_ui_state(|st| sync_editors(&window, st));
                 send_command(&sender, Command::RefreshProbes { configs });
+            }
+        });
+    }
+
+    // Studio Constructor & Theme controls (0.5.4.1).
+    {
+        let weak = window.as_weak();
+        window.on_toggle_theme(move || {
+            with_ui_state(|st| st.toggle_theme());
+            if let Some(window) = weak.upgrade() {
+                sync_from_storage(&window);
+            }
+        });
+    }
+    {
+        let weak = window.as_weak();
+        window.on_set_light_theme(move |light| {
+            with_ui_state(|st| st.set_light_theme(light));
+            if let Some(window) = weak.upgrade() {
+                sync_from_storage(&window);
+            }
+        });
+    }
+    {
+        let weak = window.as_weak();
+        window.on_toggle_module(move |key| {
+            let tab = with_ui_state(|st| {
+                st.toggle_module(key.as_str());
+                st.tab
+            });
+            if let Some(window) = weak.upgrade() {
+                if let Some(t) = tab {
+                    window.set_tab(t as i32);
+                }
+                sync_from_storage(&window);
+            }
+        });
+    }
+    {
+        let weak = window.as_weak();
+        window.on_apply_studio_preset(move |idx| {
+            let tab = with_ui_state(|st| {
+                st.apply_studio_preset(idx.max(0) as usize);
+                st.tab
+            });
+            if let Some(window) = weak.upgrade() {
+                if let Some(t) = tab {
+                    window.set_tab(t as i32);
+                }
+                sync_from_storage(&window);
             }
         });
     }
