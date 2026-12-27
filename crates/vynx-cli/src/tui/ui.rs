@@ -801,6 +801,7 @@ fn login_hint_for(p: ProviderId) -> &'static str {
         ProviderId::Opencode => "run `opencode auth login`",
         ProviderId::Claude => "run `claude login` and sign in with your Anthropic account",
         ProviderId::Workbuddy => "run `codebuddy login` in your terminal",
+        ProviderId::Zcode => "configure `zcode` or set ZAI_API_KEY / BIGMODEL_API_KEY",
     }
 }
 

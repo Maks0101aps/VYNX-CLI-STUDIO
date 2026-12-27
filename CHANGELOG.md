@@ -2,6 +2,11 @@
 
 All notable changes to VYNX are documented in this file.
 
+## [0.5.0.1.1] - 2026-12-27
+
+### Added
+- **ZCode (GLM) CLI provider (`zcode`)**: added `ProviderId::Zcode` (with `glm`, `z-code`, `zai` aliases), `ZcodeAdapter` (`--json`, `--mode plan | auto-edit | yolo`, `--model`, `--prompt`), JSON response/usage parser, npm installer metadata (`zcode-app-cli`), TUI GLM presets (`glm-5.4`, `glm-5.2`, `glm-4.7`), Studio UI integration, and end-to-end tests.
+
 ## [0.5.0.1] - 2026-12-27
 
 ### Added

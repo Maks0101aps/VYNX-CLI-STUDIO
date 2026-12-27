@@ -4338,3 +4338,36 @@ fn run_single_workbuddy_works_end_to_end() {
     assert_eq!(usage.output_tokens, Some(12));
     assert_eq!(usage.cost_usd, Some(0.0015));
 }
+
+#[test]
+fn run_single_zcode_works_end_to_end() {
+    let env = TestEnv::new("run-zcode");
+    env.set_project_config(&fake_config(json!({})));
+    let project = env.project_arg();
+
+    let out = env.run_with_env(
+        &[
+            "run",
+            "--agent",
+            "glm",
+            "--project",
+            &project,
+            "--json",
+            "Optimize SQL query",
+        ],
+        &[("FAKE_PROVIDER", "zcode")],
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", describe(&out));
+    let record = stdout_record(&out);
+    assert_eq!(record.steps[0].agent, ProviderId::Zcode);
+    assert!(
+        record.steps[0]
+            .final_response
+            .as_deref()
+            .unwrap()
+            .contains("FAKE zcode response")
+    );
+    let usage = record.steps[0].usage.as_ref().unwrap();
+    assert_eq!(usage.input_tokens, Some(50));
+    assert_eq!(usage.output_tokens, Some(20));
+}

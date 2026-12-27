@@ -16,6 +16,7 @@ pub mod process;
 mod process_tree;
 pub mod quota;
 pub mod workbuddy;
+pub mod zcode;
 
 use vynx_core::ProviderId;
 
@@ -34,12 +35,14 @@ pub use process::{
 };
 pub use quota::{QuotaReport, QuotaWindow, fetch_quota};
 pub use workbuddy::WorkbuddyAdapter;
+pub use zcode::ZcodeAdapter;
 
 static CODEX: CodexAdapter = CodexAdapter;
 static ANTIGRAVITY: AntigravityAdapter = AntigravityAdapter;
 static OPENCODE: OpenCodeAdapter = OpenCodeAdapter;
 static CLAUDE: ClaudeAdapter = ClaudeAdapter;
 static WORKBUDDY: WorkbuddyAdapter = WorkbuddyAdapter;
+static ZCODE: ZcodeAdapter = ZcodeAdapter;
 
 /// Adapter for the selected provider.
 pub fn adapter_for(provider: ProviderId) -> &'static dyn AgentAdapter {
@@ -49,5 +52,6 @@ pub fn adapter_for(provider: ProviderId) -> &'static dyn AgentAdapter {
         ProviderId::Opencode => &OPENCODE,
         ProviderId::Claude => &CLAUDE,
         ProviderId::Workbuddy => &WORKBUDDY,
+        ProviderId::Zcode => &ZCODE,
     }
 }

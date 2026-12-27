@@ -139,6 +139,9 @@ pub async fn fetch_quota(
         ProviderId::Workbuddy => {
             Err("WorkBuddy does not expose account quota through its CLI".to_string())
         }
+        ProviderId::Zcode => {
+            Err("ZCode (GLM) does not expose account quota through its CLI".to_string())
+        }
     }
 }
 

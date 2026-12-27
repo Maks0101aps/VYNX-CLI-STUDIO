@@ -210,6 +210,7 @@ impl ModelPicker {
                 ProviderId::Workbuddy => {
                     "exact model ID from `codebuddy` (e.g. deepseek-v3)".into()
                 }
+                ProviderId::Zcode => "GLM model ID from `zcode` (e.g. glm-5.4)".into(),
             },
             value: None,
             manual: true,
@@ -246,6 +247,9 @@ impl ModelPicker {
             }
             ProviderId::Workbuddy => {
                 "Model IDs supported by WorkBuddy / CodeBuddy Code CLI (`codebuddy --model`)."
+            }
+            ProviderId::Zcode => {
+                "GLM model IDs supported by ZCode CLI (`zcode --model`, e.g. glm-5.4, glm-4.7)."
             }
         }
     }
@@ -285,6 +289,11 @@ fn presets_for(provider: ProviderId) -> &'static [(&'static str, &'static str)] 
             ("deepseek-v3", "DeepSeek V3 · WorkBuddy / CodeBuddy"),
             ("deepseek-r1", "DeepSeek R1 · reasoning"),
             ("glm-4.7", "GLM 4.7 · WorkBuddy"),
+        ],
+        ProviderId::Zcode => &[
+            ("glm-5.4", "GLM-5.4 · latest flagship Z.ai / Zhipu model"),
+            ("glm-5.2", "GLM-5.2 · balanced coding model"),
+            ("glm-4.7", "GLM-4.7 · fast coding model"),
         ],
     }
 }
