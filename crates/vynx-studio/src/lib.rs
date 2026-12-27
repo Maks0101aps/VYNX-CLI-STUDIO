@@ -145,6 +145,9 @@ fn sync_window(window: &MainWindow, state: &StudioViewState) {
     window.set_jobs_label(SharedString::from(state.jobs.to_string()));
     window.set_dirty_config(state.dirty_config);
     window.set_show_only_installed(state.show_only_installed);
+    window.set_update_banner(SharedString::from(state.update_banner.clone()));
+    window.set_update_available(state.available_update.is_some());
+    window.set_update_downloading(state.update_downloading);
     window.set_parallel(state.parallel);
     window.set_isolated(state.isolated);
     window.set_history_all(state.history_all_projects);
@@ -340,6 +343,7 @@ pub fn run(project_arg: Option<PathBuf>) -> Result<(), slint::PlatformError> {
 
     if let Some(b) = owner.as_ref() {
         b.send(Command::RefreshProbes { configs });
+        b.send(Command::CheckUpdate);
         with_ui_state(|st| b.send(st.history_request()));
     } else {
         with_ui_state(|st| {
@@ -663,6 +667,19 @@ pub fn run(project_arg: Option<PathBuf>) -> Result<(), slint::PlatformError> {
         window.on_remove_team_step(move |idx| {
             with_ui_state(|st| st.remove_team_step(idx.max(0) as usize));
             if let Some(window) = weak_remove_step.upgrade() {
+                sync_from_storage(&window);
+            }
+        });
+    }
+    {
+        let weak_update = window.as_weak();
+        let sender = sender.clone();
+        window.on_download_update(move || {
+            let cmd = with_ui_state(|st| st.begin_download_update()).flatten();
+            if let Some(cmd) = cmd {
+                send_command(&sender, cmd);
+            }
+            if let Some(window) = weak_update.upgrade() {
                 sync_from_storage(&window);
             }
         });

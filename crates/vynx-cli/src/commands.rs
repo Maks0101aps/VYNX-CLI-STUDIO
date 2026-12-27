@@ -45,6 +45,8 @@ pub async fn dispatch(cli: Cli) -> Result<i32, VynxError> {
         Command::Trust(args) => cmd_trust(args),
         Command::Worktrees(args) => cmd_worktrees(args),
         Command::Config(args) => cmd_config(args),
+        Command::Mcp(args) => cmd_mcp(args),
+        Command::Update(args) => cmd_update(args).await,
     }
 }
 
@@ -1603,6 +1605,223 @@ fn cmd_trust(args: TrustArgs) -> Result<i32, VynxError> {
             println!("Approve updated permissions:");
             println!("  vynx trust --project \"{path_text}\" --grant");
         }
+    }
+    Ok(0)
+}
+
+fn cmd_mcp(args: McpArgs) -> Result<i32, VynxError> {
+    use vynx_core::mcp::{
+        McpServerConfig, McpTransport, global_mcp_path, load_mcp_file, load_merged_mcp,
+        project_mcp_path, save_mcp_file, validate_server_name,
+    };
+
+    match args.command {
+        McpCommand::List { project, json } => {
+            let project = canonical_project(&project)?;
+            let merged = load_merged_mcp(&project)?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&merged)?);
+                return Ok(0);
+            }
+            if merged.servers.is_empty() {
+                println!(
+                    "No MCP servers configured. Add one with `vynx mcp add <name> --command <cmd>`."
+                );
+                return Ok(0);
+            }
+            println!("MCP servers ({}):", merged.servers.len());
+            for (name, cfg) in &merged.servers {
+                let state = if cfg.enabled { "on " } else { "off" };
+                let target = match &cfg.transport {
+                    McpTransport::Stdio { command, args, .. } => {
+                        if args.is_empty() {
+                            format!("stdio: {command}")
+                        } else {
+                            format!("stdio: {command} {}", args.join(" "))
+                        }
+                    }
+                    McpTransport::Http { url, .. } => format!("http: {url}"),
+                };
+                println!("  [{state}] {name} — {target}");
+            }
+            Ok(0)
+        }
+        McpCommand::Add {
+            name,
+            command,
+            args: srv_args,
+            env_keys,
+            url,
+            description,
+            global,
+            project,
+        } => {
+            validate_server_name(&name)?;
+            let transport = match (command, url) {
+                (Some(cmd), None) => McpTransport::Stdio {
+                    command: cmd,
+                    args: srv_args,
+                    env_keys,
+                },
+                (None, Some(url)) => McpTransport::Http {
+                    url,
+                    header_env_keys: env_keys,
+                },
+                _ => {
+                    return Err(VynxError::message(
+                        "specify either --command <CMD> (stdio) or --url <URL> (http)",
+                    ));
+                }
+            };
+            let path = if global {
+                global_mcp_path()
+            } else {
+                project_mcp_path(&canonical_project(&project)?)
+            };
+            let mut cfg = load_mcp_file(&path)?;
+            cfg.servers.insert(
+                name.clone(),
+                McpServerConfig {
+                    enabled: true,
+                    description,
+                    transport,
+                },
+            );
+            save_mcp_file(&path, &cfg)?;
+            println!("Saved MCP server '{name}' in {}", display_path(&path));
+            Ok(0)
+        }
+        McpCommand::Remove {
+            name,
+            global,
+            project,
+        } => {
+            let path = if global {
+                global_mcp_path()
+            } else {
+                project_mcp_path(&canonical_project(&project)?)
+            };
+            let mut cfg = load_mcp_file(&path)?;
+            if cfg.servers.remove(&name).is_none() {
+                return Err(VynxError::message(format!(
+                    "MCP server '{name}' not found in {}",
+                    display_path(&path)
+                )));
+            }
+            save_mcp_file(&path, &cfg)?;
+            println!("Removed MCP server '{name}' from {}", display_path(&path));
+            Ok(0)
+        }
+        McpCommand::Enable {
+            name,
+            global,
+            project,
+        } => set_mcp_enabled(&name, global, &project, true),
+        McpCommand::Disable {
+            name,
+            global,
+            project,
+        } => set_mcp_enabled(&name, global, &project, false),
+        McpCommand::Export { project } => {
+            let project = canonical_project(&project)?;
+            let merged = load_merged_mcp(&project)?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&merged.export_standard_json())?
+            );
+            Ok(0)
+        }
+    }
+}
+
+fn set_mcp_enabled(
+    name: &str,
+    global: bool,
+    project: &Path,
+    enable: bool,
+) -> Result<i32, VynxError> {
+    use vynx_core::mcp::{global_mcp_path, load_mcp_file, project_mcp_path, save_mcp_file};
+
+    let path = if global {
+        global_mcp_path()
+    } else {
+        project_mcp_path(&canonical_project(project)?)
+    };
+    let mut cfg = load_mcp_file(&path)?;
+    let Some(server) = cfg.servers.get_mut(name) else {
+        return Err(VynxError::message(format!(
+            "MCP server '{name}' not found in {}",
+            display_path(&path)
+        )));
+    };
+    server.enabled = enable;
+    save_mcp_file(&path, &cfg)?;
+    println!(
+        "{} MCP server '{name}'",
+        if enable { "Enabled" } else { "Disabled" }
+    );
+    Ok(0)
+}
+
+async fn cmd_update(args: UpdateArgs) -> Result<i32, VynxError> {
+    let check = vynx_agents::check_latest_release()
+        .await
+        .map_err(VynxError::message)?;
+    let Some(info) = check else {
+        if args.json {
+            println!(
+                "{}",
+                serde_json::json!({
+                    "up_to_date": true,
+                    "current_version": vynx_core::VYNX_VERSION,
+                })
+            );
+        } else {
+            println!("VYNX {} is up to date.", vynx_core::VYNX_VERSION);
+        }
+        return Ok(0);
+    };
+
+    if args.download {
+        let saved = vynx_agents::download_release(&info)
+            .await
+            .map_err(VynxError::message)?;
+        if args.json {
+            println!(
+                "{}",
+                serde_json::json!({
+                    "up_to_date": false,
+                    "update": info,
+                    "downloaded_to": saved,
+                })
+            );
+        } else {
+            println!(
+                "Downloaded VYNX {} to {}",
+                info.latest_version,
+                display_path(&saved)
+            );
+        }
+        return Ok(0);
+    }
+
+    if args.json {
+        println!(
+            "{}",
+            serde_json::json!({
+                "up_to_date": false,
+                "update": info,
+            })
+        );
+    } else {
+        println!(
+            "Update available: VYNX {} -> {} ({})",
+            info.current_version, info.latest_version, info.release_url
+        );
+        if !info.notes_summary.is_empty() {
+            println!("  {}", info.notes_summary);
+        }
+        println!("Run `vynx update --download` to download the release archive.");
     }
     Ok(0)
 }

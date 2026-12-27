@@ -2042,6 +2042,21 @@ impl App {
                 }
                 Err(err) => self.toast(format!("Failed to delete run {id}: {err}"), true),
             },
+            AppEvent::UpdateChecked { outcome } => {
+                if let Ok(Some(info)) = outcome {
+                    self.toast(
+                        format!(
+                            "Update v{} available — run `vynx update --download`",
+                            info.latest_version
+                        ),
+                        false,
+                    );
+                }
+            }
+            AppEvent::UpdateDownloaded { outcome } => match outcome {
+                Ok(path) => self.toast(format!("Update saved to {}", path.display()), false),
+                Err(err) => self.toast(format!("Update download failed: {err}"), true),
+            },
         }
     }
 

@@ -63,6 +63,91 @@ pub enum Command {
     Worktrees(WorktreesArgs),
     /// Inspect effective merged configuration and config file paths
     Config(ConfigArgs),
+    /// Manage Model Context Protocol (MCP) servers (.vynx/mcp.json and global)
+    Mcp(McpArgs),
+    /// Check GitHub Releases for a newer VYNX version and optionally download it
+    Update(UpdateArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct UpdateArgs {
+    /// Download the matching release archive into $VYNX_HOME/updates
+    #[arg(long)]
+    pub download: bool,
+    /// Output as JSON
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct McpArgs {
+    #[command(subcommand)]
+    pub command: McpCommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum McpCommand {
+    /// List configured MCP servers (merged global + project)
+    List {
+        #[arg(long, value_name = "PATH", default_value = ".")]
+        project: PathBuf,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Add or update an MCP server definition
+    Add {
+        /// Unique server name (e.g. filesystem, github, postgres)
+        name: String,
+        /// Command to launch a stdio MCP server
+        #[arg(long, conflicts_with = "url")]
+        command: Option<String>,
+        /// Arguments for the stdio MCP server
+        #[arg(long = "arg", value_name = "ARG")]
+        args: Vec<String>,
+        /// Environment variable names to forward (never raw secret values)
+        #[arg(long = "env-key", value_name = "ENV_VAR")]
+        env_keys: Vec<String>,
+        /// Endpoint URL for an HTTP MCP server
+        #[arg(long, conflicts_with = "command")]
+        url: Option<String>,
+        /// Optional human-readable description
+        #[arg(long)]
+        description: Option<String>,
+        /// Save to global $VYNX_HOME/mcp.json instead of project .vynx/mcp.json
+        #[arg(long)]
+        global: bool,
+        #[arg(long, value_name = "PATH", default_value = ".")]
+        project: PathBuf,
+    },
+    /// Remove an MCP server definition
+    Remove {
+        name: String,
+        #[arg(long)]
+        global: bool,
+        #[arg(long, value_name = "PATH", default_value = ".")]
+        project: PathBuf,
+    },
+    /// Enable a disabled MCP server
+    Enable {
+        name: String,
+        #[arg(long)]
+        global: bool,
+        #[arg(long, value_name = "PATH", default_value = ".")]
+        project: PathBuf,
+    },
+    /// Disable an MCP server without removing it
+    Disable {
+        name: String,
+        #[arg(long)]
+        global: bool,
+        #[arg(long, value_name = "PATH", default_value = ".")]
+        project: PathBuf,
+    },
+    /// Export enabled MCP servers as standard {"mcpServers": ...} JSON
+    Export {
+        #[arg(long, value_name = "PATH", default_value = ".")]
+        project: PathBuf,
+    },
 }
 
 #[derive(Debug, Args)]

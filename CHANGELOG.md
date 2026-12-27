@@ -2,6 +2,12 @@
 
 All notable changes to VYNX are documented in this file.
 
+## [0.5.3] - 2026-12-27
+
+### Added
+- **MCP (Model Context Protocol) support** (`vynx-core::mcp` + `vynx mcp list|add|remove|enable|disable|export`): manage stdio & HTTP MCP servers in `$VYNX_HOME/mcp.json` and `.vynx/mcp.json` (storing env variable names only, never raw secrets) and export standard `{"mcpServers": ...}` JSON.
+- **GitHub Releases Auto-Update (CLI, TUI & VYNX Studio)** (`vynx-agents::update` + `vynx update [--download] [--json]`): automatic background check on startup in TUI and Studio (opt-out via `VYNX_NO_UPDATE_CHECK=1`), showing a live update notification banner in Studio with a one-click **Download update** button that saves the matching platform release into `$VYNX_HOME/updates/<tag>/`.
+
 ## [0.5.2] - 2026-12-27
 
 ### Added

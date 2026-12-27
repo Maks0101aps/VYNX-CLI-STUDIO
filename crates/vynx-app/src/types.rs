@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use tokio::sync::{mpsc, watch};
-use vynx_agents::{ProviderStatus, QuotaReport, RunEvent};
+use vynx_agents::{ProviderStatus, QuotaReport, RunEvent, UpdateInfo};
 use vynx_core::config::{ProjectConfig, ProviderConfig, TeamStepConfig};
 use vynx_core::trust::TrustState;
 use vynx_core::worktree::PruneReport;
@@ -138,6 +138,10 @@ pub enum Command {
     DeleteRun { id: String },
     /// Remove orphaned worktrees and temporary branches.
     PruneWorktrees,
+    /// Check GitHub Releases for a newer VYNX version.
+    CheckUpdate,
+    /// Download a previously detected VYNX release asset into `$VYNX_HOME/updates`.
+    DownloadUpdate(UpdateInfo),
     /// Cancel active runs and stop the controller loop. Running tasks finish
     /// saving their `RunRecord` and emit `RunCompleted` while the receiver is alive.
     Shutdown,
@@ -211,6 +215,12 @@ pub enum AppEvent {
     RunDeleted {
         id: String,
         outcome: Result<(), String>,
+    },
+    UpdateChecked {
+        outcome: Result<Option<UpdateInfo>, String>,
+    },
+    UpdateDownloaded {
+        outcome: Result<PathBuf, String>,
     },
 }
 

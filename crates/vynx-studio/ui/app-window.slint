@@ -106,7 +106,11 @@ export component MainWindow inherits Window {
     callback search();
     callback new-chat();
 
-    in property <string> app-version: "0.5.2";
+    in property <string> app-version: "0.5.3";
+    in property <string> update-banner: "";
+    in property <bool> update-available: false;
+    in property <bool> update-downloading: false;
+    callback download-update();
     in property <string> project-path: "";
     in property <string> project-name: "";
     in property <string> trust-label: "";
@@ -418,6 +422,18 @@ export component MainWindow inherits Window {
                     }
                     Tool { glyph: Icons.plus; hint: "New chat"; enabled: !root.busy; clicked => { root.new-chat(); } }
                     Rectangle { horizontal-stretch: 1; }
+                    if root.update-available : HorizontalLayout {
+                        spacing: 6px;
+                        Tag { text: root.update-banner; tint: #34d399; }
+                        ActionButton {
+                            label: root.update-downloading ? "Downloading…" : "Download update";
+                            primary: true;
+                            button-width: 132px;
+                            button-height: 26px;
+                            enabled: !root.update-downloading;
+                            clicked => { root.download-update(); }
+                        }
+                    }
                     if root.busy : ActionButton {
                         label: "Stop"; button-width: 100px; button-height: 28px;
                         clicked => { root.cancel-run(); }

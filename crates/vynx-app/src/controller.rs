@@ -211,6 +211,20 @@ impl Controller {
                                     let _ = events.send(AppEvent::WorktreesPruned { outcome });
                                 });
                             }
+                            Command::CheckUpdate => {
+                                let events = event_tx.clone();
+                                tokio::spawn(async move {
+                                    let outcome = vynx_agents::check_latest_release().await;
+                                    let _ = events.send(AppEvent::UpdateChecked { outcome });
+                                });
+                            }
+                            Command::DownloadUpdate(info) => {
+                                let events = event_tx.clone();
+                                tokio::spawn(async move {
+                                    let outcome = vynx_agents::download_release(&info).await;
+                                    let _ = events.send(AppEvent::UpdateDownloaded { outcome });
+                                });
+                            }
                             Command::Shutdown => {
                                 for handle in active.values() {
                                     handle.cancel_all();

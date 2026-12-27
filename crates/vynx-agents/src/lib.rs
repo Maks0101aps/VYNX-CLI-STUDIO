@@ -23,6 +23,7 @@ mod process_tree;
 pub mod quota;
 pub mod qwen;
 pub mod roo;
+pub mod update;
 pub mod vibe;
 pub mod workbuddy;
 pub mod zcode;
@@ -51,6 +52,7 @@ pub use process::{
 pub use quota::{QuotaReport, QuotaWindow, fetch_quota};
 pub use qwen::QwenAdapter;
 pub use roo::RooAdapter;
+pub use update::{UpdateInfo, check_latest_release, download_release};
 pub use vibe::VibeAdapter;
 pub use workbuddy::WorkbuddyAdapter;
 pub use zcode::ZcodeAdapter;

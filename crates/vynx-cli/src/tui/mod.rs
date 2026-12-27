@@ -124,6 +124,7 @@ pub(crate) async fn run(
     let _ = cmd_tx.send(ControllerCommand::RefreshProbes {
         configs: app.configs.clone(),
     });
+    let _ = cmd_tx.send(ControllerCommand::CheckUpdate);
 
     let result = event_loop(&mut terminal, &mut app, &mut key_rx, &cmd_tx, &mut msg_rx).await;
     let _ = terminal.show_cursor();

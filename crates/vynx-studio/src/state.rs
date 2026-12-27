@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use vynx_agents::{AgentEvent, RunEvent};
+use vynx_agents::{AgentEvent, RunEvent, UpdateInfo};
 use vynx_app::ops::{self, ProjectBundle};
 use vynx_app::{AppEvent, Command, RunPurpose, RunSpec};
 use vynx_core::config::{ProjectConfig, ProviderConfig};
@@ -193,6 +193,11 @@ pub struct StudioViewState {
 
     // Switch project
     pub project_input: String,
+
+    // Auto-update
+    pub available_update: Option<UpdateInfo>,
+    pub update_downloading: bool,
+    pub update_banner: String,
 }
 
 impl StudioViewState {
@@ -251,6 +256,9 @@ impl StudioViewState {
         let team_steps = team_rows(&project_config);
         Self {
             project_input: project.display().to_string(),
+            available_update: None,
+            update_downloading: false,
+            update_banner: String::new(),
             project,
             trust_store_path,
             project_name,
@@ -982,6 +990,17 @@ impl StudioViewState {
         }
     }
 
+    pub fn begin_download_update(&mut self) -> Option<Command> {
+        if self.update_downloading {
+            return None;
+        }
+        let info = self.available_update.clone()?;
+        self.update_downloading = true;
+        self.status_text = format!("Downloading VYNX {}…", info.latest_version);
+        self.update_banner = format!("Downloading VYNX {}…", info.latest_version);
+        Some(Command::DownloadUpdate(info))
+    }
+
     pub fn prune_worktrees(&self) -> Command {
         Command::PruneWorktrees
     }
@@ -1381,6 +1400,27 @@ impl StudioViewState {
                 }
                 Err(err) => self.status_text = format!("Failed to delete run: {err}"),
             },
+            AppEvent::UpdateChecked {
+                outcome: Ok(Some(info)),
+            } => {
+                self.update_banner = format!("Update v{} available", info.latest_version);
+                self.status_text =
+                    format!("New VYNX v{} available on GitHub", info.latest_version);
+                self.available_update = Some(info.clone());
+            }
+            AppEvent::UpdateDownloaded { outcome } => {
+                self.update_downloading = false;
+                match outcome {
+                    Ok(path) => {
+                        self.update_banner = format!("Downloaded to {}", path.display());
+                        self.status_text = format!("Update downloaded: {}", path.display());
+                    }
+                    Err(err) => {
+                        self.update_banner = format!("Update failed: {err}");
+                        self.status_text = format!("Update download failed: {err}");
+                    }
+                }
+            }
             _ => {}
         }
         if previous != self.status_text && !matches!(event, AppEvent::ProbeFinished(_)) {

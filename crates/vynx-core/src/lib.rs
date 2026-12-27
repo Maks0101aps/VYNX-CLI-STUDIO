@@ -6,6 +6,7 @@
 pub mod config;
 pub mod error;
 pub mod git;
+pub mod mcp;
 pub mod model;
 pub mod roles;
 pub mod run;
