@@ -16,6 +16,7 @@ use crate::process::probe_version;
 use crate::process_tree::ProcessTree;
 use crate::{VersionCompatibility, adapter_for};
 
+#[cfg(windows)]
 const ANTIGRAVITY_INSTALL_PS1: &str = "https://antigravity.google/cli/install.ps1";
 #[cfg(not(windows))]
 const ANTIGRAVITY_INSTALL_SH: &str = "https://antigravity.google/cli/install.sh";
@@ -283,7 +284,7 @@ async fn download_antigravity_installer(prefix: &Path) -> Result<PathBuf, String
 async fn download_antigravity_installer(prefix: &Path) -> Result<PathBuf, String> {
     let script = prefix.join("antigravity-install.sh");
     let log = prefix.join("antigravity-download.log");
-    let mut cmd = if which::which("curl").is_ok() {
+    let cmd = if which::which("curl").is_ok() {
         let mut cmd = Command::new("curl");
         cmd.args(["-fsSL", "-o"])
             .arg(&script)
