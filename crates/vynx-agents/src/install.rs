@@ -38,6 +38,7 @@ pub fn package(provider: ProviderId) -> &'static str {
         ProviderId::Cline => "cline",
         ProviderId::Goose => "block/goose",
         ProviderId::Vibe => "mistral-vibe",
+        ProviderId::Roo => "@quantum-ai/roo-code-cli",
     }
 }
 
@@ -137,6 +138,7 @@ fn login_command_in(base: &Path, provider: ProviderId) -> Option<String> {
         ProviderId::Cline => " auth",
         ProviderId::Goose => " configure",
         ProviderId::Vibe => "",
+        ProviderId::Roo => "",
         ProviderId::Antigravity => unreachable!("antigravity handled above"),
     };
     Some(shell_command(&launcher, args))

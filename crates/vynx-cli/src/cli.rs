@@ -208,6 +208,9 @@ pub enum AgentArg {
     /// Mistral Vibe coding CLI (`vibe`).
     #[value(alias = "mistral", alias = "mistral-vibe")]
     Vibe,
+    /// Roo Code CLI (`roo`).
+    #[value(alias = "roo-code", alias = "roocode")]
+    Roo,
 }
 
 impl From<AgentArg> for ProviderId {
@@ -226,6 +229,7 @@ impl From<AgentArg> for ProviderId {
             AgentArg::Cline => ProviderId::Cline,
             AgentArg::Goose => ProviderId::Goose,
             AgentArg::Vibe => ProviderId::Vibe,
+            AgentArg::Roo => ProviderId::Roo,
         }
     }
 }

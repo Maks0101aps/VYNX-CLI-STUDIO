@@ -46,10 +46,13 @@ pub enum ProviderId {
     /// Mistral Vibe coding CLI (`vibe`).
     #[serde(alias = "mistral", alias = "mistral-vibe")]
     Vibe,
+    /// Roo Code CLI (`roo`).
+    #[serde(alias = "roo-code", alias = "roocode")]
+    Roo,
 }
 
 impl ProviderId {
-    pub const ALL: [ProviderId; 13] = [
+    pub const ALL: [ProviderId; 14] = [
         ProviderId::Codex,
         ProviderId::Antigravity,
         ProviderId::Opencode,
@@ -63,6 +66,7 @@ impl ProviderId {
         ProviderId::Cline,
         ProviderId::Goose,
         ProviderId::Vibe,
+        ProviderId::Roo,
     ];
 
     /// Default command name and string representation in configs.
@@ -81,6 +85,7 @@ impl ProviderId {
             ProviderId::Cline => "cline",
             ProviderId::Goose => "goose",
             ProviderId::Vibe => "vibe",
+            ProviderId::Roo => "roo",
         }
     }
 
@@ -100,6 +105,7 @@ impl ProviderId {
             ProviderId::Cline => "cline",
             ProviderId::Goose => "goose",
             ProviderId::Vibe => "vibe",
+            ProviderId::Roo => "roo",
         }
     }
 
@@ -119,6 +125,7 @@ impl ProviderId {
             ProviderId::Cline => "Cline",
             ProviderId::Goose => "Goose",
             ProviderId::Vibe => "Mistral Vibe",
+            ProviderId::Roo => "Roo Code",
         }
     }
 }
@@ -149,8 +156,9 @@ impl FromStr for ProviderId {
             "cline" | "cline-cli" => Ok(ProviderId::Cline),
             "goose" | "goose-cli" | "block-goose" => Ok(ProviderId::Goose),
             "vibe" | "mistral" | "mistral-vibe" => Ok(ProviderId::Vibe),
+            "roo" | "roo-code" | "roocode" => Ok(ProviderId::Roo),
             other => Err(format!(
-                "unknown agent '{other}' (expected codex, antigravity, opencode, claude, workbuddy, zcode, kimi, qwen, copilot, aider, cline, goose, or vibe)"
+                "unknown agent '{other}' (expected codex, antigravity, opencode, claude, workbuddy, zcode, kimi, qwen, copilot, aider, cline, goose, vibe, or roo)"
             )),
         }
     }

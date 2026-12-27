@@ -2,6 +2,11 @@
 
 All notable changes to VYNX are documented in this file.
 
+## [0.5.0.1.9] - 2026-12-27
+
+### Added
+- **Roo Code CLI provider (`roo`)**: added `ProviderId::Roo` (with `roo-code`, `roocode` aliases), `RooAdapter` (`--print --json`, `--mode architect | code`, `--yolo`, `--model`, `--prompt`), JSON result/usage/cost parser, npm installer metadata (`@quantum-ai/roo-code-cli`), TUI presets, Studio UI integration, and end-to-end tests.
+
 ## [0.5.0.1.8] - 2026-12-27
 
 ### Added

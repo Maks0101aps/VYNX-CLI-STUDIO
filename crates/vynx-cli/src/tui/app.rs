@@ -222,11 +222,12 @@ impl ModelPicker {
                 ProviderId::Cline => {
                     "model ID for `cline` (e.g. anthropic/claude-sonnet-4-6)".into()
                 }
-                ProviderId::Goose => {
-                    "model ID for `goose` (e.g. claude-sonnet-4-6, gpt-5)".into()
-                }
+                ProviderId::Goose => "model ID for `goose` (e.g. claude-sonnet-4-6, gpt-5)".into(),
                 ProviderId::Vibe => {
                     "Mistral model ID for `vibe` (e.g. devstral-2, mistral-large-latest)".into()
+                }
+                ProviderId::Roo => {
+                    "model ID for `roo` (e.g. anthropic/claude-sonnet-4-6, openai/gpt-5)".into()
                 }
             },
             value: None,
@@ -288,6 +289,9 @@ impl ModelPicker {
             }
             ProviderId::Vibe => {
                 "Model IDs supported by Mistral Vibe CLI (`vibe --model`, e.g. devstral-2)."
+            }
+            ProviderId::Roo => {
+                "Model IDs supported by Roo Code CLI (`roo --model`, e.g. anthropic/claude-sonnet-4-6)."
             }
         }
     }
@@ -385,6 +389,14 @@ fn presets_for(provider: ProviderId) -> &'static [(&'static str, &'static str)] 
             ("devstral-2", "Devstral 2 · flagship Mistral coding model"),
             ("devstral-small-2", "Devstral Small 2 · fast coding model"),
             ("mistral-large-latest", "Mistral Large · general reasoning"),
+        ],
+        ProviderId::Roo => &[
+            (
+                "anthropic/claude-sonnet-4-6",
+                "Claude Sonnet 4.6 · via Roo Code",
+            ),
+            ("openai/gpt-5", "GPT-5 · via Roo Code"),
+            ("google/gemini-2.5-pro", "Gemini 2.5 Pro · via Roo Code"),
         ],
     }
 }

@@ -199,6 +199,7 @@ fn main() -> ExitCode {
                 .any(|pair| pair[0] == "--agent" && pair[1] == "accept-edits")
                 || args.iter().any(|arg| arg == "--auto-approve")
         }
+        "roo" => args.windows(2).any(|pair| pair == ["--mode", "code"]),
         _ => false,
     };
     let provider_key = provider.to_uppercase();
@@ -246,6 +247,7 @@ fn main() -> ExitCode {
         "cline" => emit_cline(&args, written_file.as_deref()),
         "goose" => emit_goose(&args, written_file.as_deref()),
         "vibe" => emit_vibe(&args, written_file.as_deref()),
+        "roo" => emit_roo(&args, written_file.as_deref()),
         other => {
             eprintln!("fake agent: unknown provider {other}");
             return ExitCode::from(2);
@@ -274,6 +276,7 @@ fn emit_missing_answer(provider: &str) {
         "cline" => println!("{{\"type\":\"say\",\"say\":\"completion_result\",\"text\":\"\"}}"),
         "goose" => println!("{{\"messages\":[]}}"),
         "vibe" => println!("{{\"response\":\"\"}}"),
+        "roo" => println!("{{\"result\":\"\"}}"),
         "opencode" => {
             println!("{{\"type\":\"step_start\",\"part\":{{\"type\":\"step-start\"}}}}");
             println!(
@@ -504,6 +507,18 @@ fn emit_vibe(args: &[String], written_file: Option<&str>) {
     }
     println!(
         "{{\"response\":{},\"usage\":{{\"prompt_tokens\":52,\"completion_tokens\":17}}}}",
+        json_string(&answer)
+    );
+}
+
+fn emit_roo(args: &[String], written_file: Option<&str>) {
+    let prompt = antigravity_prompt(args);
+    let answer = format!("FAKE roo response. Task: {prompt}");
+    if let Some(path) = written_file {
+        eprintln!("fake note: roo modified file {path}");
+    }
+    println!(
+        "{{\"result\":{},\"cost_usd\":0.0019,\"usage\":{{\"input_tokens\":72,\"output_tokens\":24}}}}",
         json_string(&answer)
     );
 }

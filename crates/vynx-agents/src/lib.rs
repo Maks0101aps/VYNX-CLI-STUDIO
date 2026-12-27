@@ -21,6 +21,7 @@ pub mod process;
 mod process_tree;
 pub mod quota;
 pub mod qwen;
+pub mod roo;
 pub mod vibe;
 pub mod workbuddy;
 pub mod zcode;
@@ -47,6 +48,7 @@ pub use process::{
 };
 pub use quota::{QuotaReport, QuotaWindow, fetch_quota};
 pub use qwen::QwenAdapter;
+pub use roo::RooAdapter;
 pub use vibe::VibeAdapter;
 pub use workbuddy::WorkbuddyAdapter;
 pub use zcode::ZcodeAdapter;
@@ -64,6 +66,7 @@ static AIDER: AiderAdapter = AiderAdapter;
 static CLINE: ClineAdapter = ClineAdapter;
 static GOOSE: GooseAdapter = GooseAdapter;
 static VIBE: VibeAdapter = VibeAdapter;
+static ROO: RooAdapter = RooAdapter;
 
 /// Adapter for the selected provider.
 pub fn adapter_for(provider: ProviderId) -> &'static dyn AgentAdapter {
@@ -81,5 +84,6 @@ pub fn adapter_for(provider: ProviderId) -> &'static dyn AgentAdapter {
         ProviderId::Cline => &CLINE,
         ProviderId::Goose => &GOOSE,
         ProviderId::Vibe => &VIBE,
+        ProviderId::Roo => &ROO,
     }
 }
