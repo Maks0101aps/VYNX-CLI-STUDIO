@@ -2,6 +2,11 @@
 
 All notable changes to VYNX are documented in this file.
 
+## [0.5.3.2] - 2026-12-27
+
+### Added
+- **Connectors system (`vynx-core::connectors` + `vynx connectors list|add|remove|check`)**: configure external service integrations (`github`, `linear`, `slack`, `jira`, `notion`, `postgres`, `webhook`, `custom`) in `$VYNX_HOME/connectors.json` and `.vynx/connectors.json` storing environment variable *names* only (zero raw secrets), with readiness checks via `vynx connectors check`.
+
 ## [0.5.3.1] - 2026-12-27
 
 ### Added

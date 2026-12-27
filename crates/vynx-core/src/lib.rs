@@ -4,6 +4,7 @@
 //! templates, run history, and git change snapshots shared by CLI and Studio.
 
 pub mod config;
+pub mod connectors;
 pub mod error;
 pub mod git;
 pub mod mcp;
@@ -16,7 +17,7 @@ pub mod trust;
 pub mod worktree;
 
 /// Display version of VYNX.
-pub const VYNX_VERSION: &str = "0.5.3.1";
+pub const VYNX_VERSION: &str = "0.5.3.2";
 
 pub use error::VynxError;
 pub use model::{

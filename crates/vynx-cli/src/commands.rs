@@ -47,6 +47,7 @@ pub async fn dispatch(cli: Cli) -> Result<i32, VynxError> {
         Command::Config(args) => cmd_config(args),
         Command::Mcp(args) => cmd_mcp(args),
         Command::Skills(args) => cmd_skills(args),
+        Command::Connectors(args) => cmd_connectors(args),
         Command::Update(args) => cmd_update(args).await,
     }
 }
@@ -1842,6 +1843,144 @@ fn cmd_skills(args: SkillsArgs) -> Result<i32, VynxError> {
             remove_skill(&dir, &name)?;
             println!("Removed skill '{name}' from {}", display_path(&dir));
             Ok(0)
+        }
+    }
+}
+
+fn cmd_connectors(args: ConnectorsArgs) -> Result<i32, VynxError> {
+    use vynx_core::connectors::{
+        ConnectorConfig, ConnectorKind, global_connectors_path, load_connectors_file,
+        load_merged_connectors, project_connectors_path, save_connectors_file,
+        validate_connector_name,
+    };
+
+    match args.command {
+        ConnectorsCommand::List { project, json } => {
+            let project = canonical_project(&project)?;
+            let merged = load_merged_connectors(&project)?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&merged)?);
+                return Ok(0);
+            }
+            if merged.connectors.is_empty() {
+                println!(
+                    "No connectors configured. Add one with `vynx connectors add <name> --kind github`."
+                );
+                return Ok(0);
+            }
+            println!("Connectors ({}):", merged.connectors.len());
+            for (name, cfg) in &merged.connectors {
+                let state = if cfg.enabled { "on " } else { "off" };
+                let env_state = if cfg.env_is_set() {
+                    "env ok"
+                } else {
+                    "env missing"
+                };
+                println!(
+                    "  [{state}] {name} ({}) · ${} [{env_state}]",
+                    cfg.kind.as_str(),
+                    cfg.env_var
+                );
+            }
+            Ok(0)
+        }
+        ConnectorsCommand::Add {
+            name,
+            kind,
+            env_var,
+            endpoint,
+            description,
+            global,
+            project,
+        } => {
+            validate_connector_name(&name)?;
+            let parsed_kind = kind.parse::<ConnectorKind>().map_err(VynxError::message)?;
+            let env_var = env_var.unwrap_or_else(|| parsed_kind.default_env_var().to_string());
+            let path = if global {
+                global_connectors_path()
+            } else {
+                project_connectors_path(&canonical_project(&project)?)
+            };
+            let mut file = load_connectors_file(&path)?;
+            file.connectors.insert(
+                name.clone(),
+                ConnectorConfig {
+                    kind: parsed_kind,
+                    enabled: true,
+                    endpoint,
+                    env_var: env_var.clone(),
+                    description,
+                },
+            );
+            save_connectors_file(&path, &file)?;
+            println!(
+                "Saved connector '{name}' ({}, env ${env_var}) in {}",
+                parsed_kind.as_str(),
+                display_path(&path)
+            );
+            Ok(0)
+        }
+        ConnectorsCommand::Remove {
+            name,
+            global,
+            project,
+        } => {
+            let path = if global {
+                global_connectors_path()
+            } else {
+                project_connectors_path(&canonical_project(&project)?)
+            };
+            let mut file = load_connectors_file(&path)?;
+            if file.connectors.remove(&name).is_none() {
+                return Err(VynxError::message(format!(
+                    "connector '{name}' not found in {}",
+                    display_path(&path)
+                )));
+            }
+            save_connectors_file(&path, &file)?;
+            println!("Removed connector '{name}' from {}", display_path(&path));
+            Ok(0)
+        }
+        ConnectorsCommand::Check { project, json } => {
+            let project = canonical_project(&project)?;
+            let merged = load_merged_connectors(&project)?;
+            let mut all_ok = true;
+            let mut report = Vec::new();
+            for (name, cfg) in &merged.connectors {
+                if !cfg.enabled {
+                    continue;
+                }
+                let ready = cfg.env_is_set();
+                if !ready {
+                    all_ok = false;
+                }
+                report.push(serde_json::json!({
+                    "name": name,
+                    "kind": cfg.kind.as_str(),
+                    "env_var": cfg.env_var,
+                    "ready": ready,
+                }));
+            }
+            if json {
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            } else if report.is_empty() {
+                println!("No enabled connectors to check.");
+            } else {
+                for item in &report {
+                    let mark = if item["ready"].as_bool().unwrap_or(false) {
+                        "[ok]"
+                    } else {
+                        "[--]"
+                    };
+                    println!(
+                        "  {mark} {} ({}) · ${}",
+                        item["name"].as_str().unwrap_or(""),
+                        item["kind"].as_str().unwrap_or(""),
+                        item["env_var"].as_str().unwrap_or("")
+                    );
+                }
+            }
+            Ok(if all_ok { 0 } else { 1 })
         }
     }
 }

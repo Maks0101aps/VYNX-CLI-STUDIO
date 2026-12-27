@@ -67,8 +67,62 @@ pub enum Command {
     Mcp(McpArgs),
     /// Manage reusable agent Skills (.vynx/skills/<name>/SKILL.md and global)
     Skills(SkillsArgs),
+    /// Manage external service Connectors (.vynx/connectors.json and global)
+    Connectors(ConnectorsArgs),
     /// Check GitHub Releases for a newer VYNX version and optionally download it
     Update(UpdateArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct ConnectorsArgs {
+    #[command(subcommand)]
+    pub command: ConnectorsCommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ConnectorsCommand {
+    /// List configured connectors (merged global + project)
+    List {
+        #[arg(long, value_name = "PATH", default_value = ".")]
+        project: PathBuf,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Add or update an external connector (stores env variable name only)
+    Add {
+        name: String,
+        /// Connector kind (github, linear, slack, jira, notion, postgres, webhook, custom)
+        #[arg(long)]
+        kind: String,
+        /// Environment variable name holding credentials (defaults to kind's standard env var)
+        #[arg(long)]
+        env_var: Option<String>,
+        /// Optional endpoint URL
+        #[arg(long)]
+        endpoint: Option<String>,
+        /// Optional description
+        #[arg(long)]
+        description: Option<String>,
+        #[arg(long)]
+        global: bool,
+        #[arg(long, value_name = "PATH", default_value = ".")]
+        project: PathBuf,
+    },
+    /// Remove a connector
+    Remove {
+        name: String,
+        #[arg(long)]
+        global: bool,
+        #[arg(long, value_name = "PATH", default_value = ".")]
+        project: PathBuf,
+    },
+    /// Verify environment variable readiness for all enabled connectors
+    Check {
+        #[arg(long, value_name = "PATH", default_value = ".")]
+        project: PathBuf,
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 #[derive(Debug, Args)]
