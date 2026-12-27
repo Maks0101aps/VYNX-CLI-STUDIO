@@ -16,6 +16,7 @@ pub mod parser;
 pub mod process;
 mod process_tree;
 pub mod quota;
+pub mod qwen;
 pub mod workbuddy;
 pub mod zcode;
 
@@ -36,6 +37,7 @@ pub use process::{
     resolve_binary, run_agent,
 };
 pub use quota::{QuotaReport, QuotaWindow, fetch_quota};
+pub use qwen::QwenAdapter;
 pub use workbuddy::WorkbuddyAdapter;
 pub use zcode::ZcodeAdapter;
 
@@ -46,6 +48,7 @@ static CLAUDE: ClaudeAdapter = ClaudeAdapter;
 static WORKBUDDY: WorkbuddyAdapter = WorkbuddyAdapter;
 static ZCODE: ZcodeAdapter = ZcodeAdapter;
 static KIMI: KimiAdapter = KimiAdapter;
+static QWEN: QwenAdapter = QwenAdapter;
 
 /// Adapter for the selected provider.
 pub fn adapter_for(provider: ProviderId) -> &'static dyn AgentAdapter {
@@ -57,5 +60,6 @@ pub fn adapter_for(provider: ProviderId) -> &'static dyn AgentAdapter {
         ProviderId::Workbuddy => &WORKBUDDY,
         ProviderId::Zcode => &ZCODE,
         ProviderId::Kimi => &KIMI,
+        ProviderId::Qwen => &QWEN,
     }
 }

@@ -268,6 +268,7 @@ fn sync_editors(window: &MainWindow, state: &StudioViewState) {
     window.set_model_workbuddy(SharedString::from(models[4].model.clone()));
     window.set_model_zcode(SharedString::from(models[5].model.clone()));
     window.set_model_kimi(SharedString::from(models[6].model.clone()));
+    window.set_model_qwen(SharedString::from(models[7].model.clone()));
 }
 
 fn sync_from_storage(window: &MainWindow) {
@@ -663,6 +664,7 @@ pub fn run(project_arg: Option<PathBuf>) -> Result<(), slint::PlatformError> {
                 window.get_model_workbuddy().to_string(),
                 window.get_model_zcode().to_string(),
                 window.get_model_kimi().to_string(),
+                window.get_model_qwen().to_string(),
             ];
             let cmd = with_ui_state(|st| {
                 let access = st.selected_default_access();

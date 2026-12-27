@@ -803,6 +803,7 @@ fn login_hint_for(p: ProviderId) -> &'static str {
         ProviderId::Workbuddy => "run `codebuddy login` in your terminal",
         ProviderId::Zcode => "configure `zcode` or set ZAI_API_KEY / BIGMODEL_API_KEY",
         ProviderId::Kimi => "run `kimi login` and sign in with your Moonshot account",
+        ProviderId::Qwen => "run `qwen` to sign in or set DASHSCOPE_API_KEY / OPENAI_API_KEY",
     }
 }
 

@@ -21,6 +21,7 @@ fn provider_to_arg(provider: ProviderId) -> AgentArg {
         ProviderId::Workbuddy => AgentArg::Workbuddy,
         ProviderId::Zcode => AgentArg::Zcode,
         ProviderId::Kimi => AgentArg::Kimi,
+        ProviderId::Qwen => AgentArg::Qwen,
     }
 }
 

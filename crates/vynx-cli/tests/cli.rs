@@ -4404,3 +4404,37 @@ fn run_single_kimi_works_end_to_end() {
     assert_eq!(usage.input_tokens, Some(60));
     assert_eq!(usage.output_tokens, Some(22));
 }
+
+#[test]
+fn run_single_qwen_works_end_to_end() {
+    let env = TestEnv::new("run-qwen");
+    env.set_project_config(&fake_config(json!({})));
+    let project = env.project_arg();
+
+    let out = env.run_with_env(
+        &[
+            "run",
+            "--agent",
+            "qwen",
+            "--project",
+            &project,
+            "--json",
+            "Generate unit tests",
+        ],
+        &[("FAKE_PROVIDER", "qwen")],
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", describe(&out));
+    let record = stdout_record(&out);
+    assert_eq!(record.steps[0].agent, ProviderId::Qwen);
+    assert!(
+        record.steps[0]
+            .final_response
+            .as_deref()
+            .unwrap()
+            .contains("FAKE qwen response")
+    );
+    let usage = record.steps[0].usage.as_ref().unwrap();
+    assert_eq!(usage.input_tokens, Some(75));
+    assert_eq!(usage.output_tokens, Some(28));
+    assert_eq!(usage.cached_input_tokens, Some(5));
+}

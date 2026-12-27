@@ -1,4 +1,4 @@
-# VYNX 0.5.0.1.2
+# VYNX 0.5.0.1.3
 
 Open CMD, PowerShell, Windows Terminal, or Bash in your project directory and run `vynx` (or `vynx menu`). This launches the full-screen VYNX TUI built on **Ratatui + Crossterm** with arrow-key navigation. All classic subcommands remain available for automation and scripting.
 
@@ -179,6 +179,7 @@ Sign in using each CLI's own command — VYNX never stores credentials:
 | WorkBuddy | `codebuddy login` |
 | ZCode (GLM) | run `zcode` or set `ZAI_API_KEY` / `BIGMODEL_API_KEY` |
 | Kimi Code | `kimi login` |
+| Qwen Code | run `qwen` (Qwen OAuth) or set `DASHSCOPE_API_KEY` / `OPENAI_API_KEY` |
 
 ---
 

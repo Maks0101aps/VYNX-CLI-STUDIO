@@ -212,6 +212,7 @@ impl ModelPicker {
                 }
                 ProviderId::Zcode => "GLM model ID from `zcode` (e.g. glm-5.4)".into(),
                 ProviderId::Kimi => "Kimi model ID from `kimi` (e.g. kimi-k2.5)".into(),
+                ProviderId::Qwen => "Qwen model ID from `qwen` (e.g. qwen3-coder-plus)".into(),
             },
             value: None,
             manual: true,
@@ -254,6 +255,9 @@ impl ModelPicker {
             }
             ProviderId::Kimi => {
                 "Model IDs supported by Kimi Code CLI (`kimi --model`, e.g. kimi-k2.5)."
+            }
+            ProviderId::Qwen => {
+                "Model IDs supported by Qwen Code CLI (`qwen --model`, e.g. qwen3-coder-plus)."
             }
         }
     }
@@ -303,6 +307,11 @@ fn presets_for(provider: ProviderId) -> &'static [(&'static str, &'static str)] 
             ("kimi-k2.5", "Kimi K2.5 · flagship Moonshot coding model"),
             ("kimi-k2-thinking", "Kimi K2 Thinking · deep reasoning"),
             ("kimi-for-coding", "Kimi for Coding · coding-optimized default"),
+        ],
+        ProviderId::Qwen => &[
+            ("qwen3-coder-plus", "Qwen3 Coder Plus · flagship coding model"),
+            ("qwen3-coder-flash", "Qwen3 Coder Flash · fast lightweight coding"),
+            ("qwen3-max", "Qwen3 Max · complex reasoning & architecture"),
         ],
     }
 }

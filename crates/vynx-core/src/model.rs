@@ -28,10 +28,13 @@ pub enum ProviderId {
     /// Moonshot AI Kimi Code CLI (`kimi`).
     #[serde(alias = "kimi-code", alias = "kimi-cli", alias = "moonshot")]
     Kimi,
+    /// Alibaba Qwen Code CLI (`qwen`).
+    #[serde(alias = "qwen-code", alias = "qwen-cli")]
+    Qwen,
 }
 
 impl ProviderId {
-    pub const ALL: [ProviderId; 7] = [
+    pub const ALL: [ProviderId; 8] = [
         ProviderId::Codex,
         ProviderId::Antigravity,
         ProviderId::Opencode,
@@ -39,6 +42,7 @@ impl ProviderId {
         ProviderId::Workbuddy,
         ProviderId::Zcode,
         ProviderId::Kimi,
+        ProviderId::Qwen,
     ];
 
     /// Default command name and string representation in configs.
@@ -51,6 +55,7 @@ impl ProviderId {
             ProviderId::Workbuddy => "workbuddy",
             ProviderId::Zcode => "zcode",
             ProviderId::Kimi => "kimi",
+            ProviderId::Qwen => "qwen",
         }
     }
 
@@ -64,6 +69,7 @@ impl ProviderId {
             ProviderId::Workbuddy => "codebuddy",
             ProviderId::Zcode => "zcode",
             ProviderId::Kimi => "kimi",
+            ProviderId::Qwen => "qwen",
         }
     }
 
@@ -77,6 +83,7 @@ impl ProviderId {
             ProviderId::Workbuddy => "WorkBuddy",
             ProviderId::Zcode => "ZCode (GLM)",
             ProviderId::Kimi => "Kimi Code",
+            ProviderId::Qwen => "Qwen Code",
         }
     }
 }
@@ -101,8 +108,9 @@ impl FromStr for ProviderId {
             }
             "zcode" | "glm" | "z-code" | "zai" => Ok(ProviderId::Zcode),
             "kimi" | "kimi-code" | "kimi-cli" | "moonshot" => Ok(ProviderId::Kimi),
+            "qwen" | "qwen-code" | "qwen-cli" => Ok(ProviderId::Qwen),
             other => Err(format!(
-                "unknown agent '{other}' (expected codex, antigravity, opencode, claude, workbuddy, zcode, or kimi)"
+                "unknown agent '{other}' (expected codex, antigravity, opencode, claude, workbuddy, zcode, kimi, or qwen)"
             )),
         }
     }

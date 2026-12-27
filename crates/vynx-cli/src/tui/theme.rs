@@ -54,6 +54,7 @@ pub fn provider_color(provider: ProviderId) -> Color {
         ProviderId::Workbuddy => Color::Rgb(96, 165, 250),
         ProviderId::Zcode => Color::Rgb(56, 189, 248),
         ProviderId::Kimi => Color::Rgb(244, 114, 182),
+        ProviderId::Qwen => Color::Rgb(129, 140, 248),
     }
 }
 

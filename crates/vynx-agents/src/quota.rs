@@ -145,6 +145,9 @@ pub async fn fetch_quota(
         ProviderId::Kimi => {
             Err("Kimi Code does not expose account quota through its CLI".to_string())
         }
+        ProviderId::Qwen => {
+            Err("Qwen Code does not expose account quota through its CLI".to_string())
+        }
     }
 }
 

@@ -2,6 +2,11 @@
 
 All notable changes to VYNX are documented in this file.
 
+## [0.5.0.1.3] - 2026-12-27
+
+### Added
+- **Qwen Code CLI provider (`qwen`)**: added `ProviderId::Qwen` (with `qwen-code`, `qwen-cli` aliases), `QwenAdapter` (`--output-format json`, `--approval-mode plan | auto-edit`, `--yolo`, `--model`, `-p`), JSON response & `stats.models.*.tokens` parser, npm installer metadata (`@qwen-code/qwen-code`), TUI presets (`qwen3-coder-plus`, `qwen3-coder-flash`, `qwen3-max`), Studio UI integration, and end-to-end tests.
+
 ## [0.5.0.1.2] - 2026-12-27
 
 ### Added

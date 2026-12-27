@@ -32,6 +32,7 @@ pub fn package(provider: ProviderId) -> &'static str {
         ProviderId::Workbuddy => "@tencent-ai/codebuddy-code",
         ProviderId::Zcode => "zcode-app-cli",
         ProviderId::Kimi => "@moonshot-ai/kimi-code",
+        ProviderId::Qwen => "@qwen-code/qwen-code",
     }
 }
 
@@ -125,6 +126,7 @@ fn login_command_in(base: &Path, provider: ProviderId) -> Option<String> {
         ProviderId::Workbuddy => " login",
         ProviderId::Zcode => "",
         ProviderId::Kimi => " login",
+        ProviderId::Qwen => "",
         ProviderId::Antigravity => unreachable!("antigravity handled above"),
     };
     Some(shell_command(&launcher, args))

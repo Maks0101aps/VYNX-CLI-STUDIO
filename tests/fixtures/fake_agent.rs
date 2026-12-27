@@ -179,6 +179,11 @@ fn main() -> ExitCode {
             .windows(2)
             .any(|pair| pair[0] == "--mode" && (pair[1] == "auto-edit" || pair[1] == "yolo")),
         "kimi" => !args.iter().any(|arg| arg == "--plan"),
+        "qwen" => {
+            args.windows(2)
+                .any(|pair| pair[0] == "--approval-mode" && pair[1] == "auto-edit")
+                || args.iter().any(|arg| arg == "--yolo")
+        }
         _ => false,
     };
     let provider_key = provider.to_uppercase();
@@ -220,6 +225,7 @@ fn main() -> ExitCode {
         "workbuddy" => emit_workbuddy(&args, written_file.as_deref()),
         "zcode" => emit_zcode(&args, written_file.as_deref()),
         "kimi" => emit_kimi(&args, written_file.as_deref()),
+        "qwen" => emit_qwen(&args, written_file.as_deref()),
         other => {
             eprintln!("fake agent: unknown provider {other}");
             return ExitCode::from(2);
@@ -242,6 +248,7 @@ fn emit_missing_answer(provider: &str) {
         "claude" | "workbuddy" => println!("{{\"type\":\"result\",\"is_error\":false,\"result\":\"\"}}"),
         "zcode" => println!("{{\"sessionId\":\"fake-zcode\",\"response\":\"\"}}"),
         "kimi" => println!("{{\"type\":\"result\",\"result\":\"\"}}"),
+        "qwen" => println!("{{\"response\":\"\"}}"),
         "opencode" => {
             println!("{{\"type\":\"step_start\",\"part\":{{\"type\":\"step-start\"}}}}");
             println!(
@@ -392,6 +399,18 @@ fn emit_kimi(args: &[String], written_file: Option<&str>) {
     println!("{{\"type\":\"tool_use\",\"name\":\"read_file\"}}");
     println!(
         "{{\"type\":\"result\",\"result\":{},\"usage\":{{\"input_tokens\":60,\"output_tokens\":22}}}}",
+        json_string(&answer)
+    );
+}
+
+fn emit_qwen(args: &[String], written_file: Option<&str>) {
+    let prompt = antigravity_prompt(args);
+    let answer = format!("FAKE qwen response. Task: {prompt}");
+    if let Some(path) = written_file {
+        eprintln!("fake note: qwen modified file {path}");
+    }
+    println!(
+        "{{\"response\":{},\"stats\":{{\"models\":{{\"qwen3-coder-plus\":{{\"tokens\":{{\"prompt\":75,\"candidates\":28,\"cached\":5,\"total\":103}}}}}}}}}}",
         json_string(&answer)
     );
 }
