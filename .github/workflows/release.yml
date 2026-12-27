@@ -80,6 +80,10 @@ jobs:
           Copy-Item "target/${{ matrix.target }}/release/vynx-studio.exe" "dist/$stage/"
           Copy-Item README.md, CHANGELOG.md "dist/$stage/"
           Compress-Archive -Path "dist/$stage" -DestinationPath "dist/$stage.zip"
+          $ver = $env:GITHUB_REF_NAME.TrimStart('v')
+          if (Get-Command iscc -ErrorAction SilentlyContinue) {
+            iscc "/DMyAppVersion=$ver" "/DBinDir=..\target\${{ matrix.target }}\release" installer\vynx.iss
+          }
 
       - name: Upload release archive
         uses: actions/upload-artifact@v4
@@ -88,6 +92,7 @@ jobs:
           path: |
             dist/*.tar.gz
             dist/*.zip
+            dist/*.exe
 
   publish:
     needs: build

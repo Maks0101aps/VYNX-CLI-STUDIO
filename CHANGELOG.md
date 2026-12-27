@@ -2,6 +2,15 @@
 
 All notable changes to VYNX are documented in this file.
 
+## [0.5.3.3] - 2026-12-27
+
+### Added
+- **Lightweight Windows Setup (`installer/vynx.iss`)**: modern Inno Setup 6 installer (`lzma2/ultra64` solid compression, per-user non-admin install into `%LOCALAPPDATA%\VYNX`, automatic user `PATH` registration & clean uninstall, optional Desktop shortcut) integrated into `.github/workflows/release.yml`.
+- **Lightweight macOS/Linux installer (`installer/install.sh`)**: zero-dependency shell installer that fetches the latest GitHub Release into `~/.vynx/bin`.
+
+### Changed
+- **Release binary size optimization (`Cargo.toml`)**: switched `[profile.release]` to `opt-level = "z"`, full `lto = true`, `codegen-units = 1`, `panic = "abort"`, and `strip = true` per official Rust size-optimization guidance.
+
 ## [0.5.3.2] - 2026-12-27
 
 ### Added
