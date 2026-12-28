@@ -89,6 +89,7 @@ export struct NavItem {
 
 export component MainWindow inherits Window {
     title: "VYNX Studio";
+    icon: @image-url("icon.png");
     preferred-width: 1290px;
     preferred-height: 790px;
     min-width: 940px;
@@ -239,6 +240,8 @@ export component MainWindow inherits Window {
     callback prune-worktrees();
     callback run-access-check();
     callback switch-project();
+    callback browse-project();
+    in property <string> project-feedback: "";
 
     init => {
         Theme.light = root.light-theme;
@@ -1084,15 +1087,27 @@ export component MainWindow inherits Window {
                                     spacing: 8px;
                                     Field { horizontal-stretch: 1; text <=> root.project-input; placeholder: "C:\\path\\to\\project"; }
                                     ActionButton {
+                                        label: "Browse…";
+                                        button-width: 104px;
+                                        enabled: !root.busy && !root.installing;
+                                        clicked => { root.browse-project(); }
+                                    }
+                                    ActionButton {
                                         label: "Switch";
                                         primary: true;
-                                        button-width: 140px;
+                                        button-width: 116px;
                                         enabled: !root.busy && !root.installing && root.project-input != "";
                                         clicked => { root.switch-project(); }
                                     }
                                 }
+                                if root.project-feedback != "" : Text {
+                                    text: root.project-feedback;
+                                    color: Theme.accent;
+                                    font-size: 12px;
+                                    wrap: word-wrap;
+                                }
                                 Text {
-                                    text: "Switching projects is only available while idle and does not grant trust automatically.";
+                                    text: "Switching projects is only available while idle and does not grant trust automatically. You can paste a path (with or without quotes) or click Browse…";
                                     color: Theme.muted;
                                     font-size: 11px;
                                     wrap: word-wrap;

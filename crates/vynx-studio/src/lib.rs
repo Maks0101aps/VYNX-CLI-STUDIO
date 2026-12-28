@@ -1060,6 +1060,38 @@ pub fn run(project_arg: Option<PathBuf>) -> Result<(), slint::PlatformError> {
         });
     }
 
+    // Open native folder picker for Switch Project without blocking the UI thread.
+    {
+        let weak_for_browse = window.as_weak();
+        let sender = sender.clone();
+        window.on_browse_project(move || {
+            let busy = with_ui_state(|st| st.busy || st.installing()).unwrap_or(true);
+            if busy {
+                if let Some(window) = weak_for_browse.upgrade() {
+                    window.set_project_feedback(SharedString::from(
+                        "Cannot switch project while a task or installation is running.",
+                    ));
+                }
+                return;
+            }
+            let current = with_ui_state(|st| st.project.clone()).unwrap_or_default();
+            let weak = weak_for_browse.clone();
+            let sender = sender.clone();
+            std::thread::spawn(move || {
+                let picked = pick_project_folder(&current);
+                let _ = slint::invoke_from_event_loop(move || {
+                    let Some(window) = weak.upgrade() else {
+                        return;
+                    };
+                    if let Some(folder) = picked {
+                        window.set_project_input(SharedString::from(folder.display().to_string()));
+                        switch_to_project(&window, &sender, &folder);
+                    }
+                });
+            });
+        });
+    }
+
     // Switch project only while idle.
     {
         let weak_for_switch = window.as_weak();
@@ -1069,29 +1101,16 @@ pub fn run(project_arg: Option<PathBuf>) -> Result<(), slint::PlatformError> {
                 return;
             };
             let input = window.get_project_input().to_string();
-            let trimmed = input.trim();
+            let trimmed = input.trim().trim_matches('"').trim_matches('\'').trim();
             if trimmed.is_empty() {
+                window.set_project_feedback(SharedString::from(
+                    "Please enter a project directory path or click Browse…",
+                ));
                 with_ui_state(|st| st.status_text = "Specify a project directory".to_string());
                 sync_from_storage(&window);
                 return;
             }
-            let busy = with_ui_state(|st| st.busy || st.installing()).unwrap_or(true);
-            if busy {
-                with_ui_state(|st| {
-                    st.status_text = "Switching projects is only available while idle".to_string();
-                });
-                sync_from_storage(&window);
-                return;
-            }
-            let next = with_ui_state(|st| st.reload_project(PathBuf::from(trimmed).as_path()));
-            if let Some(next) = next {
-                let configs = next.configs.clone();
-                send_command(&sender, next.history_request());
-                set_ui_state(next);
-                sync_from_storage(&window);
-                with_ui_state(|st| sync_editors(&window, st));
-                send_command(&sender, Command::RefreshProbes { configs });
-            }
+            switch_to_project(&window, &sender, PathBuf::from(trimmed).as_path());
         });
     }
 
@@ -1153,4 +1172,110 @@ pub fn run(project_arg: Option<PathBuf>) -> Result<(), slint::PlatformError> {
     BRIDGE_SENDER.with(|slot| slot.borrow_mut().take());
     UI_STATE.with(|slot| slot.borrow_mut().take());
     Ok(())
+}
+
+fn switch_to_project(window: &MainWindow, sender: &Option<BridgeSender>, target: &std::path::Path) {
+    let busy = with_ui_state(|st| st.busy || st.installing()).unwrap_or(true);
+    if busy {
+        let msg = "Switching projects is only available while idle.";
+        window.set_project_feedback(SharedString::from(msg));
+        with_ui_state(|st| st.status_text = msg.to_string());
+        sync_from_storage(window);
+        return;
+    }
+    if !target.exists() {
+        let msg = format!("Directory not found: {}", target.display());
+        window.set_project_feedback(SharedString::from(msg.as_str()));
+        with_ui_state(|st| st.status_text = msg);
+        sync_from_storage(window);
+        return;
+    }
+    if !target.is_dir() {
+        let msg = format!("Path is not a directory: {}", target.display());
+        window.set_project_feedback(SharedString::from(msg.as_str()));
+        with_ui_state(|st| st.status_text = msg);
+        sync_from_storage(window);
+        return;
+    }
+    let next = with_ui_state(|st| st.reload_project(target));
+    if let Some(mut next) = next {
+        let name = next.project_name.clone();
+        let path_str = next.project.display().to_string();
+        next.status_text = format!("Switched to project: {name}");
+        let configs = next.configs.clone();
+        send_command(sender, next.history_request());
+        set_ui_state(next);
+        window.set_project_input(SharedString::from(path_str));
+        window.set_project_feedback(SharedString::from(format!("Switched to {name}.")));
+        sync_from_storage(window);
+        with_ui_state(|st| sync_editors(window, st));
+        send_command(sender, Command::RefreshProbes { configs });
+    }
+}
+
+/// Open a native OS folder picker with zero external dependencies.
+fn pick_project_folder(initial: &std::path::Path) -> Option<PathBuf> {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+        let init_escaped = initial.display().to_string().replace('\'', "''");
+        let script = format!(
+            "Add-Type -AssemblyName System.Windows.Forms; \
+             $d = New-Object System.Windows.Forms.FolderBrowserDialog; \
+             $d.Description = 'Select a project folder for VYNX Studio'; \
+             $d.ShowNewFolderButton = $true; \
+             if (Test-Path '{init_escaped}') {{ $d.SelectedPath = '{init_escaped}' }}; \
+             if ($d.ShowDialog() -eq 'OK') {{ [Console]::Out.Write($d.SelectedPath) }}"
+        );
+        let output = std::process::Command::new("powershell")
+            .args(["-NoProfile", "-STA", "-Command", &script])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            .ok()?;
+        if !output.status.success() {
+            return None;
+        }
+        let path = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        (!path.is_empty()).then(|| PathBuf::from(path))
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let output = std::process::Command::new("osascript")
+            .args([
+                "-e",
+                "POSIX path of (choose folder with prompt \"Select a project folder for VYNX Studio\")",
+            ])
+            .output()
+            .ok()?;
+        if !output.status.success() {
+            return None;
+        }
+        let path = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        (!path.is_empty()).then(|| PathBuf::from(path))
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let _ = initial;
+        let output = std::process::Command::new("zenity")
+            .args([
+                "--file-selection",
+                "--directory",
+                "--title=Select project folder",
+            ])
+            .output()
+            .ok()
+            .or_else(|| {
+                std::process::Command::new("kdialog")
+                    .args(["--getexistingdirectory"])
+                    .output()
+                    .ok()
+            })?;
+        if !output.status.success() {
+            return None;
+        }
+        let path = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        (!path.is_empty()).then(|| PathBuf::from(path))
+    }
 }

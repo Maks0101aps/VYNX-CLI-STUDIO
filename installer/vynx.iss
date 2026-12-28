@@ -33,6 +33,7 @@ WizardResizable=no
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 ChangesEnvironment=yes
+SetupIconFile=..\crates\vynx-studio\assets\vynx.ico
 UninstallDisplayName=VYNX CLI & Studio
 UninstallDisplayIcon={app}\vynx-studio.exe
 
