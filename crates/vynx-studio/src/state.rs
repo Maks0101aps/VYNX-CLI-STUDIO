@@ -2567,7 +2567,8 @@ mod tests {
 
     #[test]
     fn studio_constructor_disables_code_editor_by_default_and_toggles_theme() {
-        let root = std::env::temp_dir().join(format!("vynx-studio-cfg-{}", std::process::id()));
+        let root =
+            std::env::temp_dir().join(format!("vynx-studio-constructor-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         let mut state = empty_state();

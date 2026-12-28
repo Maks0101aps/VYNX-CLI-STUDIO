@@ -332,15 +332,6 @@ pub fn write_json_atomic<T: Serialize>(path: &Path, value: &T) -> Result<(), Vyn
     let tmp = PathBuf::from(tmp);
     fs::write(&tmp, &data)?;
     if let Err(err) = fs::rename(&tmp, path) {
-        #[cfg(windows)]
-        {
-            if path.exists() {
-                let _ = fs::remove_file(path);
-                if fs::rename(&tmp, path).is_ok() {
-                    return Ok(());
-                }
-            }
-        }
         let _ = fs::remove_file(&tmp);
         return Err(err.into());
     }
