@@ -196,6 +196,15 @@ fn sync_window(window: &MainWindow, state: &StudioViewState) {
             .selected_agent
             .min(state.agents.len().saturating_sub(1)) as i32,
     );
+    let chat_presets: Vec<SharedString> = state
+        .selected_provider()
+        .meta()
+        .presets
+        .iter()
+        .take(4)
+        .map(|p| SharedString::from(p.id))
+        .collect();
+    window.set_chat_model_presets(ModelRc::new(VecModel::from(chat_presets)));
     window.set_selected_step(state.selected_step as i32);
     window.set_selected_run(state.history_selected as i32);
 
@@ -523,9 +532,37 @@ pub fn run(project_arg: Option<PathBuf>) -> Result<(), slint::PlatformError> {
             let clamped = index.max(0) as usize;
             with_ui_state(|st| {
                 st.selected_agent = clamped.min(st.agents.len().saturating_sub(1));
+                st.chat_model_override.clear();
             });
             if let Some(window) = weak_for_agent.upgrade() {
                 window.set_selected_agent(clamped as i32);
+                window.set_chat_model(SharedString::default());
+                sync_from_storage(&window);
+            }
+        });
+    }
+
+    // One-click model preset selection inside Chat.
+    {
+        let weak_for_preset = window.as_weak();
+        window.on_select_chat_model_preset(move |model| {
+            let model_str = model.to_string();
+            with_ui_state(|st| {
+                st.chat_model_override = model_str.clone();
+                st.status_text = if model_str.is_empty() {
+                    format!(
+                        "{} model reset to default (auto)",
+                        st.selected_provider().title()
+                    )
+                } else {
+                    format!(
+                        "{} session model set to {model_str}",
+                        st.selected_provider().title()
+                    )
+                };
+            });
+            if let Some(window) = weak_for_preset.upgrade() {
+                window.set_chat_model(model);
                 sync_from_storage(&window);
             }
         });

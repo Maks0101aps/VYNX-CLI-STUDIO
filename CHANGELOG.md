@@ -2,6 +2,19 @@
 
 All notable changes to VYNX are documented in this file.
 
+## [0.5.4.2] - 2026-12-28
+
+### Added
+- **Solo AI Chat & Live Model Preset Picker**:
+  - Added an **Active AI header bar** in Chat showing the active provider, ready status, current model tag (`model: auto` or selected model), and a one-click **`Solo mode`** toggle to hide the Team/Details pane for distraction-free 1-on-1 chat.
+  - Added clickable **model preset chips** directly above the Chat composer populated dynamically from the selected AI provider's `PROVIDER_REGISTRY` presets, plus one-click **`auto`** reset.
+- **Native Folder Picker in Switch Project**: added **`Browse…`** button (PowerShell `FolderBrowserDialog` on Windows with `CREATE_NO_WINDOW`, `osascript` on macOS, `zenity`/`kdialog` on Linux), automatic quote stripping when pasting paths, and inline validation feedback.
+- **Lightweight VYNX App Icon**: added crisp 4 KB `icon.png` (window icon) and 22 KB multi-size `vynx.ico` (embedded in `vynx-studio.exe` via `rc.exe` with zero new crates, and wired into `installer/vynx.iss`).
+
+### Fixed
+- **Windows console window hidden in release builds**: enabled `windows_subsystem = "windows"` in `vynx-studio/src/main.rs` so launching Studio no longer leaves a black CMD window open.
+- **Windows CI parallel test collision**: gave the Studio Constructor test its own unique temporary directory.
+
 ## [0.5.4.1] - 2026-12-27
 
 ### Added

@@ -19,7 +19,7 @@ pub mod trust;
 pub mod worktree;
 
 /// Display version of VYNX.
-pub const VYNX_VERSION: &str = "0.5.4.1";
+pub const VYNX_VERSION: &str = "0.5.4.2";
 
 pub use error::VynxError;
 pub use model::{
